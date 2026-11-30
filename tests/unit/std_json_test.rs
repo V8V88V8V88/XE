@@ -118,8 +118,23 @@ fn to_json_rejects_cycles_but_allows_shared_values() {
 
 #[test]
 fn to_json_handles_very_deep_values() {
-    let source = "top = []\ncur = top\nfor i in range(0, 100000):\n    n = []\n    append(cur, n)\n    cur = n\nprint(length(to_json(top)), length(to_json(top, 1)) > 0)\n";
-    assert_eq!(output_of(source), "200002 true\n");
+    let source = "top = []\ncur = top\nfor i in range(0, 100000):\n    n = []\n    append(cur, n)\n    cur = n\nprint(length(to_json(top)))\n";
+    assert_eq!(output_of(source), "200002\n");
+    let source = "top = []\ncur = top\nfor i in range(0, 1000):\n    n = []\n    append(cur, n)\n    cur = n\nprint(length(to_json(top, 1)))\n";
+    assert_eq!(output_of(source), "1004002\n");
+}
+
+#[test]
+fn to_json_limits_the_size_of_the_result() {
+    let source = "top = []\ncur = top\nfor i in range(0, 10000):\n    n = []\n    append(cur, n)\n    cur = n\ntry:\n    to_json(top, 1000)\ncatch e:\n    print(e)\nprint(to_json([1]))\n";
+    assert_eq!(output_of(source), "to_json result would be larger than 1 GB\n[1]\n");
+}
+
+#[test]
+fn to_json_rejects_keys_with_the_same_name() {
+    assert!(error_of("to_json({1: \"number\", \"1\": \"text\"})\n").contains("cannot convert a map with both 1 and \"1\" as keys to JSON"));
+    assert!(error_of("to_json({\"true\": 1, true: 2})\n").contains("both true and \"true\""));
+    assert_eq!(output_of("print(to_json({1: \"a\", true: \"b\", \"x\": 1}))\n"), "{\"1\":\"a\",\"true\":\"b\",\"x\":1}\n");
 }
 
 #[test]

@@ -43,7 +43,9 @@ blank line from the end.
 `run` and `shell` wait for the program and return `{"code": ..., "output": ..., "error": ...}`:
 the exit code (`-1` if it was killed by a signal), and what it wrote to standard output and
 standard error. A non-zero exit code is not an error; a program that cannot be started is.
-When `input` is given it is sent to the program's standard input.
+When `input` is given it is sent to the program's standard input. Otherwise the program
+shares XE's standard input, so read it either in XE or in the program, not both: input
+that `read_line` or `input` has already buffered is not passed on.
 
 ```xe
 result = run("git", ["status", "--short"])
@@ -148,7 +150,8 @@ print(parse_int("ff", 16), chr(9731))  # 255 ☃
 | `from_json(text)` | Parse JSON text |
 
 Lists become arrays, maps and structs become objects (keeping their order), `none` is
-`null`. Number and boolean map keys are written as text. Parsing is strict: errors give
+`null`. Number and boolean map keys are written as text, and a map that has both `1` and
+`"1"` as keys is an error. The result can be at most 1 GB. Parsing is strict: errors give
 the line and column, as in `invalid JSON at line 2, column 7: expected ',' or '}'`.
 
 ```xe
@@ -168,7 +171,8 @@ write_file("config.json", to_json(config, 2))
 
 `headers` is an optional map. Every request returns `{"status": ..., "headers": ..., "body": ...}`
 with header names in lower case. A status such as 404 is not an error; failing to get a
-response is. Redirects are followed, up to 10. Requests time out after 30 seconds.
+response is. Redirects are followed, up to 10, but not from `https` to `http`. Requests
+time out after 30 seconds.
 
 `http://` is built in. `https://` uses the system `curl` program, which comes with macOS,
 Windows 10 and later, and almost every Linux distribution.
@@ -218,8 +222,8 @@ Patterns use the familiar Perl and Python syntax: `.`, `\d \w \s`, `[a-z]`, `[^.
 `^ $ \b`, groups `( )` and `(?: )`, `|`, the quantifiers `* + ? {n,m}` and their lazy
 forms, and the flags `(?i)`, `(?m)` and `(?s)` at the start of the pattern. Without `(?m)`,
 `$` matches only at the very end of the text (Python also matches before a final line break).
-Backreferences and lookaround are not supported. Matching takes time proportional to the length of the
-text, whatever the pattern.
+Backreferences and lookaround are not supported. Finding one match takes time proportional to the
+length of the text, whatever the pattern.
 
 In XE text a backslash is written `\\`, so the pattern `\d+` is written `"\\d+"`:
 

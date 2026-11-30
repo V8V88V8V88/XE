@@ -2,6 +2,7 @@
 
 const XE_JSON_MAX_DEPTH: usize = 10000;
 const XE_JSON_MAX_INDENT: f64 = 1000.0;
+const XE_JSON_MAX_OUTPUT: usize = 1 << 30;
 
 #[derive(Clone)]
 enum XeJsonContainer {
@@ -46,9 +47,16 @@ struct XeJsonWriter {
     indent: Option<usize>,
     stack: Vec<XeJsonFrame>,
     open: std::collections::HashSet<usize>,
+    spaces: String,
 }
 
 impl XeJsonWriter {
+    fn reserve(&self, extra: usize) {
+        if self.out.len().saturating_add(extra) > XE_JSON_MAX_OUTPUT {
+            xe_runtime_error("to_json result would be larger than 1 GB");
+        }
+    }
+
     fn text(&mut self, text: &str) {
         let bytes = text.as_bytes();
         let mut start = 0;
@@ -76,9 +84,13 @@ impl XeJsonWriter {
 
     fn line(&mut self) {
         if let Some(indent) = self.indent {
-            self.out.push('\n');
             let width = indent * self.stack.len();
-            self.out.extend(std::iter::repeat(' ').take(width));
+            self.reserve(width + 1);
+            self.out.push('\n');
+            if self.spaces.len() < width {
+                self.spaces = " ".repeat(width.max(2 * self.spaces.len()));
+            }
+            self.out.push_str(&self.spaces[..width]);
         }
     }
 
@@ -144,7 +156,16 @@ impl XeJsonWriter {
                 if let Some(Some((key, item))) = map.entries.get(index) {
                     match key {
                         XeKey::Text(s) => self.key(top, index, s),
-                        other => self.key(top, index, &other.to_value().to_string()),
+                        other => {
+                            let name = other.to_value().to_string();
+                            if map.index.contains_key(&XeKey::Text(name.clone())) {
+                                xe_runtime_error(&format!(
+                                    "cannot convert a map with both {} and {:?} as keys to JSON",
+                                    name, name
+                                ));
+                            }
+                            self.key(top, index, &name)
+                        }
                     }
                     return self.value(item);
                 }
@@ -181,10 +202,12 @@ fn xe_builtin_to_json(value: &XeValue, indent: Option<f64>) -> String {
         indent,
         stack: Vec::new(),
         open: std::collections::HashSet::new(),
+        spaces: String::new(),
     };
     writer.value(value);
     while !writer.stack.is_empty() {
         writer.step();
+        writer.reserve(0);
     }
     writer.out
 }

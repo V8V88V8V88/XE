@@ -35,7 +35,7 @@ enum XeRegexNode {
     Empty,
     Literal(char),
     Any,
-    Class(XeRegexClass),
+    Class(Rc<XeRegexClass>),
     Assert(XeRegexAssert),
     Group(Box<XeRegexNode>, Option<usize>),
     Concat(Vec<XeRegexNode>),
@@ -59,7 +59,7 @@ enum XeRegexInst {
     CharFold(char),
     Any,
     AnyNoNewline,
-    Class(XeRegexClass),
+    Class(Rc<XeRegexClass>),
     Assert(XeRegexAssert),
     Split(usize, usize),
     Jump(usize),
@@ -285,7 +285,7 @@ impl XeRegexParser {
             '(' => self.parse_group(depth),
             '[' => {
                 self.pos += 1;
-                self.parse_class().map(XeRegexNode::Class)
+                self.parse_class().map(|class| XeRegexNode::Class(Rc::new(class)))
             }
             '.' => {
                 self.pos += 1;
@@ -303,10 +303,10 @@ impl XeRegexParser {
                 self.pos += 1;
                 Ok(match self.parse_escape(false)? {
                     XeRegexEscape::Char(c) => XeRegexNode::Literal(c),
-                    XeRegexEscape::Item(item) => XeRegexNode::Class(XeRegexClass {
+                    XeRegexEscape::Item(item) => XeRegexNode::Class(Rc::new(XeRegexClass {
                         negated: false,
                         items: vec![item],
-                    }),
+                    })),
                     XeRegexEscape::Assert(a) => XeRegexNode::Assert(a),
                 })
             }

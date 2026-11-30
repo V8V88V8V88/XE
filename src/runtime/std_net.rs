@@ -261,6 +261,14 @@ fn xe_net_fill(conn: &mut XeNetConnection, handle: f64) -> bool {
     }
 }
 
+fn xe_net_utf8_width(first: u8) -> usize {
+    match first {
+        b if b >= 0xF0 => 4,
+        b if b >= 0xE0 => 3,
+        _ => 2,
+    }
+}
+
 /// Decodes and removes up to `limit` bytes from the front of the buffer, keeping an incomplete UTF-8 tail until more data or the end of the stream arrives.
 fn xe_net_take_text(conn: &mut XeNetConnection, limit: usize) -> Option<String> {
     let available = conn.buffer.len();
@@ -270,20 +278,14 @@ fn xe_net_take_text(conn: &mut XeNetConnection, limit: usize) -> Option<String> 
         Err(e) if e.valid_up_to() > 0 => e.valid_up_to(),
         Err(e) => match e.error_len() {
             Some(n) => n,
-            None => {
-                let width = match conn.buffer[0] {
-                    b if b >= 0xF0 => 4,
-                    b if b >= 0xE0 => 3,
-                    _ => 2,
-                };
-                if available >= width {
-                    width
-                } else if conn.closed {
-                    available
-                } else {
-                    return None;
+            None => match std::str::from_utf8(&conn.buffer[..available.min(4)]) {
+                Err(e) if e.valid_up_to() == 0 && e.error_len().is_some() => {
+                    e.error_len().unwrap_or(1)
                 }
-            }
+                Err(e) if e.valid_up_to() == 0 && !conn.closed => return None,
+                Err(e) if e.valid_up_to() == 0 => available,
+                _ => xe_net_utf8_width(conn.buffer[0]),
+            },
         },
     };
     if take == 0 {
@@ -512,9 +514,9 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
         };
         let value = value.to_string();
         if name.is_empty()
-            || name
-                .chars()
-                .any(|c| c.is_whitespace() || c == ':' || c.is_control())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
         {
             xe_runtime_error(&format!("invalid HTTP header name {:?}", name));
         }
@@ -688,6 +690,40 @@ fn xe_net_read_chunked(reader: &mut impl BufRead, place: &str) -> Vec<u8> {
     }
 }
 
+struct XeNetDeadline<'a> {
+    stream: &'a std::net::TcpStream,
+    deadline: std::time::Instant,
+}
+
+impl XeNetDeadline<'_> {
+    fn remaining(&self) -> io::Result<std::time::Duration> {
+        let left = self.deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            Err(io::Error::from(io::ErrorKind::TimedOut))
+        } else {
+            Ok(left)
+        }
+    }
+}
+
+impl io::Read for XeNetDeadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        io::Read::read(&mut self.stream, buf)
+    }
+}
+
+impl io::Write for XeNetDeadline<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        io::Write::write(&mut self.stream, buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::Write::flush(&mut self.stream)
+    }
+}
+
 fn xe_net_http_plain(
     method: &str,
     url: &XeNetUrl,
@@ -695,10 +731,9 @@ fn xe_net_http_plain(
     body: Option<&str>,
 ) -> XeNetResponse {
     let timeout = std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + timeout;
     let place = format!("{}:{}", url.host, url.port);
     let stream = xe_net_connect(&url.host, url.port, Some(timeout));
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
     let mut fields = vec![
         ("Host".to_string(), url.authority()),
         ("User-Agent".to_string(), "xe".to_string()),
@@ -717,7 +752,7 @@ fn xe_net_http_plain(
     request.push_str("\r\n");
     let mut bytes = request.into_bytes();
     bytes.extend_from_slice(body.unwrap_or("").as_bytes());
-    let mut writer = &stream;
+    let mut writer = XeNetDeadline { stream: &stream, deadline };
     if let Err(e) =
         io::Write::write_all(&mut writer, &bytes).and_then(|_| io::Write::flush(&mut writer))
     {
@@ -729,7 +764,7 @@ fn xe_net_http_plain(
             _ => xe_runtime_error(&format!("cannot send the HTTP request to {}: {}", place, e)),
         }
     }
-    let mut reader = io::BufReader::new(&stream);
+    let mut reader = io::BufReader::new(XeNetDeadline { stream: &stream, deadline });
     let (status, _, headers) = loop {
         let head = xe_net_read_head(&mut reader, &place);
         if !(100..200).contains(&head.0) || head.0 == 101 {
@@ -770,12 +805,36 @@ fn xe_net_http_plain(
     XeNetResponse { body, ..response }
 }
 
-struct XeNetTempFile(std::path::PathBuf);
+struct XeNetTempDir(std::path::PathBuf);
 
-impl Drop for XeNetTempFile {
+impl Drop for XeNetTempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn xe_net_private_dir() -> XeNetTempDir {
+    let base = std::env::temp_dir();
+    let mut last = None;
+    for attempt in 0..100u32 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = base.join(format!("xe-curl-{}-{}-{}", std::process::id(), stamp, attempt));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&path) {
+            Ok(()) => return XeNetTempDir(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => {
+                last = Some(e);
+                break;
+            }
+        }
+    }
+    let reason = last.map_or(String::new(), |e| e.to_string());
+    xe_runtime_error(&format!("cannot create a temporary directory for curl: {}", reason))
 }
 
 fn xe_net_http_curl(
@@ -785,17 +844,12 @@ fn xe_net_http_curl(
     body: Option<&str>,
 ) -> XeNetResponse {
     let mut command = std::process::Command::new("curl");
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let head_file = XeNetTempFile(std::env::temp_dir().join(format!(
-        "xe-curl-{}-{}.headers",
-        std::process::id(),
-        stamp
-    )));
+    let dir = xe_net_private_dir();
+    let head_file = dir.0.join("response-headers");
+    let field_file = dir.0.join("request-headers");
     command
         .args(["-q", "-sS", "-g", "--max-time", "30", "-D"])
-        .arg(&head_file.0);
+        .arg(&head_file);
     if method == "HEAD" {
         command.arg("-I");
     } else {
@@ -824,9 +878,17 @@ fn xe_net_http_curl(
             format!("{}: {}", name, value)
         });
     }
+    let mut field_text = String::new();
     for field in fields {
-        command.arg("-H").arg(field);
+        field_text.push_str(&field);
+        field_text.push('\n');
     }
+    if let Err(e) = std::fs::write(&field_file, field_text) {
+        xe_runtime_error(&format!("cannot write the request headers for curl: {}", e));
+    }
+    let mut header_arg = std::ffi::OsString::from("@");
+    header_arg.push(&field_file);
+    command.arg("-H").arg(header_arg);
     if body.is_some() {
         command.args(["--data-binary", "@-"]);
     }
@@ -863,7 +925,7 @@ fn xe_net_http_curl(
         };
         xe_runtime_error(&format!("request to {} failed: {}", url.text(), message));
     }
-    let head = match std::fs::read(&head_file.0) {
+    let head = match std::fs::read(&head_file) {
         Ok(head) => head,
         Err(e) => xe_runtime_error(&format!(
             "cannot read the response headers curl wrote: {}",
@@ -929,6 +991,12 @@ fn xe_net_http(
             return response.to_value();
         };
         let next = xe_net_parse_url(&xe_net_resolve(&url, &location));
+        if url.scheme == "https" && next.scheme == "http" {
+            xe_runtime_error(&format!(
+                "refusing to follow a redirect from https to http ({})",
+                next.text()
+            ));
+        }
         if next.scheme != url.scheme || next.host != url.host || next.port != url.port {
             headers.retain(|(name, _)| {
                 !name.eq_ignore_ascii_case("authorization") && !name.eq_ignore_ascii_case("cookie")

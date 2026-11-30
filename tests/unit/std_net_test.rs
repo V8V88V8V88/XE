@@ -116,6 +116,30 @@ catch err:
 }
 
 #[test]
+fn tcp_receive_keeps_valid_text_after_an_invalid_byte() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"\xf0AB\xc3\xa9").unwrap();
+    });
+    let source = format!(
+        "{PORT}c = tcp_connect(\"127.0.0.1\", port)
+parts = []
+piece = tcp_receive(c, 1)
+while piece != none:
+    append(parts, piece)
+    piece = tcp_receive(c, 1)
+print(parts)
+"
+    );
+    let outcome = run_full(&source, "", &[&port]);
+    server.join().unwrap();
+    assert_eq!(outcome.stderr, "");
+    assert_eq!(outcome.stdout, "[\"\u{fffd}\", \"A\", \"B\", \"é\"]\n");
+}
+
+#[test]
 fn rust_client_talks_to_xe_server() {
     let port = free_port();
     let client = thread::spawn(move || {
@@ -415,7 +439,7 @@ for url in urls:
         http_get(url)
     catch err:
         print(err)
-for headers in [[1], {{1: "x"}}, {{"Bad Name": "x"}}, {{"X": "a\r\nInjected: 1"}}]:
+for headers in [[1], {{1: "x"}}, {{"Bad Name": "x"}}, {{"@/etc/passwd": "x"}}, {{"X(1)": "x"}}, {{"X": "a\r\nInjected: 1"}}]:
     try:
         get_with(headers)
     catch err:
@@ -456,6 +480,8 @@ catch err:
             "HTTP headers must be a map of text to values, got list",
             "HTTP header names must be text, got number",
             "invalid HTTP header name \"Bad Name\"",
+            "invalid HTTP header name \"@/etc/passwd\"",
+            "invalid HTTP header name \"X(1)\"",
             "the value of HTTP header \"X\" must not contain a line break",
             "invalid HTTP method \"GE T\"",
         ]
