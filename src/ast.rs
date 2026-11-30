@@ -32,6 +32,11 @@ impl XeType {
         )
     }
 
+    /// Numbers and booleans are passed to the runtime by value.
+    pub fn is_scalar_copy(&self) -> bool {
+        matches!(self, XeType::Number | XeType::Boolean)
+    }
+
     /// Number, text and boolean have native (unboxed) Rust representations.
     pub fn is_scalar(&self) -> bool {
         matches!(self, XeType::Number | XeType::Text | XeType::Boolean)
@@ -303,6 +308,9 @@ pub enum UnaryOperator {
 }
 
 /// Precedence of the prefix `not` operator: below comparisons, above `and`.
+/// The call name an f-string `{expr:spec}` lowers to; it always means the builtin `format`.
+pub const FSTRING_FORMAT_CALL: &str = "f-string format";
+
 pub const NOT_PRECEDENCE: u8 = 3;
 /// Precedence of unary minus: below `**`, above `*`.
 pub const NEGATE_PRECEDENCE: u8 = 7;
@@ -498,6 +506,8 @@ pub enum TypedExpressionKind {
         args: Vec<TypedExpression>,
         keywords: Vec<(String, TypedExpression)>,
         fallback: Option<Box<TypedExpression>>,
+        /// Prefer a field or map key named `method` over `fallback`.
+        field_first: bool,
     },
     DefaultArg {
         function: String,

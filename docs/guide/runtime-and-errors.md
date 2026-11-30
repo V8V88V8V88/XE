@@ -125,7 +125,7 @@ print(convert([1, 2], "number"))
 ## Current limitations worth knowing
 
 - no constants
-- no networking, threads or async
+- no threads or async (networking calls block until they finish)
 - functions and structs must be defined at the top level (use `lambda` inside functions)
 - lambdas copy the variables they use when they are created
 

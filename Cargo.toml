@@ -16,3 +16,31 @@ path = "tests/unit/basic_test.rs"
 [[test]]
 name = "type_system"
 path = "tests/unit/type_system_test.rs"
+
+[[test]]
+name = "std_io"
+path = "tests/unit/std_io_test.rs"
+
+[[test]]
+name = "std_sys"
+path = "tests/unit/std_sys_test.rs"
+
+[[test]]
+name = "std_fs"
+path = "tests/unit/std_fs_test.rs"
+
+[[test]]
+name = "std_text"
+path = "tests/unit/std_text_test.rs"
+
+[[test]]
+name = "std_json"
+path = "tests/unit/std_json_test.rs"
+
+[[test]]
+name = "std_net"
+path = "tests/unit/std_net_test.rs"
+
+[[test]]
+name = "std_regex"
+path = "tests/unit/std_regex_test.rs"

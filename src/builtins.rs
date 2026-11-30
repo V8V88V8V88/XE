@@ -50,6 +50,102 @@ pub enum Builtin {
     Items,
     Enumerate,
     Zip,
+    Write,
+    Eprint,
+    ReadLine,
+    ReadAll,
+    Env,
+    Run,
+    Shell,
+    Cwd,
+    Platform,
+    Time,
+    Clock,
+    Sleep,
+    Date,
+    FormatDate,
+    Timestamp,
+    ReadLines,
+    ReadBytes,
+    WriteBytes,
+    AppendBytes,
+    ListDir,
+    MakeDir,
+    RemoveFile,
+    RemoveDir,
+    Rename,
+    CopyFile,
+    IsFile,
+    IsDir,
+    FileSize,
+    FileModified,
+    PathJoin,
+    PathName,
+    PathParent,
+    PathStem,
+    PathExtension,
+    AbsolutePath,
+    TempDir,
+    Ord,
+    Chr,
+    PadLeft,
+    PadRight,
+    Format,
+    IsDigit,
+    IsAlpha,
+    IsSpace,
+    TrimStart,
+    TrimEnd,
+    Count,
+    ParseInt,
+    ToBytes,
+    FromBytes,
+    ToJson,
+    FromJson,
+    HttpGet,
+    HttpPost,
+    HttpRequest,
+    UrlEncode,
+    UrlDecode,
+    TcpConnect,
+    TcpListen,
+    TcpAccept,
+    TcpSend,
+    TcpReceive,
+    TcpReceiveLine,
+    TcpClose,
+    RegexTest,
+    RegexFind,
+    RegexFindAll,
+    RegexReplace,
+    RegexSplit,
+}
+
+/// Optional parts of the runtime. A module's source is added to a compiled program only
+/// when the program uses one of its builtins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StdModule {
+    Io,
+    Sys,
+    Fs,
+    Text,
+    Json,
+    Net,
+    Regex,
+}
+
+impl StdModule {
+    pub fn source(self) -> &'static str {
+        match self {
+            StdModule::Io => include_str!("runtime/std_io.rs"),
+            StdModule::Sys => include_str!("runtime/std_sys.rs"),
+            StdModule::Fs => include_str!("runtime/std_fs.rs"),
+            StdModule::Text => include_str!("runtime/std_text.rs"),
+            StdModule::Json => include_str!("runtime/std_json.rs"),
+            StdModule::Net => include_str!("runtime/std_net.rs"),
+            StdModule::Regex => include_str!("runtime/std_regex.rs"),
+        }
+    }
 }
 
 pub struct Signature {
@@ -134,6 +230,75 @@ impl Builtin {
         Builtin::Items,
         Builtin::Enumerate,
         Builtin::Zip,
+        Builtin::Write,
+        Builtin::Eprint,
+        Builtin::ReadLine,
+        Builtin::ReadAll,
+        Builtin::Env,
+        Builtin::Run,
+        Builtin::Shell,
+        Builtin::Cwd,
+        Builtin::Platform,
+        Builtin::Time,
+        Builtin::Clock,
+        Builtin::Sleep,
+        Builtin::Date,
+        Builtin::FormatDate,
+        Builtin::Timestamp,
+        Builtin::ReadLines,
+        Builtin::ReadBytes,
+        Builtin::WriteBytes,
+        Builtin::AppendBytes,
+        Builtin::ListDir,
+        Builtin::MakeDir,
+        Builtin::RemoveFile,
+        Builtin::RemoveDir,
+        Builtin::Rename,
+        Builtin::CopyFile,
+        Builtin::IsFile,
+        Builtin::IsDir,
+        Builtin::FileSize,
+        Builtin::FileModified,
+        Builtin::PathJoin,
+        Builtin::PathName,
+        Builtin::PathParent,
+        Builtin::PathStem,
+        Builtin::PathExtension,
+        Builtin::AbsolutePath,
+        Builtin::TempDir,
+        Builtin::Ord,
+        Builtin::Chr,
+        Builtin::PadLeft,
+        Builtin::PadRight,
+        Builtin::Format,
+        Builtin::IsDigit,
+        Builtin::IsAlpha,
+        Builtin::IsSpace,
+        Builtin::TrimStart,
+        Builtin::TrimEnd,
+        Builtin::Count,
+        Builtin::ParseInt,
+        Builtin::ToBytes,
+        Builtin::FromBytes,
+        Builtin::ToJson,
+        Builtin::FromJson,
+        Builtin::HttpGet,
+        Builtin::HttpPost,
+        Builtin::HttpRequest,
+        Builtin::UrlEncode,
+        Builtin::UrlDecode,
+        Builtin::TcpConnect,
+        Builtin::TcpListen,
+        Builtin::TcpAccept,
+        Builtin::TcpSend,
+        Builtin::TcpReceive,
+        Builtin::TcpReceiveLine,
+        Builtin::TcpClose,
+        Builtin::RegexTest,
+        Builtin::RegexFind,
+        Builtin::RegexFindAll,
+        Builtin::RegexReplace,
+        Builtin::RegexSplit,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -191,11 +356,156 @@ impl Builtin {
             Builtin::Items => "items",
             Builtin::Enumerate => "enumerate",
             Builtin::Zip => "zip",
+            Builtin::Write => "write",
+            Builtin::Eprint => "eprint",
+            Builtin::ReadLine => "read_line",
+            Builtin::ReadAll => "read_all",
+            Builtin::Env => "env",
+            Builtin::Run => "run",
+            Builtin::Shell => "shell",
+            Builtin::Cwd => "cwd",
+            Builtin::Platform => "platform",
+            Builtin::Time => "time",
+            Builtin::Clock => "clock",
+            Builtin::Sleep => "sleep",
+            Builtin::Date => "date",
+            Builtin::FormatDate => "format_date",
+            Builtin::Timestamp => "timestamp",
+            Builtin::ReadLines => "read_lines",
+            Builtin::ReadBytes => "read_bytes",
+            Builtin::WriteBytes => "write_bytes",
+            Builtin::AppendBytes => "append_bytes",
+            Builtin::ListDir => "list_dir",
+            Builtin::MakeDir => "make_dir",
+            Builtin::RemoveFile => "remove_file",
+            Builtin::RemoveDir => "remove_dir",
+            Builtin::Rename => "rename",
+            Builtin::CopyFile => "copy_file",
+            Builtin::IsFile => "is_file",
+            Builtin::IsDir => "is_dir",
+            Builtin::FileSize => "file_size",
+            Builtin::FileModified => "file_modified",
+            Builtin::PathJoin => "path_join",
+            Builtin::PathName => "path_name",
+            Builtin::PathParent => "path_parent",
+            Builtin::PathStem => "path_stem",
+            Builtin::PathExtension => "path_extension",
+            Builtin::AbsolutePath => "absolute_path",
+            Builtin::TempDir => "temp_dir",
+            Builtin::Ord => "ord",
+            Builtin::Chr => "chr",
+            Builtin::PadLeft => "pad_left",
+            Builtin::PadRight => "pad_right",
+            Builtin::Format => "format",
+            Builtin::IsDigit => "is_digit",
+            Builtin::IsAlpha => "is_alpha",
+            Builtin::IsSpace => "is_space",
+            Builtin::TrimStart => "trim_start",
+            Builtin::TrimEnd => "trim_end",
+            Builtin::Count => "count",
+            Builtin::ParseInt => "parse_int",
+            Builtin::ToBytes => "to_bytes",
+            Builtin::FromBytes => "from_bytes",
+            Builtin::ToJson => "to_json",
+            Builtin::FromJson => "from_json",
+            Builtin::HttpGet => "http_get",
+            Builtin::HttpPost => "http_post",
+            Builtin::HttpRequest => "http_request",
+            Builtin::UrlEncode => "url_encode",
+            Builtin::UrlDecode => "url_decode",
+            Builtin::TcpConnect => "tcp_connect",
+            Builtin::TcpListen => "tcp_listen",
+            Builtin::TcpAccept => "tcp_accept",
+            Builtin::TcpSend => "tcp_send",
+            Builtin::TcpReceive => "tcp_receive",
+            Builtin::TcpReceiveLine => "tcp_receive_line",
+            Builtin::TcpClose => "tcp_close",
+            Builtin::RegexTest => "regex_test",
+            Builtin::RegexFind => "regex_find",
+            Builtin::RegexFindAll => "regex_find_all",
+            Builtin::RegexReplace => "regex_replace",
+            Builtin::RegexSplit => "regex_split",
+        }
+    }
+
+    /// The optional runtime module that implements this builtin, if it is not in the core prelude.
+    pub fn module(self) -> Option<StdModule> {
+        match self {
+            Builtin::Write
+            | Builtin::Eprint
+            | Builtin::ReadLine
+            | Builtin::ReadAll => Some(StdModule::Io),
+            Builtin::Env
+            | Builtin::Run
+            | Builtin::Shell
+            | Builtin::Cwd
+            | Builtin::Platform
+            | Builtin::Time
+            | Builtin::Clock
+            | Builtin::Sleep
+            | Builtin::Date
+            | Builtin::FormatDate
+            | Builtin::Timestamp => Some(StdModule::Sys),
+            Builtin::ReadLines
+            | Builtin::ReadBytes
+            | Builtin::WriteBytes
+            | Builtin::AppendBytes
+            | Builtin::ListDir
+            | Builtin::MakeDir
+            | Builtin::RemoveFile
+            | Builtin::RemoveDir
+            | Builtin::Rename
+            | Builtin::CopyFile
+            | Builtin::IsFile
+            | Builtin::IsDir
+            | Builtin::FileSize
+            | Builtin::FileModified
+            | Builtin::PathJoin
+            | Builtin::PathName
+            | Builtin::PathParent
+            | Builtin::PathStem
+            | Builtin::PathExtension
+            | Builtin::AbsolutePath
+            | Builtin::TempDir => Some(StdModule::Fs),
+            Builtin::Ord
+            | Builtin::Chr
+            | Builtin::PadLeft
+            | Builtin::PadRight
+            | Builtin::Format
+            | Builtin::IsDigit
+            | Builtin::IsAlpha
+            | Builtin::IsSpace
+            | Builtin::TrimStart
+            | Builtin::TrimEnd
+            | Builtin::Count
+            | Builtin::ParseInt
+            | Builtin::ToBytes
+            | Builtin::FromBytes => Some(StdModule::Text),
+            Builtin::ToJson
+            | Builtin::FromJson => Some(StdModule::Json),
+            Builtin::HttpGet
+            | Builtin::HttpPost
+            | Builtin::HttpRequest
+            | Builtin::UrlEncode
+            | Builtin::UrlDecode
+            | Builtin::TcpConnect
+            | Builtin::TcpListen
+            | Builtin::TcpAccept
+            | Builtin::TcpSend
+            | Builtin::TcpReceive
+            | Builtin::TcpReceiveLine
+            | Builtin::TcpClose => Some(StdModule::Net),
+            Builtin::RegexTest
+            | Builtin::RegexFind
+            | Builtin::RegexFindAll
+            | Builtin::RegexReplace
+            | Builtin::RegexSplit => Some(StdModule::Regex),
+            _ => None,
         }
     }
 
     pub fn signature(self) -> Signature {
-        use XeType::{Boolean, List, Number, Text, Unknown, Void};
+        use XeType::{Boolean, List, Map, Number, Text, Unknown, Void};
         let sig = |min_args: usize, max_args: Option<usize>, params: Vec<XeType>, return_type: XeType| {
             Signature {
                 min_args,
@@ -243,6 +553,75 @@ impl Builtin {
             Builtin::Items => sig(1, Some(1), vec![Unknown], List),
             Builtin::Enumerate => sig(1, Some(2), vec![Unknown, Number], List),
             Builtin::Zip => sig(1, None, vec![Unknown], List),
+            Builtin::Write => sig(0, None, vec![Unknown], Void),
+            Builtin::Eprint => sig(0, None, vec![Unknown], Void),
+            Builtin::ReadLine => sig(0, Some(0), vec![], Unknown),
+            Builtin::ReadAll => sig(0, Some(0), vec![], Text),
+            Builtin::Env => sig(0, Some(2), vec![Text, Unknown], Unknown),
+            Builtin::Run => sig(1, Some(3), vec![Text, List, Text], Map),
+            Builtin::Shell => sig(1, Some(2), vec![Text, Text], Map),
+            Builtin::Cwd => sig(0, Some(0), vec![], Text),
+            Builtin::Platform => sig(0, Some(0), vec![], Text),
+            Builtin::Time => sig(0, Some(0), vec![], Number),
+            Builtin::Clock => sig(0, Some(0), vec![], Number),
+            Builtin::Sleep => sig(1, Some(1), vec![Number], Void),
+            Builtin::Date => sig(0, Some(1), vec![Number], Map),
+            Builtin::FormatDate => sig(2, Some(2), vec![Number, Text], Text),
+            Builtin::Timestamp => sig(3, Some(6), vec![Number], Number),
+            Builtin::ReadLines => sig(1, Some(1), vec![Text], List),
+            Builtin::ReadBytes => sig(1, Some(1), vec![Text], List),
+            Builtin::WriteBytes => sig(2, Some(2), vec![Text, List], Void),
+            Builtin::AppendBytes => sig(2, Some(2), vec![Text, List], Void),
+            Builtin::ListDir => sig(1, Some(1), vec![Text], List),
+            Builtin::MakeDir => sig(1, Some(1), vec![Text], Void),
+            Builtin::RemoveFile => sig(1, Some(1), vec![Text], Void),
+            Builtin::RemoveDir => sig(1, Some(2), vec![Text, Boolean], Void),
+            Builtin::Rename => sig(2, Some(2), vec![Text, Text], Void),
+            Builtin::CopyFile => sig(2, Some(2), vec![Text, Text], Void),
+            Builtin::IsFile => sig(1, Some(1), vec![Text], Boolean),
+            Builtin::IsDir => sig(1, Some(1), vec![Text], Boolean),
+            Builtin::FileSize => sig(1, Some(1), vec![Text], Number),
+            Builtin::FileModified => sig(1, Some(1), vec![Text], Number),
+            Builtin::PathJoin => sig(1, None, vec![Unknown], Text),
+            Builtin::PathName => sig(1, Some(1), vec![Text], Text),
+            Builtin::PathParent => sig(1, Some(1), vec![Text], Text),
+            Builtin::PathStem => sig(1, Some(1), vec![Text], Text),
+            Builtin::PathExtension => sig(1, Some(1), vec![Text], Text),
+            Builtin::AbsolutePath => sig(1, Some(1), vec![Text], Text),
+            Builtin::TempDir => sig(0, Some(0), vec![], Text),
+            Builtin::Ord => sig(1, Some(1), vec![Text], Number),
+            Builtin::Chr => sig(1, Some(1), vec![Number], Text),
+            Builtin::PadLeft => sig(2, Some(3), vec![Text, Number, Text], Text),
+            Builtin::PadRight => sig(2, Some(3), vec![Text, Number, Text], Text),
+            Builtin::Format => sig(2, Some(2), vec![Unknown, Text], Text),
+            Builtin::IsDigit => sig(1, Some(1), vec![Text], Boolean),
+            Builtin::IsAlpha => sig(1, Some(1), vec![Text], Boolean),
+            Builtin::IsSpace => sig(1, Some(1), vec![Text], Boolean),
+            Builtin::TrimStart => sig(1, Some(1), vec![Text], Text),
+            Builtin::TrimEnd => sig(1, Some(1), vec![Text], Text),
+            Builtin::Count => sig(2, Some(2), vec![Unknown, Unknown], Number),
+            Builtin::ParseInt => sig(1, Some(2), vec![Text, Number], Number),
+            Builtin::ToBytes => sig(1, Some(1), vec![Text], List),
+            Builtin::FromBytes => sig(1, Some(1), vec![List], Text),
+            Builtin::ToJson => sig(1, Some(2), vec![Unknown, Number], Text),
+            Builtin::FromJson => sig(1, Some(1), vec![Text], Unknown),
+            Builtin::HttpGet => sig(1, Some(2), vec![Text, Map], Map),
+            Builtin::HttpPost => sig(2, Some(3), vec![Text, Text, Map], Map),
+            Builtin::HttpRequest => sig(2, Some(4), vec![Text, Text, Map, Text], Map),
+            Builtin::UrlEncode => sig(1, Some(1), vec![Text], Text),
+            Builtin::UrlDecode => sig(1, Some(1), vec![Text], Text),
+            Builtin::TcpConnect => sig(2, Some(2), vec![Text, Number], Number),
+            Builtin::TcpListen => sig(1, Some(2), vec![Number, Text], Number),
+            Builtin::TcpAccept => sig(1, Some(1), vec![Number], Number),
+            Builtin::TcpSend => sig(2, Some(2), vec![Number, Text], Void),
+            Builtin::TcpReceive => sig(1, Some(2), vec![Number, Number], Unknown),
+            Builtin::TcpReceiveLine => sig(1, Some(1), vec![Number], Unknown),
+            Builtin::TcpClose => sig(1, Some(1), vec![Number], Void),
+            Builtin::RegexTest => sig(2, Some(2), vec![Text, Text], Boolean),
+            Builtin::RegexFind => sig(2, Some(2), vec![Text, Text], Unknown),
+            Builtin::RegexFindAll => sig(2, Some(2), vec![Text, Text], List),
+            Builtin::RegexReplace => sig(3, Some(3), vec![Text, Text, Text], Text),
+            Builtin::RegexSplit => sig(2, Some(2), vec![Text, Text], List),
         }
     }
 }

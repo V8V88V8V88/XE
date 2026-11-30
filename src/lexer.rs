@@ -7,6 +7,7 @@ pub enum FStringPart {
     Literal(String),
     Expression {
         source: String,
+        spec: Option<String>,
         line: usize,
         column: usize,
     },
@@ -347,9 +348,42 @@ impl Lexer {
             'r' => value.push('\r'),
             '\\' => value.push('\\'),
             '"' => value.push('"'),
-            _ => value.push(self.peek()),
+            '\'' => value.push('\''),
+            '0' => value.push('\0'),
+            'x' => value.push(self.scan_code_point(2)?),
+            'u' => value.push(self.scan_code_point(4)?),
+            other => {
+                return Err(XeError::new(
+                    XeErrorKind::InvalidOperation(format!(
+                        "unknown escape '\\{other}' in text; use '\\\\' for a backslash"
+                    )),
+                    Some(self.make_span(self.line, self.column - 1)),
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// Reads the hex digits of `\xHH` or `\uHHHH`, leaving the last digit for the caller to consume.
+    fn scan_code_point(&mut self, digits: usize) -> XeResult<char> {
+        let escape = self.peek();
+        let span = self.make_span(self.line, self.column - 1);
+        let mut hex = String::new();
+        for _ in 0..digits {
+            if !self.peek_next().is_ascii_hexdigit() {
+                break;
+            }
+            self.advance();
+            hex.push(self.peek());
+        }
+        let invalid = |message: String| XeError::new(XeErrorKind::InvalidOperation(message), Some(span.clone()));
+        if hex.len() != digits {
+            return Err(invalid(format!(
+                "'\\{escape}' must be followed by {digits} hex digits"
+            )));
+        }
+        let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+        char::from_u32(code).ok_or_else(|| invalid(format!("'\\u{hex}' is not a valid character")))
     }
 
     fn scan_fstring(&mut self) -> XeResult<Token> {
@@ -406,14 +440,14 @@ impl Lexer {
                     self.advance();
                     let line = self.line;
                     let column = self.column;
-                    let source = self.scan_fstring_expression(start_line, start_column)?;
+                    let (source, spec) = self.scan_fstring_expression(start_line, start_column)?;
                     if source.trim().is_empty() {
                         return Err(XeError::new(
                             XeErrorKind::Syntax("empty expression in f-string".to_string()),
                             Some(self.make_span(line, brace_column)),
                         ));
                     }
-                    parts.push(FStringPart::Expression { source, line, column });
+                    parts.push(FStringPart::Expression { source, spec, line, column });
                 }
                 c => {
                     literal.push(c);
@@ -428,7 +462,11 @@ impl Lexer {
         Ok(self.make_token(TokenKind::FString(parts), start_line, start_column))
     }
 
-    fn scan_fstring_expression(&mut self, start_line: usize, start_column: usize) -> XeResult<String> {
+    fn scan_fstring_expression(
+        &mut self,
+        start_line: usize,
+        start_column: usize,
+    ) -> XeResult<(String, Option<String>)> {
         let mut source = String::new();
         let mut depth = 0usize;
         loop {
@@ -469,20 +507,47 @@ impl Lexer {
                 '}' if depth > 0 => depth -= 1,
                 '}' => {
                     self.advance();
-                    return Ok(source);
+                    return Ok((source, None));
                 }
                 ':' if depth == 0 => {
-                    return Err(XeError::new(
-                        XeErrorKind::Syntax(
-                            "format specifications like {x:.2f} are not supported in f-strings yet; use round(x, 2)".to_string(),
-                        ),
-                        Some(self.make_span(self.line, self.column)),
-                    ));
+                    self.advance();
+                    let spec = self.scan_fstring_spec(start_line, start_column)?;
+                    return Ok((source, spec));
                 }
                 _ => {}
             }
             source.push(c);
             self.advance();
+        }
+    }
+
+    fn scan_fstring_spec(&mut self, start_line: usize, start_column: usize) -> XeResult<Option<String>> {
+        let mut spec = String::new();
+        loop {
+            if self.is_at_end() || self.peek() == '\n' || self.peek() == '\r' {
+                return Err(XeError::new(
+                    XeErrorKind::UnterminatedString,
+                    Some(self.make_span(start_line, start_column)),
+                ));
+            }
+            let problem = match self.peek() {
+                '}' => {
+                    self.advance();
+                    return Ok(if spec.is_empty() { None } else { Some(spec) });
+                }
+                '{' => "nested fields in format specifications like {x:{width}} are not supported",
+                '"' => "missing '}' after the format specification in f-string",
+                '\\' => "backslashes are not allowed in f-string format specifications",
+                c => {
+                    spec.push(c);
+                    self.advance();
+                    continue;
+                }
+            };
+            return Err(XeError::new(
+                XeErrorKind::Syntax(problem.to_string()),
+                Some(self.make_span(self.line, self.column)),
+            ));
         }
     }
 

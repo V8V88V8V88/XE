@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
-use crate::builtins::Builtin;
+use crate::builtins::{Builtin, StdModule};
 use crate::error::Span;
 
 /// The XE runtime, emitted at the top of every generated program.
@@ -29,6 +29,8 @@ pub struct CodeGenerator {
     /// `try_depth` at each enclosing loop, innermost last.
     loop_try_depths: Vec<usize>,
     builtin_values: Vec<Builtin>,
+    /// Optional runtime modules the program needs.
+    std_modules: Vec<StdModule>,
     temp_counter: usize,
     unpack_stack: Vec<String>,
 }
@@ -50,6 +52,7 @@ impl CodeGenerator {
             try_depth: 0,
             loop_try_depths: Vec::new(),
             builtin_values: Vec::new(),
+            std_modules: Vec::new(),
             temp_counter: 0,
             unpack_stack: Vec::new(),
         }
@@ -139,6 +142,11 @@ impl CodeGenerator {
         }
         self.emit("];\n\n");
         self.emit("fn main() {\n    xe_start(xe_main);\n}\n");
+
+        for module in std::mem::take(&mut self.std_modules) {
+            self.emit("\n");
+            self.emit(module.source());
+        }
 
         std::mem::take(&mut self.output)
     }
@@ -328,9 +336,18 @@ impl CodeGenerator {
                     Builtin::Min => "xe_builtin_min(__xe_args)",
                     Builtin::Max => "xe_builtin_max(__xe_args)",
                     Builtin::Zip => "xe_builtin_zip(__xe_args)",
-                    _ => unreachable!("only print, min, max and zip are variadic"),
+                    _ => "",
                 };
-                call.to_string()
+                if call.is_empty() {
+                    self.use_module(builtin);
+                    convert(
+                        &format!("xe_builtin_{}(__xe_args)", builtin.name()),
+                        &signature.return_type,
+                        &XeType::Unknown,
+                    )
+                } else {
+                    call.to_string()
+                }
             }
             Some(max) => {
                 let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
@@ -960,6 +977,7 @@ impl CodeGenerator {
                 args,
                 keywords,
                 fallback,
+                field_first,
             } => {
                 let object = self.expr_as(object, &XeType::Unknown);
                 let args = self.dynamic_args(args);
@@ -969,7 +987,7 @@ impl CodeGenerator {
                     None => "None".to_string(),
                 };
                 let call = self.after_call(format!(
-                    "xe_call_method({object}, {method:?}, {args}, {keywords}, {fallback})"
+                    "xe_call_method({object}, {method:?}, {args}, {keywords}, {fallback}, {field_first})"
                 ));
                 convert(&call, &XeType::Unknown, &expr.ty)
             }
@@ -1247,7 +1265,11 @@ impl CodeGenerator {
                         format!("xe_text_length(&{})", r[0])
                     });
                 }
+        self.use_module(builtin);
+        let signature = builtin.signature();
+        let generic = builtin.module().is_some();
         let by_reference = |i: usize| match builtin {
+            _ if generic => signature.max_args.is_some() && !signature.param_type(i).is_scalar_copy(),
             Builtin::Print | Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Exit => false,
             Builtin::Append | Builtin::Insert | Builtin::Pop | Builtin::Enumerate => i == 0,
             Builtin::Range
@@ -1331,8 +1353,40 @@ impl CodeGenerator {
                 Builtin::Round => format!("xe_builtin_round({}, {})", a[0], optional(1)),
                 Builtin::Random | Builtin::Args => format!("xe_builtin_{name}()"),
                 Builtin::Exit => format!("xe_builtin_exit({})", optional(0)),
+                _ if signature.max_args.is_none() => {
+                    format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
+                }
+                _ => {
+                    let max = signature.max_args.unwrap_or(0);
+                    let passed: Vec<String> = (0..max)
+                        .map(|i| {
+                            let code = a.get(i).map(|code| {
+                                if signature.param_type(i).is_scalar_copy() {
+                                    code.clone()
+                                } else if signature.param_type(i) == XeType::Text {
+                                    format!("{code}.as_str()")
+                                } else {
+                                    format!("&{code}")
+                                }
+                            });
+                            match (code, i < signature.min_args) {
+                                (Some(code), true) => code,
+                                (Some(code), false) => format!("Some({code})"),
+                                (None, _) => "None".to_string(),
+                            }
+                        })
+                        .collect();
+                    format!("xe_builtin_{}({})", name, passed.join(", "))
+                }
             }
         })
+    }
+
+    fn use_module(&mut self, builtin: Builtin) {
+        if let Some(module) = builtin.module()
+            && !self.std_modules.contains(&module) {
+                self.std_modules.push(module);
+            }
     }
 
     fn local_type(&self, name: &str) -> Option<XeType> {

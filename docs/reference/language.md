@@ -104,7 +104,16 @@ name = "Ada"
 print(f"Hello {name}, you have {length(name) * 2} points {{bonus}}")
 ```
 
-Format specifications such as `{x:.2f}` are not supported yet; use `round(x, 2)`.
+A `:` after the expression starts a format specification, which works exactly
+like `format(value, "spec")` (Python's mini-language: fill, alignment, sign, width,
+`,` or `_` grouping, precision and type):
+
+```xe
+price = 1234.5
+print(f"{price:,.2f} | {42:>6} | {0.25:.0%} | {255:#x}")   # 1,234.50 |     42 | 25% | 0xff
+```
+
+The specification is literal text; `{x:{width}}` is not supported.
 
 ## Indexing and slicing
 
@@ -281,6 +290,9 @@ from geometry import area, unit as one
 - A module's top-level code runs once, before the code of the module that imports it.
 
 ## Built-in functions
+
+The core built-ins are below. Console, system, file, text, JSON, network and regular-expression
+functions are listed in the [Standard Library](/reference/standard-library).
 
 | Function | Purpose |
 | --- | --- |

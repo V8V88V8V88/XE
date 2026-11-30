@@ -51,7 +51,7 @@ Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, 
 
 ## Text
 
-Text values use double quotes. Escapes: `\n`, `\t`, `\r`, `\\`, `\"`.
+Text values use double quotes. Escapes: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\xHH` and `\uHHHH` (a character by its hex code, such as `"\u00e9"`). Any other escape is a compile error, so write `"\\d"` for a backslash followed by `d`.
 
 ```xe
 name = "XE"

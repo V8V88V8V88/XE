@@ -53,7 +53,7 @@ main()
 - **Structs with Methods**: Records with default field values and methods; method calls on known structs compile to direct native calls.
 - **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `f64`, `String` and `bool`.
 - **Multi-File Modules**: Namespaced imports (`import geometry`, `geometry.area(...)`) and `from helpers import format_name`.
-- **Batteries Included**: Built-ins for text, lists, maps, math, files and command-line arguments.
+- **Batteries Included**: Built-ins for text and formatting, lists, maps, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
 - **Rich Diagnostics**: Compiler and runtime errors show the file, line and source line.
 - **Built-in CLI**: One tool for running (with a build cache), compiling, installing and self-updating.
 

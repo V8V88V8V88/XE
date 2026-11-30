@@ -407,11 +407,25 @@ fn xe_call_method(
     args: Vec<XeValue>,
     keywords: Vec<(&str, XeValue)>,
     fallback: Option<XeValue>,
+    field_first: bool,
 ) -> XeValue {
     let method = match &object {
         XeValue::Struct(value) => (value.borrow().methods)(name),
         _ => None,
     };
+    let field = match &object {
+        _ if !field_first || method.is_some() => None,
+        XeValue::Struct(value) => value.borrow().get(name).cloned(),
+        XeValue::Map(map) => map.borrow().get(&XeKey::Text(name.to_string())).cloned(),
+        _ => None,
+    };
+    if let Some(function) = field {
+        return if keywords.is_empty() {
+            xe_call(&function, args)
+        } else {
+            xe_call_kw(&function, args, keywords)
+        };
+    }
     let (function, args) = match method.or(fallback) {
         Some(function) => {
             let mut full = Vec::with_capacity(args.len() + 1);
