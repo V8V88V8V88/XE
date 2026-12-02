@@ -2244,7 +2244,7 @@ print(t, type(t))
 #[test]
 fn test_fstring_errors() {
     let cases = [
-        ("print(f\"{x:.2f}\")", "format specifications"),
+        ("print(f\"{x:{x}}\")", "nested fields in format specifications"),
         ("print(f\"a } b\")", "single '}'"),
         ("print(f\"a {} b\")", "empty expression"),
         ("print(f\"a {1 +} b\")", "expected expression"),
@@ -2572,4 +2572,48 @@ print(rows)
         run_xe(source).unwrap().trim(),
         "[0, 1, 4, 9, 16]\n[4, 6, 8]\n[[1, 0], [2, 0], [2, 1]]\n{\"one\": 10, \"two\": 20}\n5050\n[\"A\", \"B\", \"C\"]\n100 [0, 1, 2]\n[5, 6, 7]\n[10, 11, 12]\n[[\"a\", \"b\"], [\"c\", \"d\"]]"
     );
+}
+
+#[test]
+fn test_string_escapes() {
+    let source = r#"
+print(length("\u0008"), "\u00e9" == "é", "\x41", length("a\0b"), "\'", "\\q")
+print(f"\u00e9{1}\x42")
+"#;
+    assert_eq!(run_xe(source).unwrap(), "1 true A 3 ' \\q\né1B\n");
+}
+
+#[test]
+fn test_string_escape_errors() {
+    let cases = [
+        (r#"print("\q")"#, "unknown escape '\\q'"),
+        (r#"print("\d+")"#, "unknown escape '\\d'"),
+        (r#"print("\u12")"#, "'\\u' must be followed by 4 hex digits"),
+        (r#"print("\xZZ")"#, "'\\x' must be followed by 2 hex digits"),
+        (r#"print("\ud800")"#, "'\\ud800' is not a valid character"),
+        (r#"print(f"{1}\q")"#, "unknown escape '\\q'"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_fields_holding_functions_win_over_library_builtins() {
+    let source = r#"
+struct Task:
+    run
+struct Job:
+    name
+    fun run(self):
+        return "method " + self.name
+fun id(v):
+    return v
+t = Task(lambda: 42)
+m = {"format": lambda x: x * 2, "count": lambda: 7}
+print(t.run(), m.format(3), m.count(), id(m).format(4))
+print(Job("x").run(), id(Job("y")).run(), {"a": 1}.to_json(), id("7").pad_left(3, "0"))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "42 6 7 8\nmethod x method y {\"a\":1} 007\n");
 }

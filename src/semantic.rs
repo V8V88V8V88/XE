@@ -1172,6 +1172,10 @@ impl SemanticAnalyzer {
                 }
             }
 
+            ExpressionKind::FunctionCall { name, args } if name == FSTRING_FORMAT_CALL => {
+                self.builtin_named_call(Builtin::Format, "format", None, args, &span)?
+            }
+
             ExpressionKind::FunctionCall { name, args } => {
                 if self.find_variable(name).is_some() {
                     let callee = self.analyze_expression(&Expression {
@@ -1200,11 +1204,26 @@ impl SemanticAnalyzer {
                         .cloned(),
                     _ => None,
                 };
+                let std_builtin = function.is_none()
+                    && !self.functions.contains_key(&function_name)
+                    && Builtin::from_name(&function_name).is_some_and(|builtin| builtin.module().is_some());
+                let field_holds_it = match &receiver.ty {
+                    XeType::Struct(name) => self
+                        .structs
+                        .get(name)
+                        .is_some_and(|fields| fields.iter().any(|field| field == method)),
+                    _ => false,
+                };
+                let maybe_field = matches!(receiver.ty, XeType::Unknown | XeType::Map);
                 if let Some(symbol) = struct_method {
                     self.named_call(&symbol, Some(receiver), args, &span)?
-                } else if receiver.ty == XeType::Unknown && self.method_names.contains_key(method) {
-                    self.dynamic_method_call(receiver, method, &function_name, args)?
-                } else if self.functions.contains_key(&function_name) || Builtin::is_builtin(&function_name) {
+                } else if receiver.ty == XeType::Unknown && self.method_names.contains_key(method)
+                    || std_builtin && maybe_field
+                {
+                    self.dynamic_method_call(receiver, method, &function_name, args, std_builtin)?
+                } else if !(std_builtin && field_holds_it)
+                    && (self.functions.contains_key(&function_name) || Builtin::is_builtin(&function_name))
+                {
                     // `object.method(args)` is `method(object, args)`.
                     self.named_call(&function_name, Some(receiver), args, &span)?
                 } else {
@@ -1679,6 +1698,18 @@ impl SemanticAnalyzer {
                 Some(span.clone()),
             ));
         };
+        self.builtin_named_call(builtin, name, receiver, args, span)
+    }
+
+    fn builtin_named_call(
+        &mut self,
+        builtin: Builtin,
+        name: &str,
+        receiver: Option<TypedExpression>,
+        args: &[Expression],
+        span: &Span,
+    ) -> XeResult<(TypedExpressionKind, XeType)> {
+        let (positional, keywords) = split_arguments(args);
         if let Some((keyword, _, keyword_span)) = keywords.first() {
             return Err(XeError::new(
                 XeErrorKind::InvalidOperation(format!(
@@ -1788,6 +1819,7 @@ impl SemanticAnalyzer {
         method: &str,
         function_name: &str,
         args: &[Expression],
+        field_first: bool,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
         for symbol in self.method_names.get(method).cloned().unwrap_or_default() {
             self.report.function_values.insert(symbol);
@@ -1813,6 +1845,7 @@ impl SemanticAnalyzer {
                 args,
                 keywords,
                 fallback,
+                field_first,
             },
             XeType::Unknown,
         ))

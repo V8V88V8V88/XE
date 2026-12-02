@@ -17,7 +17,9 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## Coming in the next release
 
-*   **f-strings**: `f"Hello {name}, total {a + b}"` builds text from expressions.
+*   **f-strings**: `f"Hello {name}, total {a + b}"` builds text from expressions, and `f"{price:,.2f}"` formats values with Python-style format specifications.
+*   **Standard Library**: Environment variables, subprocesses (`run`, `shell`), time and UTC dates, directories and binary files, path helpers, JSON (`to_json`, `from_json`), HTTP and HTTPS requests, TCP sockets, regular expressions, `format`, `ord`/`chr`, padding, `stderr` output and end-of-input detection with `read_line`. A program only includes the parts of the runtime it uses. See the [Standard Library](/reference/standard-library).
+*   **String Escapes**: `\xHH`, `\uHHHH`, `\0` and `\'` work in text, and an unknown escape such as `\q` is a compile error instead of being silently changed.
 *   **Struct Methods**: Functions defined inside a `struct` are methods (`p.move(1)`). Calls on values known to be structs compile to direct native calls. Struct fields can have default values.
 *   **Default and Keyword Arguments**: `fun greet(name, greeting = "Hello")` and `greet(greeting = "Hi", name = "Ada")`, for functions, methods, struct constructors and function values.
 *   **Unpacking**: `a, b = b, a`, `return x, y`, `for key, value in items(m):`, and the new `items`, `enumerate` and `zip` built-ins.
@@ -69,6 +71,5 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 The following areas are currently under development or not yet implemented:
 
 *   **Nested Definitions**: Functions and structs must be defined at the top level; use `lambda` for inline functions. Lambdas copy the variables they use when they are created.
-*   **Standard Library**: There is no networking or JSON support yet.
-*   **f-strings**: Format specifications such as `{x:.2f}` are not supported yet.
+*   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite, compression or cryptography yet.
 *   **Concurrency**: There is currently no support for threads or asynchronous execution.

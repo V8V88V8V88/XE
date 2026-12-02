@@ -936,8 +936,32 @@ impl Parser {
                     kind: ExpressionKind::String(text),
                     span: span.clone(),
                 },
-                FStringPart::Expression { source, line, column } => {
-                    self.parse_embedded(&source, span.source_name.clone(), line, column)?
+                FStringPart::Expression { source, spec, line, column } => {
+                    let value = self.parse_embedded(&source, span.source_name.clone(), line, column)?;
+                    match spec {
+                        None => value,
+                        Some(spec) => {
+                            if let Err(reason) = check_format_spec(&spec) {
+                                return Err(XeError::new(
+                                    XeErrorKind::Syntax(format!("invalid format specification \"{spec}\": {reason}")),
+                                    Some(span.clone()),
+                                ));
+                            }
+                            Expression {
+                                span: value.span.clone(),
+                                kind: ExpressionKind::FunctionCall {
+                                    name: FSTRING_FORMAT_CALL.to_string(),
+                                    args: vec![
+                                        value,
+                                        Expression {
+                                            kind: ExpressionKind::String(spec),
+                                            span: span.clone(),
+                                        },
+                                    ],
+                                },
+                            }
+                        }
+                    }
                 }
             };
             result = Some(match result {
@@ -1217,5 +1241,52 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Indent => "indent",
         TokenKind::Dedent => "dedent",
         TokenKind::Eof => "end of file",
+    }
+}
+
+/// Checks the syntax of an f-string format specification, as the `format` builtin parses it.
+fn check_format_spec(spec: &str) -> Result<(), String> {
+    let chars: Vec<char> = spec.chars().collect();
+    let is_align = |c: char| matches!(c, '<' | '>' | '^' | '=');
+    let mut at = 0;
+    if chars.len() >= 2 && is_align(chars[1]) {
+        at = 2;
+    } else if !chars.is_empty() && is_align(chars[0]) {
+        at = 1;
+    }
+    for flag in [&['+', '-', ' '][..], &['#'], &['0']] {
+        if at < chars.len() && flag.contains(&chars[at]) {
+            at += 1;
+        }
+    }
+    let digits = |at: &mut usize, what: &str| -> Result<bool, String> {
+        let start = *at;
+        while *at < chars.len() && chars[*at].is_ascii_digit() {
+            *at += 1;
+        }
+        if *at - start > 6 {
+            return Err(format!("the {what} is too large"));
+        }
+        Ok(*at > start)
+    };
+    digits(&mut at, "width")?;
+    if at < chars.len() && matches!(chars[at], ',' | '_') {
+        at += 1;
+    }
+    if at < chars.len() && chars[at] == '.' {
+        at += 1;
+        if !digits(&mut at, "precision")? {
+            return Err("a precision is missing after '.'".to_string());
+        }
+    }
+    if at < chars.len() {
+        if !"sdfFeEgGxXobc%".contains(chars[at]) {
+            return Err(format!("unknown format type '{}'", chars[at]));
+        }
+        at += 1;
+    }
+    match chars.get(at) {
+        Some(c) => Err(format!("unexpected '{c}'")),
+        None => Ok(()),
     }
 }

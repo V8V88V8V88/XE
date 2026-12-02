@@ -111,6 +111,7 @@ export default defineConfig({
           items: [
             { text: "CLI", link: "/reference/cli" },
             { text: "Language", link: "/reference/language" },
+            { text: "Standard Library", link: "/reference/standard-library" },
             { text: "Keywords", link: "/guide/keywords" },
             { text: "Status", link: "/reference/status" },
           ],
