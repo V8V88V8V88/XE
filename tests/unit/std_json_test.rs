@@ -126,8 +126,8 @@ fn to_json_handles_very_deep_values() {
 
 #[test]
 fn to_json_limits_the_size_of_the_result() {
-    let source = "top = []\ncur = top\nfor i in range(0, 10000):\n    n = []\n    append(cur, n)\n    cur = n\ntry:\n    to_json(top, 1000)\ncatch e:\n    print(e)\nprint(to_json([1]))\n";
-    assert_eq!(output_of(source), "to_json result would be larger than 1 GB\n[1]\n");
+    let source = "top = []\ncur = top\nfor i in range(0, 10000):\n    n = []\n    append(cur, n)\n    cur = n\ntry:\n    to_json(top, 1000)\ncatch e:\n    print(e)\nprint(to_json([1]))\ns = chr(0)\nrepeat 28 times:\n    s = s + s\ntry:\n    to_json(s)\ncatch e:\n    print(e)\nprint(length(to_json(pad_left(\"\", 1000, chr(1)))))\n";
+    assert_eq!(output_of(source), "to_json result would be larger than 1 GB\n[1]\nto_json result would be larger than 1 GB\n6002\n");
 }
 
 #[test]

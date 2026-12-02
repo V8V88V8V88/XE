@@ -439,7 +439,7 @@ for url in urls:
         http_get(url)
     catch err:
         print(err)
-for headers in [[1], {{1: "x"}}, {{"Bad Name": "x"}}, {{"@/etc/passwd": "x"}}, {{"X(1)": "x"}}, {{"X": "a\r\nInjected: 1"}}]:
+for headers in [[1], {{1: "x"}}, {{"Bad Name": "x"}}, {{"@/etc/passwd": "x"}}, {{"X(1)": "x"}}, {{"X": "a\r\nInjected: 1"}}, {{"X": "a" + chr(0) + "b"}}]:
     try:
         get_with(headers)
     catch err:
@@ -484,6 +484,7 @@ catch err:
             "invalid HTTP header name \"@/etc/passwd\"",
             "invalid HTTP header name \"X(1)\"",
             "the value of HTTP header \"X\" must not contain a line break",
+            "the value of HTTP header \"X\" must not contain a NUL character",
             "invalid HTTP method \"GE T\"",
         ]
     );

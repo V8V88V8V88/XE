@@ -59,6 +59,15 @@ impl XeJsonWriter {
 
     fn text(&mut self, text: &str) {
         let bytes = text.as_bytes();
+        let escaped: usize = bytes
+            .iter()
+            .map(|&b| match b {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+                b if b < 0x20 => 6,
+                _ => 1,
+            })
+            .sum();
+        self.reserve(escaped + 2);
         let mut start = 0;
         self.out.push('"');
         for (i, &byte) in bytes.iter().enumerate() {

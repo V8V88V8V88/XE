@@ -536,6 +536,12 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
                 name
             ));
         }
+        if value.contains('\0') {
+            xe_runtime_error(&format!(
+                "the value of HTTP header {:?} must not contain a NUL character",
+                name
+            ));
+        }
         list.push((name.clone(), value));
     }
     list
