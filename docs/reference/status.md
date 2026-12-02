@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.2.1). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.0). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -15,7 +15,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
-## Coming in the next release
+## New in v0.3.0
 
 *   **f-strings**: `f"Hello {name}, total {a + b}"` builds text from expressions, and `f"{price:,.2f}"` formats values with Python-style format specifications.
 *   **Standard Library**: Environment variables, subprocesses (`run`, `shell`), time and UTC dates, directories and binary files, path helpers, JSON (`to_json`, `from_json`), HTTP and HTTPS requests, TCP sockets, regular expressions, `format`, `ord`/`chr`, padding, `stderr` output and end-of-input detection with `read_line`. A program only includes the parts of the runtime it uses. See the [Standard Library](/reference/standard-library).
