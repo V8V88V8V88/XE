@@ -433,7 +433,7 @@ fn http_errors() {
         r#"fun get_with(headers):
     return http_get(base + "/plain", headers)
 
-urls = ["ftp://example.com/", "HTTPS-ish://x", "example.com", "http://", "http://user:pw@example.com/", "http://example.com:99999/", "http://[::1/", "http://exa mple.com/", base + "/garbage", base + "/short", base + "/bad-chunk", base + "/huge-chunk", "http://127.0.0.1:{closed_port}/"]
+urls = ["ftp://example.com/", "HTTPS-ish://x", "example.com", "http://", "http://user:pw@example.com/", "http://user:secret@exa mple.com/", "http://example.com:99999/", "http://[::1/", "http://exa mple.com/", base + "/garbage", base + "/short", base + "/bad-chunk", base + "/huge-chunk", "http://127.0.0.1:{closed_port}/"]
 for url in urls:
     try:
         http_get(url)
@@ -453,13 +453,14 @@ catch err:
     let output = run_http(&source);
     let lines: Vec<&str> = output.lines().collect();
     assert_eq!(
-        lines[..12],
+        lines[..13],
         [
             "unsupported URL scheme \"ftp\"; use http or https",
             "unsupported URL scheme \"https-ish\"; use http or https",
             "invalid URL \"example.com\"",
             "invalid URL \"http://\"",
-            "user names and passwords in URLs are not supported: \"http://user:pw@example.com/\"",
+            "user names and passwords in URLs are not supported: \"http://***@example.com/\"",
+            "invalid URL \"http://***@exa mple.com/\"",
             "invalid URL \"http://example.com:99999/\"",
             "invalid URL \"http://[::1/\"",
             "invalid URL \"http://exa mple.com/\"",
@@ -470,12 +471,12 @@ catch err:
         ]
     );
     assert!(
-        lines[12].starts_with(&format!("cannot connect to 127.0.0.1:{closed_port}: ")),
+        lines[13].starts_with(&format!("cannot connect to 127.0.0.1:{closed_port}: ")),
         "{}",
-        lines[12]
+        lines[13]
     );
     assert_eq!(
-        lines[13..],
+        lines[14..],
         [
             "HTTP headers must be a map of text to values, got list",
             "HTTP header names must be text, got number",

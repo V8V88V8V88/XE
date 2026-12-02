@@ -384,7 +384,17 @@ impl XeNetUrl {
 }
 
 fn xe_net_parse_url(url: &str) -> XeNetUrl {
-    let invalid = || -> ! { xe_runtime_error(&format!("invalid URL {:?}", url)) };
+    let shown = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            match rest[..end].rfind('@') {
+                Some(at) => format!("{}://***@{}", scheme, &rest[at + 1..]),
+                None => url.to_string(),
+            }
+        }
+        None => url.to_string(),
+    };
+    let invalid = || -> ! { xe_runtime_error(&format!("invalid URL {:?}", shown)) };
     let Some((scheme, rest)) = url.split_once("://") else {
         invalid()
     };
@@ -416,7 +426,7 @@ fn xe_net_parse_url(url: &str) -> XeNetUrl {
     if authority.contains('@') {
         xe_runtime_error(&format!(
             "user names and passwords in URLs are not supported: {:?}",
-            url
+            shown
         ));
     }
     let (host, port) = if authority.starts_with('[') {

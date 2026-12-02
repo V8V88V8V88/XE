@@ -33,7 +33,11 @@ fn xe_text_fill(fill: Option<&str>, name: &str) -> char {
 
 fn xe_text_padding(text: &str, width: f64, fill: Option<&str>, name: &str) -> String {
     let fill = xe_text_fill(fill, name);
-    let width = xe_whole_number(width, &format!("{}() width", name)).max(0) as usize;
+    let width = xe_whole_number(width, &format!("{}() width", name)).max(0);
+    if width > 999_999 {
+        xe_runtime_error(&format!("{}() width must be at most 999999, got {}", name, width));
+    }
+    let width = width as usize;
     let missing = width.saturating_sub(text.chars().count());
     std::iter::repeat(fill).take(missing).collect()
 }
@@ -133,7 +137,14 @@ fn xe_builtin_parse_int(text: &str, base: Option<f64>) -> f64 {
             .and_then(|value| value.checked_add(digit as u128));
         approximate = approximate * base as f64 + digit as f64;
     }
-    let magnitude = exact.map(|value| value as f64).unwrap_or(approximate);
+    let magnitude = match exact {
+        Some(value) => value as f64,
+        None if base == 10 => digits.parse::<f64>().unwrap_or(f64::INFINITY),
+        None => approximate,
+    };
+    if !magnitude.is_finite() {
+        xe_runtime_error(&format!("\"{}\" is too large for a number", text.trim()));
+    }
     if negative && magnitude != 0.0 { -magnitude } else { magnitude }
 }
 
@@ -487,8 +498,12 @@ fn xe_text_format_number(value: f64, parsed: &XeTextSpec, spec: &str) -> String 
             let mut grouped = xe_text_group(&digits, separator, size);
             if fill == '0' && align == '=' {
                 let taken = lead.chars().count() + rest.chars().count();
-                while grouped.len() + taken < parsed.width {
-                    digits.insert(0, '0');
+                let mut count = digits.len();
+                while count + (count - 1) / size + taken < parsed.width {
+                    count += 1;
+                }
+                if count > digits.len() {
+                    digits.insert_str(0, &"0".repeat(count - digits.len()));
                     grouped = xe_text_group(&digits, separator, size);
                 }
             }

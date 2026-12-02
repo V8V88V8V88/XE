@@ -39,6 +39,9 @@ fn padding_counts_characters() {
     assert!(error_of("print(pad_left(\"a\", 3, \"ab\"))\n").contains("pad_left() fill must be exactly one character, got \"ab\""));
     assert!(error_of("print(pad_right(\"a\", 3, \"\"))\n").contains("pad_right() fill must be exactly one character"));
     assert!(error_of("print(pad_left(\"a\", 2.5))\n").contains("pad_left() width must be a whole number"));
+    assert!(error_of("print(pad_left(\"x\", 1000000000000))\n").contains("pad_left() width must be at most 999999, got 1000000000000"));
+    assert!(error_of("print(pad_right(\"x\", 1000000))\n").contains("pad_right() width must be at most 999999"));
+    assert_eq!(output_of("print(length(pad_left(\"x\", 999999)))\n"), "999999\n");
 }
 
 #[test]
@@ -81,6 +84,10 @@ fn parse_int_in_any_base() {
     assert!(error_of("print(parse_int(\"-\", 16))\n").contains("base-16 whole number"));
     assert!(error_of("print(parse_int(\"1\", 37))\n").contains("parse_int() base must be a whole number from 2 to 36, got 37"));
     assert!(error_of("print(parse_int(\"1\", 2.5))\n").contains("base must be a whole number"));
+    let huge = "9".repeat(400);
+    assert!(error_of(&format!("print(parse_int(\"{huge}\"))\n")).contains("is too large for a number"));
+    assert!(error_of(&format!("print(parse_int(\"{}\", 36))\n", "z".repeat(300))).contains("is too large for a number"));
+    assert_eq!(output_of(&format!("s = \"1{}\"\nprint(parse_int(s) == convert(s, \"number\"))\n", "0".repeat(60))), "true\n");
 }
 
 #[test]
@@ -296,4 +303,12 @@ fn fstring_spec_errors() {
     assert_eq!(outcome.stdout, "before\n");
     assert!(outcome.stderr.contains("format type 'd' needs a number, got text"), "{}", outcome.stderr);
     assert_eq!(output_of("try:\n    print(f\"{1.5:x}\")\ncatch e:\n    print(e)\n"), "format type 'x' needs a whole number, got 1.5\n");
+}
+
+#[test]
+fn format_pads_grouped_numbers_quickly() {
+    assert_eq!(
+        output_of("print(format(1234, \"08,\"), format(-5, \"010,d\"), format(255, \"010_x\"), format(7, \"03,\"))\nprint(length(format(1, \"0999999,\")))\n"),
+        "0,001,234 -0,000,005 0_0000_00ff 007\n999999\n"
+    );
 }
