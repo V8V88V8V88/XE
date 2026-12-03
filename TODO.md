@@ -23,6 +23,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 - [x] Add a `set` type, like Python's `set`, Go's `map[T]bool` and Rust's `HashSet`.
 - [x] Allow lists as map keys, so grid positions can be keys: `seen[[x, y]] = true`. Today it fails with `a list cannot be used as a map key`. The workaround, text keys like `f"{x},{y}"`, is twice as slow as Python's tuple set (0.78 s and 204 MB vs 0.35 s and 133 MB for a million positions).
+- [x] Map and set hashing: a fast hash with a random seed per run, and a switch to randomly keyed SipHash for any map whose keys collide on purpose.
 - [ ] Add a heap (priority queue) for Dijkstra and other shortest paths, like Python's `heapq`, Go's `container/heap` and Rust's `BinaryHeap`.
 - [ ] Add a deque for BFS. `pop(list, 0)` shifts the whole list every time. Python has `deque`, and Rust has `VecDeque`.
 - [ ] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.

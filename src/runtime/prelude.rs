@@ -108,22 +108,84 @@ impl fmt::Display for XeItem<'_> {
     }
 }
 
-const XE_SLOT_EMPTY: u32 = u32::MAX;
-const XE_SLOT_DELETED: u32 = u32::MAX - 1;
+fn xe_fold(a: u64, b: u64) -> u64 {
+    let product = (a as u128).wrapping_mul(b as u128);
+    (product as u64) ^ ((product >> 64) as u64)
+}
 
 thread_local! {
-    static XE_HASH_STATE: std::collections::hash_map::RandomState =
+    /// Random keys chosen once per run, so collisions cannot be precomputed.
+    static XE_HASH_SEED: (u64, u64) = {
+        use std::hash::BuildHasher;
+        let state = std::collections::hash_map::RandomState::new();
+        (state.hash_one(1u8) | 1, state.hash_one(2u8) | 1)
+    };
+    static XE_SECURE_HASH: std::collections::hash_map::RandomState =
         std::collections::hash_map::RandomState::new();
 }
 
-fn xe_hash_key(key: &XeKey) -> u64 {
-    use std::hash::BuildHasher;
-    XE_HASH_STATE.with(|state| state.hash_one(key))
+/// A seeded folded-multiply hash, in the style of foldhash and wyhash.
+struct XeFastHasher {
+    state: u64,
+    key: u64,
 }
+
+impl std::hash::Hasher for XeFastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.write_u64(u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let rest = chunks.remainder();
+        let mut last = [0u8; 8];
+        last[..rest.len()].copy_from_slice(rest);
+        self.write_u64(u64::from_le_bytes(last) ^ ((rest.len() as u64) << 56));
+    }
+
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(n as u64);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+
+    fn write_isize(&mut self, n: isize) {
+        self.write_u64(n as u64);
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.state = xe_fold(self.state ^ n, 0x2d35_8dcc_aa6c_78a5 ^ self.key).rotate_left(23);
+    }
+
+    fn finish(&self) -> u64 {
+        xe_fold(self.state, self.key)
+    }
+}
+
+fn xe_fast_hash(key: &XeKey) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let (state, seed) = XE_HASH_SEED.with(|seed| *seed);
+    let mut hasher = XeFastHasher { state, key: seed };
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Randomly keyed SipHash: slower, but collisions cannot be crafted without the key.
+fn xe_secure_hash(key: &XeKey) -> u64 {
+    use std::hash::BuildHasher;
+    XE_SECURE_HASH.with(|state| state.hash_one(key))
+}
+
+const XE_SLOT_EMPTY: u32 = u32::MAX;
+const XE_SLOT_DELETED: u32 = u32::MAX - 1;
 
 /// An insertion-ordered map, laid out like CPython's dict: the entries in insertion order,
 /// and an open-addressing table of entry positions, so each key is stored once.
 /// A set is an `XeMap<()>`.
+///
+/// Keys are hashed with a fast seeded hash. If lookups probe far more slots than a good
+/// hash would (a sign of keys crafted to collide), the map switches to SipHash for good.
 #[derive(Clone)]
 struct XeMap<V = XeValue> {
     entries: Vec<Option<(XeKey, V)>>,
@@ -131,47 +193,85 @@ struct XeMap<V = XeValue> {
     slots: Vec<u32>,
     live: usize,
     deleted: usize,
+    secure: bool,
+    operations: usize,
+    probes: usize,
 }
 
 impl<V> Default for XeMap<V> {
     fn default() -> Self {
-        XeMap { entries: Vec::new(), hashes: Vec::new(), slots: Vec::new(), live: 0, deleted: 0 }
+        XeMap {
+            entries: Vec::new(),
+            hashes: Vec::new(),
+            slots: Vec::new(),
+            live: 0,
+            deleted: 0,
+            secure: false,
+            operations: 0,
+            probes: 0,
+        }
     }
 }
 
 impl<V> XeMap<V> {
-    /// The slot holding `key`, if it is in the map.
-    fn find(&self, hash: u64, key: &XeKey) -> Option<usize> {
+    fn hash(&self, key: &XeKey) -> u64 {
+        if self.secure {
+            xe_secure_hash(key)
+        } else {
+            xe_fast_hash(key)
+        }
+    }
+
+    /// The slot holding `key`, if it is in the map, and how many slots were probed past the first.
+    fn find(&self, hash: u64, key: &XeKey) -> (Option<usize>, usize) {
         if self.slots.is_empty() {
-            return None;
+            return (None, 0);
         }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
+        let mut probes = 0;
         loop {
             match self.slots[i] {
-                XE_SLOT_EMPTY => return None,
+                XE_SLOT_EMPTY => return (None, probes),
                 XE_SLOT_DELETED => {}
                 entry => {
                     let entry = entry as usize;
                     if self.hashes[entry] == hash
                         && self.entries[entry].as_ref().is_some_and(|(k, _)| k == key)
                     {
-                        return Some(i);
+                        return (Some(i), probes);
                     }
                 }
             }
             i = (i + 1) & mask;
+            probes += 1;
         }
     }
 
     fn get(&self, key: &XeKey) -> Option<&V> {
-        let slot = self.find(xe_hash_key(key), key)?;
+        let slot = self.find(self.hash(key), key).0?;
         self.entries[self.slots[slot] as usize].as_ref().map(|(_, value)| value)
     }
 
     fn insert(&mut self, key: XeKey, value: V) {
-        let hash = xe_hash_key(&key);
-        if let Some(slot) = self.find(hash, &key) {
+        let hash = self.hash(&key);
+        let (found, probes) = self.find(hash, &key);
+        if !self.secure {
+            // A good hash averages about one probe here; 16 means the keys collide on purpose.
+            self.operations += 1;
+            self.probes += probes;
+            if self.probes > 16 * self.operations + 64 {
+                self.secure = true;
+                self.hashes = self
+                    .entries
+                    .iter()
+                    .map(|entry| entry.as_ref().map_or(0, |(key, _)| xe_secure_hash(key)))
+                    .collect();
+                self.rebuild();
+                return self.insert(key, value);
+            }
+        }
+        if let Some(slot) = found {
             if let Some(entry) = &mut self.entries[self.slots[slot] as usize] {
                 entry.1 = value;
             }
@@ -195,7 +295,7 @@ impl<V> XeMap<V> {
     }
 
     fn remove(&mut self, key: &XeKey) -> Option<V> {
-        let slot = self.find(xe_hash_key(key), key)?;
+        let slot = self.find(self.hash(key), key).0?;
         let entry = self.slots[slot] as usize;
         self.slots[slot] = XE_SLOT_DELETED;
         self.deleted += 1;
@@ -227,6 +327,8 @@ impl<V> XeMap<V> {
         }
         self.slots = vec![XE_SLOT_EMPTY; size];
         self.deleted = 0;
+        self.operations = 0;
+        self.probes = 0;
         let mask = size - 1;
         for (entry, hash) in self.hashes.iter().enumerate() {
             let mut i = *hash as usize & mask;

@@ -2438,6 +2438,50 @@ print(length(m), keys(m)[0], keys(m)[1], keys(m)[-1], m[0], has_key(m, 2), ok, s
 }
 
 #[test]
+fn test_map_switches_to_secure_hash_when_keys_collide() {
+    let source = r#"
+m = {}
+s = set()
+for i in range(100000):
+    m[i] = i
+    add(s, [i, "k"])
+total = 0
+for i in range(100000):
+    total += m[i]
+remove(m, 5)
+print(length(m), length(s), total, keys(m)[0], keys(m)[5], has_key(m, 5), [99999, "k"] in s)
+"#;
+    let marker = "fn xe_fast_hash(key: &XeKey) -> u64 {";
+    let rust = compile_xe(source).unwrap();
+    assert!(rust.contains(marker));
+    let rust = rust.replacen(marker, &format!("{marker}\n    return 7;"), 1);
+
+    let dir = std::env::temp_dir().join(format!("xe_collide_test_{}", get_unique_id()));
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.rs");
+    let program = dir.join("program");
+    fs::write(&main, rust).unwrap();
+    let built = Command::new("rustc")
+        .arg(&main)
+        .arg("-o")
+        .arg(&program)
+        .args(["-C", "opt-level=3", "--edition", "2024"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let start = std::time::Instant::now();
+    let output = Command::new(&program).output().unwrap();
+    let elapsed = start.elapsed();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "99999 100000 4999950000 0 6 false true\n"
+    );
+    assert!(elapsed.as_secs() < 10, "colliding keys took {elapsed:?}");
+}
+
+#[test]
 fn test_set_errors() {
     let cases = [
         ("remove(set([1]), 9)", "remove(): 9 is not in the set"),
