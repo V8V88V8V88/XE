@@ -11,13 +11,14 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 | `boolean` | `true`, `false` | |
 | `none` | `none` | The absence of a value |
 | `list` | `[1, 2, 3]` | Ordered, mutable, zero-based; negative indexes count from the end |
-| `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text or booleans; keeps insertion order |
+| `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text, booleans or lists of these; keeps insertion order |
+| `set` | `set([1, 2])` | Each item once, keeps insertion order; items follow the map key rules |
 | `struct` | `Point(1, 2)` | User-defined records with named fields |
 | `function` | `double`, `lambda x: x * 2` | Functions are values |
 
 ### Shared values
 
-Lists, maps, structs and functions are **shared references**, as in Python. Assigning
+Lists, maps, sets, structs and functions are **shared references**, as in Python. Assigning
 one or passing it to a function does not copy it:
 
 ```xe
@@ -63,7 +64,7 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 - `/` is floating-point division; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
 - `==` compares values deeply; numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
-- `in` checks list membership, substrings in text, and keys in maps and structs.
+- `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
 - `a if condition else b` evaluates `condition` and then only one of `a` and `b`.
 
@@ -131,7 +132,7 @@ access outside it is a runtime error.
 
 - `if` / `elif` / `else`
 - `while condition:`
-- `for name in iterable:` over lists, text (characters), maps (keys) and structs (field names)
+- `for name in iterable:` over lists, text (characters), maps (keys), sets and structs (field names)
 - `for a, b in iterable:` unpacks each item, e.g. `for key, value in items(m):`
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
@@ -298,18 +299,21 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | --- | --- |
 | `print(...)` | Print values separated by spaces |
 | `input(prompt)` | Read a line of text (surrounding whitespace removed) |
-| `length(value)` | Characters in text, items in a list, entries in a map |
+| `length(value)` | Characters in text, items in a list or set, entries in a map |
 | `type(value)` | Type name as text: `"number"`, `"list"`, ... |
 | `convert(value, "number" \| "text" \| "boolean")` | Convert between types |
 | `range(stop)`, `range(start, stop, step)` | List of numbers |
 | `append(list, item)` | Add to the end; returns the list |
 | `insert(list, index, item)` | Insert before `index` |
 | `pop(list)`, `pop(list, index)` | Remove and return an item |
-| `remove(map, key)` / `remove(list, value)` | Remove a key, or the first matching value |
+| `remove(map, key)` / `remove(set, item)` / `remove(list, value)` | Remove a key or item, or the first matching value |
 | `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
 | `reverse(list)` | Reverse in place; return the list |
-| `copy(value)` | Shallow copy of a list, map or struct |
+| `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
+| `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set |
+| `add(set, item)` | Add an item; `true` when it was not already there |
+| `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | A new set from two sets, lists or texts |
 | `items(map)` | `[key, value]` pairs of a map or struct |
 | `enumerate(items)`, `enumerate(items, start)` | `[index, item]` pairs |
 | `zip(a, b, ...)` | Lists of items at the same position, up to the shortest input |

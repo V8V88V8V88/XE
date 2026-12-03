@@ -145,7 +145,7 @@ Use `copy(list)` when you need an independent copy. The same applies to maps and
 
 ## Maps
 
-Map keys can be numbers, text or booleans; `1` and `"1"` are different keys. Maps keep insertion order.
+Map keys can be numbers, text, booleans, or lists of these; `1` and `"1"` are different keys. Maps keep insertion order.
 
 ```xe
 user = {
@@ -164,6 +164,31 @@ remove(user, "admin")
 for key in user:
     print(key, user[key])
 ```
+
+A list key is copied when it is stored, so changing the list afterwards does not change the key. This makes lists useful as positions on a grid:
+
+```xe
+grid = {}
+grid[[2, 3]] = "#"
+print(grid[[2, 3]], has_key(grid, [0, 0]))   # # false
+```
+
+## Sets
+
+A set holds each item once and keeps insertion order. Items follow the same rules as map keys.
+
+```xe
+seen = set()
+print(add(seen, [0, 0]))   # true: it was new
+print(add(seen, [0, 0]))   # false: it was already there
+print([0, 0] in seen, length(seen))
+
+letters = set("hello")     # {"h", "e", "l", "o"}
+remove(letters, "h")
+print(union(letters, ["x"]), intersection(letters, "low"), difference(letters, "l"))
+```
+
+`set()` also takes a list, a map (its keys) or another set. Loop over a set with `for item in seen`.
 
 ## Structs
 

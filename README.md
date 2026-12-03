@@ -53,7 +53,7 @@ main()
 - **Structs with Methods**: Records with default field values and methods; method calls on known structs compile to direct native calls.
 - **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `f64`, `String` and `bool`.
 - **Multi-File Modules**: Namespaced imports (`import geometry`, `geometry.area(...)`) and `from helpers import format_name`.
-- **Batteries Included**: Built-ins for text and formatting, lists, maps, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
+- **Batteries Included**: Built-ins for text and formatting, lists, maps, sets, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
 - **Rich Diagnostics**: Compiler and runtime errors show the file, line and source line.
 - **Built-in CLI**: One tool for running (with a build cache), compiling, installing and self-updating.
 
@@ -142,6 +142,7 @@ version = 0.1         # Number (f64)
 is_fast = true        # Boolean (bool)
 items = [1, 2, 3, 4]  # List (shared, like Python)
 user = {"name": "Ada"} # Map
+seen = set([[0, 0]])  # Set (lists can be set items and map keys)
 nothing = none        # None
 ```
 
@@ -250,8 +251,8 @@ npm run docs:dev
 - [x] `try` / `catch` error handling
 - [x] f-strings, comprehensions, unpacking, default and keyword arguments
 - [x] Struct methods
-- [ ] Sorting by key, and comparing lists item by item
-- [ ] Sets, and lists as map keys
+- [x] Sorting by key, and comparing lists item by item
+- [x] Sets, and lists as map keys
 - [ ] 64-bit integers: exact whole numbers, and fast `%` and `//`
 - [ ] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
 - [ ] Fast text indexing (`s[i]` in constant time)

@@ -117,6 +117,7 @@ impl XeJsonWriter {
             XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
+            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(xe_iter(value)))),
             XeValue::Struct(object) => XeJsonContainer::Struct(object.clone()),
         };
         let (opening, closing) = container.brackets();
@@ -167,7 +168,7 @@ impl XeJsonWriter {
                         XeKey::Text(s) => self.key(top, index, s),
                         other => {
                             let name = other.to_value().to_string();
-                            if map.index.contains_key(&XeKey::Text(name.clone())) {
+                            if map.get(&XeKey::Text(name.clone())).is_some() {
                                 xe_runtime_error(&format!(
                                     "cannot convert a map with both {} and {:?} as keys to JSON",
                                     name, name

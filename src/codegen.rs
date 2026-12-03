@@ -1303,6 +1303,10 @@ impl CodeGenerator {
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
                 Builtin::Sort if a.len() == 2 => format!("xe_builtin_sort_by(&{}, &{})", a[0], a[1]),
+                Builtin::Set => match a.first() {
+                    Some(items) => format!("xe_builtin_set(Some(&{items}))"),
+                    None => "xe_builtin_set(None)".to_string(),
+                },
                 Builtin::Enumerate => format!("xe_builtin_enumerate(&{}, {})", a[0], optional(1)),
                 Builtin::Input => match a.first() {
                     Some(prompt) => format!("xe_builtin_input(&{prompt})"),
@@ -1330,6 +1334,10 @@ impl CodeGenerator {
                 | Builtin::StartsWith
                 | Builtin::EndsWith
                 | Builtin::Find
+                | Builtin::Add
+                | Builtin::Union
+                | Builtin::Intersection
+                | Builtin::Difference
                 | Builtin::WriteFile
                 | Builtin::AppendFile => format!("xe_builtin_{}(&{}, &{})", name, a[0], a[1]),
                 Builtin::Replace => format!("xe_builtin_replace(&{}, &{}, &{})", a[0], a[1], a[2]),

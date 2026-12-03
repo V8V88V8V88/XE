@@ -28,29 +28,53 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // Values
 // ---------------------------------------------------------------------------
 
-/// A hashable map key: numbers, text and booleans can be keys.
+/// A hashable map key or set item: numbers, text, booleans, and lists of these.
+/// A list is copied when it becomes a key, so changing the list later does not change the key.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum XeKey {
     Number(u64),
     Text(String),
     Boolean(bool),
+    List(Vec<XeKey>),
 }
 
 impl XeKey {
     fn from_value(value: &XeValue) -> XeKey {
+        XeKey::try_from_value(value).unwrap_or_else(|problem| xe_runtime_error(&problem))
+    }
+
+    fn try_from_value(value: &XeValue) -> Result<XeKey, String> {
+        XeKey::build(value, &mut Vec::new())
+    }
+
+    fn build(value: &XeValue, open: &mut Vec<usize>) -> Result<XeKey, String> {
         match value {
             XeValue::Number(n) => {
                 if n.is_nan() {
-                    xe_runtime_error("NaN cannot be used as a map key");
+                    return Err("NaN cannot be used as a map key or set item".to_string());
                 }
                 // 0 and -0 are the same key.
                 let n = if *n == 0.0 { 0.0 } else { *n };
-                XeKey::Number(n.to_bits())
+                Ok(XeKey::Number(n.to_bits()))
             }
-            XeValue::Text(s) => XeKey::Text(s.clone()),
-            XeValue::Boolean(b) => XeKey::Boolean(*b),
-            other => xe_runtime_error(&format!(
-                "a {} cannot be used as a map key; use a number, text or boolean",
+            XeValue::Text(s) => Ok(XeKey::Text(s.clone())),
+            XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
+            XeValue::List(items) => {
+                let address = Rc::as_ptr(items) as usize;
+                if open.contains(&address) {
+                    return Err("a list that contains itself cannot be used as a map key or set item".to_string());
+                }
+                open.push(address);
+                let keys = items
+                    .borrow()
+                    .iter()
+                    .map(|item| XeKey::build(item, open))
+                    .collect::<Result<Vec<_>, _>>();
+                open.pop();
+                Ok(XeKey::List(keys?))
+            }
+            other => Err(format!(
+                "a {} cannot be used as a map key or set item; use a number, text, boolean or list",
                 other.type_name()
             )),
         }
@@ -61,6 +85,7 @@ impl XeKey {
             XeKey::Number(bits) => XeValue::Number(f64::from_bits(*bits)),
             XeKey::Text(s) => XeValue::Text(s.clone()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
+            XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
         }
     }
 }
@@ -83,59 +108,141 @@ impl fmt::Display for XeItem<'_> {
     }
 }
 
-/// An insertion-ordered map.
-#[derive(Clone, Default)]
-struct XeMap {
-    entries: Vec<Option<(XeKey, XeValue)>>,
-    index: HashMap<XeKey, usize>,
+const XE_SLOT_EMPTY: u32 = u32::MAX;
+const XE_SLOT_DELETED: u32 = u32::MAX - 1;
+
+thread_local! {
+    static XE_HASH_STATE: std::collections::hash_map::RandomState =
+        std::collections::hash_map::RandomState::new();
 }
 
-impl XeMap {
-    fn get(&self, key: &XeKey) -> Option<&XeValue> {
-        self.index
-            .get(key)
-            .and_then(|&i| self.entries[i].as_ref())
-            .map(|(_, value)| value)
-    }
+fn xe_hash_key(key: &XeKey) -> u64 {
+    use std::hash::BuildHasher;
+    XE_HASH_STATE.with(|state| state.hash_one(key))
+}
 
-    fn insert(&mut self, key: XeKey, value: XeValue) {
-        match self.index.get(&key) {
-            Some(&i) => {
-                if let Some(entry) = &mut self.entries[i] {
-                    entry.1 = value;
+/// An insertion-ordered map, laid out like CPython's dict: the entries in insertion order,
+/// and an open-addressing table of entry positions, so each key is stored once.
+/// A set is an `XeMap<()>`.
+#[derive(Clone)]
+struct XeMap<V = XeValue> {
+    entries: Vec<Option<(XeKey, V)>>,
+    hashes: Vec<u64>,
+    slots: Vec<u32>,
+    live: usize,
+    deleted: usize,
+}
+
+impl<V> Default for XeMap<V> {
+    fn default() -> Self {
+        XeMap { entries: Vec::new(), hashes: Vec::new(), slots: Vec::new(), live: 0, deleted: 0 }
+    }
+}
+
+impl<V> XeMap<V> {
+    /// The slot holding `key`, if it is in the map.
+    fn find(&self, hash: u64, key: &XeKey) -> Option<usize> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = hash as usize & mask;
+        loop {
+            match self.slots[i] {
+                XE_SLOT_EMPTY => return None,
+                XE_SLOT_DELETED => {}
+                entry => {
+                    let entry = entry as usize;
+                    if self.hashes[entry] == hash
+                        && self.entries[entry].as_ref().is_some_and(|(k, _)| k == key)
+                    {
+                        return Some(i);
+                    }
                 }
             }
-            None => {
-                self.index.insert(key.clone(), self.entries.len());
-                self.entries.push(Some((key, value)));
-            }
+            i = (i + 1) & mask;
         }
     }
 
-    fn remove(&mut self, key: &XeKey) -> Option<XeValue> {
-        let i = self.index.remove(key)?;
-        let (_, value) = self.entries[i].take()?;
-        if self.entries.len() > 2 * self.index.len() + 8 {
-            self.compact();
+    fn get(&self, key: &XeKey) -> Option<&V> {
+        let slot = self.find(xe_hash_key(key), key)?;
+        self.entries[self.slots[slot] as usize].as_ref().map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, key: XeKey, value: V) {
+        let hash = xe_hash_key(&key);
+        if let Some(slot) = self.find(hash, &key) {
+            if let Some(entry) = &mut self.entries[self.slots[slot] as usize] {
+                entry.1 = value;
+            }
+            return;
+        }
+        if (self.live + self.deleted + 1) * 3 > self.slots.len() * 2 {
+            self.rebuild();
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = hash as usize & mask;
+        while self.slots[i] != XE_SLOT_EMPTY && self.slots[i] != XE_SLOT_DELETED {
+            i = (i + 1) & mask;
+        }
+        if self.slots[i] == XE_SLOT_DELETED {
+            self.deleted -= 1;
+        }
+        self.slots[i] = self.entries.len() as u32;
+        self.entries.push(Some((key, value)));
+        self.hashes.push(hash);
+        self.live += 1;
+    }
+
+    fn remove(&mut self, key: &XeKey) -> Option<V> {
+        let slot = self.find(xe_hash_key(key), key)?;
+        let entry = self.slots[slot] as usize;
+        self.slots[slot] = XE_SLOT_DELETED;
+        self.deleted += 1;
+        self.live -= 1;
+        let (_, value) = self.entries[entry].take()?;
+        if self.entries.len() > 2 * self.live + 8 {
+            self.rebuild();
         }
         Some(value)
     }
 
-    fn compact(&mut self) {
-        self.entries.retain(Option::is_some);
-        for (i, entry) in self.entries.iter().enumerate() {
-            if let Some((key, _)) = entry {
-                *self.index.get_mut(key).unwrap() = i;
+    /// Drops removed entries and rebuilds the table with room to grow.
+    fn rebuild(&mut self) {
+        if self.live < self.entries.len() {
+            let mut hashes = self.hashes.iter();
+            let mut kept = Vec::with_capacity(self.live);
+            self.entries.retain(|entry| {
+                let hash = *hashes.next().unwrap();
+                if entry.is_some() {
+                    kept.push(hash);
+                }
+                entry.is_some()
+            });
+            self.hashes = kept;
+        }
+        let size = ((self.live + 1) * 2).next_power_of_two().max(8);
+        if size >= XE_SLOT_DELETED as usize {
+            xe_runtime_error("a map or set cannot hold this many items");
+        }
+        self.slots = vec![XE_SLOT_EMPTY; size];
+        self.deleted = 0;
+        let mask = size - 1;
+        for (entry, hash) in self.hashes.iter().enumerate() {
+            let mut i = *hash as usize & mask;
+            while self.slots[i] != XE_SLOT_EMPTY {
+                i = (i + 1) & mask;
             }
+            self.slots[i] = entry as u32;
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = &(XeKey, XeValue)> {
+    fn iter(&self) -> impl Iterator<Item = &(XeKey, V)> {
         self.entries.iter().flatten()
     }
 
     fn len(&self) -> usize {
-        self.index.len()
+        self.live
     }
 }
 
@@ -182,6 +289,8 @@ enum XeValue {
     Boolean(bool),
     List(Rc<RefCell<Vec<XeValue>>>),
     Map(Rc<RefCell<XeMap>>),
+    /// An insertion-ordered set.
+    Set(Rc<RefCell<XeMap<()>>>),
     Struct(Rc<RefCell<XeStruct>>),
     Function(Rc<XeFunction>),
 }
@@ -219,6 +328,7 @@ impl XeValue {
             XeValue::Boolean(_) => "boolean",
             XeValue::List(_) => "list",
             XeValue::Map(_) => "map",
+            XeValue::Set(_) => "set",
             XeValue::Struct(_) => "struct",
             XeValue::Function(_) => "function",
         }
@@ -444,7 +554,7 @@ fn xe_call_method(
 
 fn xe_unpack(value: XeValue, count: usize) -> Vec<XeValue> {
     let items = match &value {
-        XeValue::List(_) | XeValue::Text(_) | XeValue::Map(_) => xe_iter(&value),
+        XeValue::List(_) | XeValue::Text(_) | XeValue::Map(_) | XeValue::Set(_) => xe_iter(&value),
         other => xe_runtime_error(&format!("cannot unpack a {} value", other.type_name())),
     };
     if items.len() != count {
@@ -519,6 +629,20 @@ impl fmt::Display for XeValue {
                 }
                 write!(f, "}}")
             }),
+            XeValue::Set(set) => {
+                let set = set.borrow();
+                if set.len() == 0 {
+                    return write!(f, "set()");
+                }
+                write!(f, "{{")?;
+                for (i, (key, _)) in set.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", key)?;
+                }
+                write!(f, "}}")
+            }
             XeValue::Struct(object) => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
                     let object = object.borrow();
@@ -755,6 +879,10 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| xe_eq(x, y))
             })
         }
+        (XeValue::Set(a), XeValue::Set(b)) => {
+            let (a, b) = (a.borrow(), b.borrow());
+            a.len() == b.len() && a.iter().all(|(item, _)| b.get(item).is_some())
+        }
         (XeValue::Map(a), XeValue::Map(b)) => {
             if Rc::ptr_eq(a, b) {
                 return true;
@@ -831,6 +959,7 @@ fn xe_truthy(value: &XeValue) -> bool {
         XeValue::Boolean(b) => *b,
         XeValue::List(items) => !items.borrow().is_empty(),
         XeValue::Map(map) => map.borrow().len() > 0,
+        XeValue::Set(set) => set.borrow().len() > 0,
         XeValue::Struct(_) | XeValue::Function(_) => true,
     }
 }
@@ -1016,6 +1145,7 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
         XeValue::List(items) => items.borrow().clone(),
         XeValue::Text(s) => s.chars().map(|c| XeValue::Text(c.to_string())).collect(),
         XeValue::Map(map) => map.borrow().iter().map(|(k, _)| k.to_value()).collect(),
+        XeValue::Set(set) => set.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Struct(object) => object
             .borrow()
             .fields
@@ -1098,6 +1228,7 @@ fn xe_builtin_length(value: &XeValue) -> f64 {
         XeValue::Text(s) => s.chars().count() as f64,
         XeValue::List(items) => items.borrow().len() as f64,
         XeValue::Map(map) => map.borrow().len() as f64,
+        XeValue::Set(set) => set.borrow().len() as f64,
         XeValue::Struct(object) => object.borrow().fields.len() as f64,
         other => xe_runtime_error(&format!(
             "length() expected text, list, map, or struct, got {}",
@@ -1162,6 +1293,13 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
                 .remove(&key)
                 .unwrap_or_else(|| xe_runtime_error(&format!("key {} not found in map", key)))
         }
+        XeValue::Set(set) => {
+            let item = XeKey::from_value(key);
+            if set.borrow_mut().remove(&item).is_none() {
+                xe_runtime_error(&format!("remove(): {} is not in the set", item));
+            }
+            key.clone()
+        }
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             match items.iter().position(|item| xe_eq(item, key)) {
@@ -1169,7 +1307,7 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
                 None => xe_runtime_error(&format!("remove(): {} is not in the list", key)),
             }
         }
-        other => xe_runtime_error(&format!("remove() expected a map or list, got {}", other.type_name())),
+        other => xe_runtime_error(&format!("remove() expected a map, set or list, got {}", other.type_name())),
     }
 }
 
@@ -1192,8 +1330,8 @@ fn xe_builtin_values(value: &XeValue) -> XeValue {
 
 fn xe_builtin_has_key(target: &XeValue, key: &XeValue) -> bool {
     match (target, key) {
-        (XeValue::Map(map), XeValue::Number(_) | XeValue::Text(_) | XeValue::Boolean(_)) => {
-            map.borrow().get(&XeKey::from_value(key)).is_some()
+        (XeValue::Map(map), _) => {
+            XeKey::try_from_value(key).is_ok_and(|key| map.borrow().get(&key).is_some())
         }
         (XeValue::Struct(object), XeValue::Text(field)) => object.borrow().get(field).is_some(),
         _ => false,
@@ -1205,8 +1343,9 @@ fn xe_builtin_contains(container: &XeValue, item: &XeValue) -> bool {
         XeValue::List(items) => items.borrow().iter().any(|v| xe_eq(v, item)),
         XeValue::Text(s) => s.contains(&item.to_string()),
         XeValue::Map(_) | XeValue::Struct(_) => xe_builtin_has_key(container, item),
+        XeValue::Set(set) => XeKey::try_from_value(item).is_ok_and(|item| set.borrow().get(&item).is_some()),
         other => xe_runtime_error(&format!(
-            "contains() expected a list, text, map, or struct, got {}",
+            "contains() expected a list, text, map, set or struct, got {}",
             other.type_name()
         )),
     }
@@ -1415,6 +1554,79 @@ fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'stat
     }
 }
 
+fn xe_new_set(items: impl IntoIterator<Item = XeKey>) -> XeValue {
+    let mut set = XeMap::<()>::default();
+    for item in items {
+        set.insert(item, ());
+    }
+    XeValue::Set(Rc::new(RefCell::new(set)))
+}
+
+/// The items of a list, text, set or map (its keys) as set items.
+fn xe_set_items(value: &XeValue, context: &str) -> Vec<XeKey> {
+    match value {
+        XeValue::Set(set) => set.borrow().iter().map(|(key, _)| key.clone()).collect(),
+        XeValue::Map(map) => map.borrow().iter().map(|(key, _)| key.clone()).collect(),
+        XeValue::List(_) | XeValue::Text(_) => xe_iter(value).iter().map(XeKey::from_value).collect(),
+        other => xe_runtime_error(&format!(
+            "{} expected a list, text, set or map, got {}",
+            context,
+            other.type_name()
+        )),
+    }
+}
+
+/// A new set, empty or holding the items of a list, text, set or map (its keys).
+fn xe_builtin_set(items: Option<&XeValue>) -> XeValue {
+    match items {
+        None => xe_new_set(Vec::new()),
+        Some(items) => xe_new_set(xe_set_items(items, "set()")),
+    }
+}
+
+/// Adds an item to a set; `true` when it was not there before.
+fn xe_builtin_add(set: &XeValue, item: &XeValue) -> bool {
+    let XeValue::Set(set) = set else {
+        let hint = if matches!(set, XeValue::List(_)) { "; use append() for lists" } else { "" };
+        xe_runtime_error(&format!("add() expected a set, got {}{}", set.type_name(), hint));
+    };
+    let item = XeKey::from_value(item);
+    let mut set = set.borrow_mut();
+    if set.get(&item).is_some() {
+        return false;
+    }
+    set.insert(item, ());
+    true
+}
+
+fn xe_builtin_union(a: &XeValue, b: &XeValue) -> XeValue {
+    let mut items = xe_set_items(a, "union()");
+    items.extend(xe_set_items(b, "union()"));
+    xe_new_set(items)
+}
+
+fn xe_builtin_intersection(a: &XeValue, b: &XeValue) -> XeValue {
+    let other = xe_builtin_set(Some(b));
+    let XeValue::Set(other) = other else { unreachable!() };
+    let other = other.borrow();
+    xe_new_set(
+        xe_set_items(a, "intersection()")
+            .into_iter()
+            .filter(|item| other.get(item).is_some()),
+    )
+}
+
+fn xe_builtin_difference(a: &XeValue, b: &XeValue) -> XeValue {
+    let other = xe_builtin_set(Some(b));
+    let XeValue::Set(other) = other else { unreachable!() };
+    let other = other.borrow();
+    xe_new_set(
+        xe_set_items(a, "difference()")
+            .into_iter()
+            .filter(|item| other.get(item).is_none()),
+    )
+}
+
 /// Reverses a list in place and returns it.
 fn xe_builtin_reverse(list: &XeValue) -> XeValue {
     list.list("reverse()").borrow_mut().reverse();
@@ -1426,6 +1638,7 @@ fn xe_builtin_copy(value: &XeValue) -> XeValue {
     match value {
         XeValue::List(items) => xe_list(items.borrow().clone()),
         XeValue::Map(map) => XeValue::Map(Rc::new(RefCell::new(map.borrow().clone()))),
+        XeValue::Set(set) => XeValue::Set(Rc::new(RefCell::new(set.borrow().clone()))),
         XeValue::Struct(object) => XeValue::Struct(Rc::new(RefCell::new(object.borrow().clone()))),
         other => other.clone(),
     }

@@ -2366,6 +2366,96 @@ fn test_sort_errors() {
 }
 
 #[test]
+fn test_sets() {
+    let source = r#"
+s = set([3, 1, 3, [1, 2]])
+print(s, length(s), 1 in s, [1, 2] in s, 9 in s, contains(s, 3))
+print(add(s, 5), add(s, 5), s)
+remove(s, 3)
+print(s, set(), set("abca"), set({"a": 1}), type(s))
+print(union([1, 2], [2, 3]), intersection(set([1, 2, 3]), [2, 3, 4]), difference([1, 2, 3], set([2])))
+print(set([1, 2]) == set([2, 1]), set([1]) == set([1, 2]), copy(s) == s)
+seen = set()
+for p in [[0, 0], [0, 1], [0, 0]]:
+    if seen.add(p):
+        print("new", p)
+print("yes" if seen else "no", "yes" if set() else "no", [x for x in seen], to_json(seen))
+f = set
+print(f([2, 2]), sort([x for x in set([3, 1, 2])]))
+"#;
+    let expected = "{3, 1, [1, 2]} 3 true true false true\n\
+                    true false {3, 1, [1, 2], 5}\n\
+                    {1, [1, 2], 5} set() {\"a\", \"b\", \"c\"} {\"a\"} set\n\
+                    {1, 2, 3} {2, 3} {1, 3}\n\
+                    true false true\n\
+                    new [0, 0]\n\
+                    new [0, 1]\n\
+                    yes no [[0, 0], [0, 1]] [[0,0],[0,1]]\n\
+                    {2} [1, 2, 3]\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_list_map_keys() {
+    let source = r#"
+m = {}
+p = [1, 2]
+m[p] = "a"
+append(p, 3)
+m[[1, 2]] += "b"
+m[[[1], "x"]] = 1
+print(m, m[[1, 2]], has_key(m, [1, 2]), has_key(m, p), has_key(m, {}), [1, 2] in m)
+for k in m:
+    append(k, 0)
+print(m, to_json({[1, 2]: 3}))
+"#;
+    let expected = "{[1, 2]: \"ab\", [[1], \"x\"]: 1} ab true false false true\n\
+                    {[1, 2]: \"ab\", [[1], \"x\"]: 1} {\"[1, 2]\":3}\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_map_order_after_many_removals() {
+    let source = r#"
+m = {}
+for i in range(1000):
+    m[i] = i * 2
+for i in range(0, 1000, 2):
+    remove(m, i)
+m[0] = "back"
+s = set(range(1000))
+for i in range(999):
+    remove(s, i)
+ok = true
+for i in range(1, 1000, 2):
+    if m[i] != i * 2:
+        ok = false
+print(length(m), keys(m)[0], keys(m)[1], keys(m)[-1], m[0], has_key(m, 2), ok, s, length(s))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "501 1 3 0 back false true {999} 1\n");
+}
+
+#[test]
+fn test_set_errors() {
+    let cases = [
+        ("remove(set([1]), 9)", "remove(): 9 is not in the set"),
+        ("add([1], 2)", "add() expected a set, got list; use append() for lists"),
+        ("add(set(), {})", "a map cannot be used as a map key or set item"),
+        ("a = []\nappend(a, a)\nm = {}\nm[a] = 1", "a list that contains itself cannot be used as a map key"),
+        ("print(set(5))", "set() expected a list, text, set or map, got number"),
+        ("print(union(set([1]), 5))", "union() expected a list, text, set or map, got number"),
+        ("s = set([1])\nprint(s[0])", "cannot index into a set value"),
+        ("print(sort(set([2, 1])))", "sort() expected a list, got set"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
 fn test_struct_methods() {
     let source = r#"
 struct Point:
