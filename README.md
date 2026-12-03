@@ -74,7 +74,7 @@ XE_INSTALL_DIR="$HOME/bin" curl -fsSL https://xe-lang.vercel.app/install.sh | ba
 
 ### Build from Source
 
-**Prerequisites:** [Rust toolchain](https://rustup.rs/) (`rustc` & `cargo` 1.70+).
+**Prerequisites:** [Rust toolchain](https://rustup.rs/) (`rustc` & `cargo` 1.100+).
 
 ```bash
 git clone https://github.com/V8V88V8V88/XE.git
@@ -250,6 +250,19 @@ npm run docs:dev
 - [x] `try` / `catch` error handling
 - [x] f-strings, comprehensions, unpacking, default and keyword arguments
 - [x] Struct methods
+- [ ] Sorting by key, and comparing lists item by item
+- [ ] Sets, and lists as map keys
+- [ ] 64-bit integers: exact whole numbers, and fast `%` and `//`
+- [ ] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
+- [ ] Fast text indexing (`s[i]` in constant time)
+- [ ] Heap (priority queue) and deque
+- [ ] Type annotations, `enum` and `match`
+- [ ] Native layouts for structs and typed lists
+- [ ] Top-level code as fast as code in functions
+- [ ] Standard library: `gcd`/`lcm`, trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`, `get` with a default, list repetition (`[0] * n`)
+- [ ] `assert`, `xe test` and `xe fmt`
+- [ ] Package manager
+- [ ] Concurrency (threads or tasks)
 - [ ] Language Server Protocol (LSP) and VS Code Extension
 
 ---

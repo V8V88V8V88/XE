@@ -2,6 +2,7 @@
 name = "xe"
 version = "0.3.0"
 edition = "2024"
+rust-version = "1.100"
 authors = ["Vaibhav Pratap Singh <v8v88v8v88@protonmail.com>"]
 description = "XE Programming Language"
 license = "GPL-3.0-or-later"

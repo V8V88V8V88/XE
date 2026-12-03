@@ -1,0 +1,61 @@
+# TODO
+
+Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple, readable syntax with the power of a modern language like Rust or Go.
+
+## Numbers
+
+- [ ] Add a real 64-bit integer type. All numbers are `f64` now, so numbers above 2^53 lose precision without any error. `print(2 ** 53 + 1)` prints `9007199254740992` instead of `9007199254740993`. Rust has `i64`/`u64`, and Go has `int64`.
+  - It is also slow: `%` and `//` on `f64` make `total += i % 7` 25 times slower than Rust (0.50 s vs 0.02 s for 30 million loops), while `total += i * 2` runs as fast as Rust.
+- [ ] Make `==` and map keys agree. `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
+- [ ] Stop `==` from calling different large numbers equal. `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
+- [ ] Number literals: `1e5`, `1e-9`, `0x1F`, `0b101` and `1_000_000` are syntax errors. Rust and Go accept all of them.
+- [ ] Math functions: `gcd`, `lcm`, `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`.
+
+## Types
+
+- [ ] Allow type annotations, such as `x: int = 5` and `fun area(w: int, h: int) -> int`. Today `x: int = 5` is a syntax error. Rust and Go check types before the program runs.
+- [ ] Add `enum`. For example, the six colors in Day 2 could be `enum Color: red, orange, yellow, green, blue, violet` instead of positions in the text `"roygbv"`.
+- [ ] Add `match` for checking a value against several cases, like Rust's `match` and Go's `switch`.
+- [ ] Keep struct types known. After `p = P(1, 2)`, `p.x + p.y` is a dynamic add, and fields are looked up by name in a list. A struct field loop runs at Python's speed (0.34 s vs 0.39 s for 10 million loops). Go and Rust read a field at a fixed offset.
+- [ ] Typed lists. Every list item is a dynamic `XeValue` behind `Rc<RefCell>`, so list and map work is only about 1.3 times faster than Python and uses more memory (96 MB vs 76 MB for 2 million items). Go's `[]int64` is a plain array of numbers.
+
+## Collections
+
+- [ ] Add a `set` type, like Python's `set`, Go's `map[T]bool` and Rust's `HashSet`.
+- [ ] Allow lists as map keys, so grid positions can be keys: `seen[[x, y]] = true`. Today it fails with `a list cannot be used as a map key`. The workaround, text keys like `f"{x},{y}"`, is twice as slow as Python's tuple set (0.78 s and 204 MB vs 0.35 s and 133 MB for a million positions).
+- [ ] Add a heap (priority queue) for Dijkstra and other shortest paths, like Python's `heapq`, Go's `container/heap` and Rust's `BinaryHeap`.
+- [ ] Add a deque for BFS. `pop(list, 0)` shifts the whole list every time. Python has `deque`, and Rust has `VecDeque`.
+- [ ] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.
+- [ ] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
+- [ ] `sorted(list)`, which returns a new list instead of sorting in place.
+- [ ] `min` and `max` with `key`, like `sort`.
+- [ ] `any`, `all`, `index_of(list, item)`, `list("abc")`, and slices with a step, such as `items[::-1]`.
+- [ ] `permutations`, `combinations` and `product`, like Python's `itertools`.
+
+## Text
+
+- [ ] Make `s[i]` fast. Each `s[i]` scans the whole text, so looping over a 200,000-character text by index takes 0.58 s, against 0.02 s in Python, and 5.2 s when the text has one non-ASCII character. `length(s)` also counts every character each time.
+- [ ] `max("abc")` returns `"abc"`; Python returns `"c"`.
+- [ ] `regex_find_all(pattern, text)` with the arguments swapped returns `[]` without an error. The order is the reverse of Python's `re.findall`.
+- [ ] Hashing and encoding: `md5`, `sha256`, `base64`. Some AoC puzzles need `md5`. Python has `hashlib`, and Go has `crypto/md5`.
+
+## Speed
+
+- [ ] Top-level code is 10 times slower than the same code in a function (0.10 s vs 0.01 s for 30 million loops), because top-level variables live in `thread_local` + `RefCell` + `Option`. Most AoC scripts are top-level code.
+- [ ] `for x in list` copies the whole list first, and `for ch in text` makes a new `String` for every character.
+
+## Functions
+
+- [ ] Variadic arguments: `fun f(a, *rest)` is a syntax error.
+
+## Tooling
+
+- [ ] `assert`, and an `xe test` command, like `go test` and `cargo test`.
+- [ ] `xe fmt`, like `gofmt` and `rustfmt`.
+- [ ] A package manager, like `cargo` and `go mod`.
+- [ ] Threads or goroutines. The runtime is built on `Rc` and `thread_local`, so adding them later needs a redesign. Decide early.
+
+## Sorting
+
+- [ ] Let `sort()` compare lists, item by item, so `sort([[2, 5], [1, 7]])` works. Today it fails with `sort() cannot compare list and list`.
+- [ ] Let `sort()` take a key, such as `sort(items, key = lambda x: x[1])`. Today built-in functions reject keyword arguments. Rust has `sort_by_key`, and Go has `slices.SortFunc`.
