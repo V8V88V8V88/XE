@@ -4,11 +4,11 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 ## Numbers
 
-- [ ] Add a real 64-bit integer type. All numbers are `f64` now, so numbers above 2^53 lose precision without any error. `print(2 ** 53 + 1)` prints `9007199254740992` instead of `9007199254740993`. Rust has `i64`/`u64`, and Go has `int64`.
+- [x] Add a real 64-bit integer type. All numbers are `f64` now, so numbers above 2^53 lose precision without any error. `print(2 ** 53 + 1)` prints `9007199254740992` instead of `9007199254740993`. Rust has `i64`/`u64`, and Go has `int64`.
   - It is also slow: `%` and `//` on `f64` make `total += i % 7` 25 times slower than Rust (0.50 s vs 0.02 s for 30 million loops), while `total += i * 2` runs as fast as Rust.
-- [ ] Make `==` and map keys agree. `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
-- [ ] Stop `==` from calling different large numbers equal. `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
-- [ ] Number literals: `1e5`, `1e-9`, `0x1F`, `0b101` and `1_000_000` are syntax errors. Rust and Go accept all of them.
+- [ ] Make `==` and map keys agree for floats (integers now agree: `m[3]` and `m[3.0]` are one key). `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
+- [ ] Stop `==` from calling different large floats equal (integers now compare exactly). `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
+- [x] Number literals: `1e5`, `1e-9`, `0x1F`, `0b101` and `1_000_000` are syntax errors. Rust and Go accept all of them.
 - [ ] Math functions: `gcd`, `lcm`, `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`.
 
 ## Types

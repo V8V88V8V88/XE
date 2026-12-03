@@ -884,7 +884,7 @@ impl CodeGenerator {
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
         match &expr.kind {
-            TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("XeNum::Int({n}i64)"),
+            TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("{n}i64"),
             TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
             TypedExpressionKind::String(s) => format!("{s:?}.to_string()"),
             TypedExpressionKind::Boolean(b) => b.to_string(),
@@ -928,6 +928,9 @@ impl CodeGenerator {
             }
             TypedExpressionKind::BinaryOp { left, op, right } => self.binary_op(expr, left, *op, right),
             TypedExpressionKind::UnaryOp { op, operand } => match op {
+                UnaryOperator::Negate if operand.ty == XeType::Int => {
+                    format!("xe_int_neg({})", self.expr(operand))
+                }
                 UnaryOperator::Negate => format!("(-{})", self.expr_as(operand, &XeType::Number)),
                 UnaryOperator::Not => format!("(!{})", self.expr_as(operand, &XeType::Boolean)),
             },
@@ -1068,6 +1071,7 @@ impl CodeGenerator {
                 match &inner.ty {
                     XeType::Boolean => code,
                     XeType::Number => format!("({code}).truthy()"),
+                    XeType::Int => format!("({code} != 0)"),
                     XeType::Void => format!("{{ {code}; false }}"),
                     _ => format!("xe_truthy(&{code})"),
                 }
@@ -1182,6 +1186,24 @@ impl CodeGenerator {
         use XeType::{Boolean, Number, Text, Unknown};
         let both = |ty: &XeType| left.ty == *ty && right.ty == *ty;
         let symbol = op.symbol();
+        let logical = matches!(
+            op,
+            BinaryOperator::In | BinaryOperator::NotIn | BinaryOperator::And | BinaryOperator::Or
+        );
+        if both(&XeType::Int) && !logical {
+            let l = self.expr(left);
+            let r = self.expr(right);
+            return match op {
+                BinaryOperator::Add => format!("xe_int_add({l}, {r})"),
+                BinaryOperator::Subtract => format!("xe_int_sub({l}, {r})"),
+                BinaryOperator::Multiply => format!("xe_int_mul({l}, {r})"),
+                BinaryOperator::FloorDivide => format!("xe_int_floor_div({l}, {r})"),
+                BinaryOperator::Modulo => format!("xe_int_mod({l}, {r})"),
+                BinaryOperator::Divide => format!("xe_div(XeNum::Int({l}), XeNum::Int({r}))"),
+                BinaryOperator::Power => format!("xe_pow(XeNum::Int({l}), XeNum::Int({r}))"),
+                _ => format!("({l} {symbol} {r})"),
+            };
+        }
         match op {
             BinaryOperator::Add if both(&Text) => self.with_operands(
                 &[(left, Text, Pass::Owned), (right, Text, Pass::RefOrStr)],
@@ -1503,11 +1525,16 @@ fn convert(code: &str, from: &XeType, to: &XeType) -> String {
         (false, true) => format!("XeValue::from({code})"),
         (true, false) => match to {
             XeType::Number => format!("({code}).as_num()"),
+            XeType::Int => format!("({code}).as_int()"),
             XeType::Boolean => format!("({code}).as_bool()"),
             XeType::Text => format!("({code}).as_string()"),
             _ => unreachable!("only scalars are native"),
         },
-        (false, false) => convert(&format!("XeValue::from({code})"), &XeType::Unknown, to),
+        (false, false) => match (from, to) {
+            (XeType::Int, XeType::Number) => format!("XeNum::Int({code})"),
+            (XeType::Number, XeType::Int) => format!("xe_num_to_int({code})"),
+            _ => convert(&format!("XeValue::from({code})"), &XeType::Unknown, to),
+        },
     }
 }
 
@@ -1521,6 +1548,7 @@ fn cached_function_value(name: &str, value: &str) -> String {
 fn default_value(ty: &XeType) -> &'static str {
     match ty {
         XeType::Number => "XeNum::Int(0)",
+        XeType::Int => "0i64",
         XeType::Boolean => "false",
         XeType::Text => "String::new()",
         XeType::Void => "()",

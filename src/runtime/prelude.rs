@@ -132,13 +132,63 @@ fn xe_overflow(op: &str, a: impl fmt::Display, b: impl fmt::Display) -> ! {
     ))
 }
 
+#[inline]
+fn xe_int_add(a: i64, b: i64) -> i64 {
+    a.checked_add(b).unwrap_or_else(|| xe_overflow("+", a, b))
+}
+
+#[inline]
+fn xe_int_sub(a: i64, b: i64) -> i64 {
+    a.checked_sub(b).unwrap_or_else(|| xe_overflow("-", a, b))
+}
+
+#[inline]
+fn xe_int_mul(a: i64, b: i64) -> i64 {
+    a.checked_mul(b).unwrap_or_else(|| xe_overflow("*", a, b))
+}
+
+#[inline]
+fn xe_int_neg(a: i64) -> i64 {
+    a.checked_neg().unwrap_or_else(|| {
+        xe_runtime_error(&format!(
+            "integer overflow: -({}) does not fit in 64 bits; use a float for approximate math",
+            a
+        ))
+    })
+}
+
+/// Floor division, rounding toward negative infinity like Python.
+#[inline]
+fn xe_int_floor_div(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        xe_runtime_error("division by zero");
+    }
+    let q = a.checked_div(b).unwrap_or_else(|| xe_overflow("//", a, b));
+    if a % b != 0 && ((a < 0) != (b < 0)) { q - 1 } else { q }
+}
+
+/// Modulo with the sign of the divisor, so `a == (a // b) * b + a % b`.
+#[inline]
+fn xe_int_mod(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        xe_runtime_error("modulo by zero");
+    }
+    let r = a.wrapping_rem(b);
+    if r != 0 && ((r < 0) != (b < 0)) { r + b } else { r }
+}
+
+fn xe_num_to_int(n: XeNum) -> i64 {
+    match n {
+        XeNum::Int(i) => i,
+        XeNum::Float(f) => xe_runtime_error(&format!("expected a whole number, got {}", xe_format_number(f))),
+    }
+}
+
 impl std::ops::Add for XeNum {
     type Output = XeNum;
     fn add(self, other: XeNum) -> XeNum {
         match (self, other) {
-            (XeNum::Int(a), XeNum::Int(b)) => {
-                XeNum::Int(a.checked_add(b).unwrap_or_else(|| xe_overflow("+", a, b)))
-            }
+            (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_add(a, b)),
             (a, b) => XeNum::Float(a.f() + b.f()),
         }
     }
@@ -148,9 +198,7 @@ impl std::ops::Sub for XeNum {
     type Output = XeNum;
     fn sub(self, other: XeNum) -> XeNum {
         match (self, other) {
-            (XeNum::Int(a), XeNum::Int(b)) => {
-                XeNum::Int(a.checked_sub(b).unwrap_or_else(|| xe_overflow("-", a, b)))
-            }
+            (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_sub(a, b)),
             (a, b) => XeNum::Float(a.f() - b.f()),
         }
     }
@@ -160,9 +208,7 @@ impl std::ops::Mul for XeNum {
     type Output = XeNum;
     fn mul(self, other: XeNum) -> XeNum {
         match (self, other) {
-            (XeNum::Int(a), XeNum::Int(b)) => {
-                XeNum::Int(a.checked_mul(b).unwrap_or_else(|| xe_overflow("*", a, b)))
-            }
+            (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mul(a, b)),
             (a, b) => XeNum::Float(a.f() * b.f()),
         }
     }
@@ -172,12 +218,7 @@ impl std::ops::Neg for XeNum {
     type Output = XeNum;
     fn neg(self) -> XeNum {
         match self {
-            XeNum::Int(a) => XeNum::Int(a.checked_neg().unwrap_or_else(|| {
-                xe_runtime_error(&format!(
-                    "integer overflow: -({}) does not fit in 64 bits; use a float for approximate math",
-                    a
-                ))
-            })),
+            XeNum::Int(a) => XeNum::Int(xe_int_neg(a)),
             XeNum::Float(f) => XeNum::Float(-f),
         }
     }
@@ -664,6 +705,10 @@ impl XeValue {
         self.as_num().f()
     }
 
+    fn as_int(&self) -> i64 {
+        xe_num_to_int(self.as_num())
+    }
+
     fn as_bool(&self) -> bool {
         match self {
             XeValue::Boolean(b) => *b,
@@ -1101,14 +1146,7 @@ fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
         xe_runtime_error("division by zero");
     }
     match (left, right) {
-        (XeNum::Int(a), XeNum::Int(b)) => {
-            let q = a.checked_div(b).unwrap_or_else(|| xe_overflow("//", a, b));
-            if a % b != 0 && ((a < 0) != (b < 0)) {
-                XeNum::Int(q - 1)
-            } else {
-                XeNum::Int(q)
-            }
-        }
+        (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_floor_div(a, b)),
         (a, b) => XeNum::Float((a.f() / b.f()).floor()),
     }
 }
@@ -1119,14 +1157,7 @@ fn xe_mod(left: XeNum, right: XeNum) -> XeNum {
         xe_runtime_error("modulo by zero");
     }
     match (left, right) {
-        (XeNum::Int(a), XeNum::Int(b)) => {
-            let r = a.wrapping_rem(b);
-            if r != 0 && ((r < 0) != (b < 0)) {
-                XeNum::Int(r + b)
-            } else {
-                XeNum::Int(r)
-            }
-        }
+        (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mod(a, b)),
         (a, b) => {
             let (a, b) = (a.f(), b.f());
             let remainder = a % b;

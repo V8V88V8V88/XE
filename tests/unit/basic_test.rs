@@ -2097,7 +2097,29 @@ print(fib(20))
 ",
     )
     .unwrap();
-    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
+    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: i64) -> i64"), "{}", rust_code);
+
+    let mixed = r"
+fun half(n):
+    return n / 2
+fun twice(n):
+    return n * 2
+print(half(4), half(0.5), twice(3), twice(2.5))
+";
+    let rust_code = compile_xe(mixed).unwrap();
+    assert!(rust_code.contains("fn xe_m0_half(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
+    assert!(rust_code.contains("fn xe_m0_twice(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
+    assert_eq!(run_xe(mixed).unwrap(), "2 0.25 6 5\n");
+
+    let reassigned = r"
+fun count_down(n):
+    while n > 0:
+        n = n - 0.5
+    return n
+print(count_down(3))
+";
+    assert_eq!(run_xe(reassigned).unwrap(), "0\n");
+    assert_eq!(compile_and_run_binary(reassigned).unwrap(), "0\n");
 }
 
 #[test]

@@ -51,7 +51,8 @@ main()
 - **Native Performance**: Compiles to native machine code via Rust; no interpreter.
 - **Pythonic Syntax and Semantics**: Indentation-based blocks, Python-style scoping, shared lists and maps, f-strings, comprehensions, unpacking, conditional expressions, default and keyword arguments, `try`/`catch`, `lambda`, slicing and `+=`.
 - **Structs with Methods**: Records with default field values and methods; method calls on known structs compile to direct native calls.
-- **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `f64`, `String` and `bool`.
+- **Exact Integers**: Whole numbers are 64-bit integers, so `2 ** 53 + 1` is exact and overflow is an error rather than a wrong answer; numbers with a decimal point are 64-bit floats.
+- **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `i64`, `String` and `bool`.
 - **Multi-File Modules**: Namespaced imports (`import geometry`, `geometry.area(...)`) and `from helpers import format_name`.
 - **Batteries Included**: Built-ins for text and formatting, lists, maps, sets, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
 - **Rich Diagnostics**: Compiler and runtime errors show the file, line and source line.
@@ -138,7 +139,8 @@ graph LR
 ### Variables & Data Types
 ```xe
 name = "XE"           # Text (String)
-version = 0.1         # Number (f64)
+count = 42            # Number (64-bit integer)
+version = 0.1         # Number (64-bit float)
 is_fast = true        # Boolean (bool)
 items = [1, 2, 3, 4]  # List (shared, like Python)
 user = {"name": "Ada"} # Map
@@ -216,7 +218,7 @@ A reproducible benchmark comparing XE with CPython on a recursive Fibonacci work
 python3 examples/benchmark.py
 ```
 
-On a recursive `fib(32)`, XE runs about 15 times faster than CPython (0.013 s vs 0.21 s on the author's machine), because the inferred native types turn it into plain `f64` Rust code.
+On a recursive `fib(32)`, XE runs about 18 times faster than CPython 3.11 (0.021 s vs 0.38 s on the author's machine), because the inferred native types turn it into plain `i64` Rust code.
 
 ---
 
@@ -253,8 +255,8 @@ npm run docs:dev
 - [x] Struct methods
 - [x] Sorting by key, and comparing lists item by item
 - [x] Sets, and lists as map keys
-- [ ] 64-bit integers: exact whole numbers, and fast `%` and `//`
-- [ ] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
+- [x] 64-bit integers: exact whole numbers, and fast `%` and `//`
+- [x] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
 - [ ] Fast text indexing (`s[i]` in constant time)
 - [ ] Heap (priority queue) and deque
 - [ ] Type annotations, `enum` and `match`

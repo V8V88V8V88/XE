@@ -6,7 +6,7 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 
 | Type | Example | Notes |
 | --- | --- | --- |
-| `number` | `42`, `3.14` | 64-bit floating point |
+| `number` | `42`, `0xFF`, `3.14`, `1e5` | A 64-bit integer or a 64-bit float; see [Numbers](#numbers) |
 | `text` | `"hello"` | Immutable text; indexing and `length` count characters |
 | `boolean` | `true`, `false` | |
 | `none` | `none` | The absence of a value |
@@ -15,6 +15,26 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 | `set` | `set([1, 2])` | Each item once, keeps insertion order; items follow the map key rules |
 | `struct` | `Point(1, 2)` | User-defined records with named fields |
 | `function` | `double`, `lambda x: x * 2` | Functions are values |
+
+### Numbers
+
+A number is either a 64-bit integer or a 64-bit float, and `type()` calls both
+`"number"`.
+
+- A literal without `.` or an exponent is an integer: `42`, `-7`, `1_000_000`, `0xFF`,
+  `0o17`, `0b101`. A literal with one is a float: `3.14`, `2.0`, `1e5`, `2.5e-3`.
+  Underscores may separate digits.
+- Integer math is exact: `2 ** 53 + 1` is `9007199254740993`. A result that does not
+  fit in 64 bits is a runtime error, and an integer literal that does not fit is a
+  compile error.
+  Use a float for approximate math with huge numbers: `2.0 ** 100`.
+- `+`, `-`, `*`, `//`, `%` and `**` on integers give integers (a negative exponent gives
+  a float). `/` gives an integer when the division is exact (`10 / 5` is `2`) and a float
+  otherwise (`7 / 2` is `3.5`). Anything involving a float gives a float.
+- `length`, `count`, `find`, `ord`, `parse_int`, `range`, `floor`, `ceil` and `round(x)`
+  give integers; `round(x, digits)`, `sqrt`, `time`, `clock` and `random` give floats.
+- A whole float and the equal integer are the same map key: `m[3]` and `m[3.0]` are one
+  entry.
 
 ### Shared values
 
@@ -36,7 +56,7 @@ Use `copy(value)` for a shallow copy.
 ### Types and performance
 
 XE infers types. Numbers, text and booleans whose types are known are compiled to
-native Rust values (`f64`, `String`, `bool`), including function parameters and return
+native Rust values (`i64` for integers, `String`, `bool`), including function parameters and return
 values when every call agrees on the type. Values whose type can vary are stored
 dynamically and checked at runtime.
 
@@ -61,9 +81,9 @@ assigned.
 As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
 - `+` adds numbers, joins text, and concatenates lists. Text joined with any other value converts that value to text.
-- `/` is floating-point division; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
+- `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
-- `==` compares values deeply; numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
+- `==` compares values deeply. Integers compare exactly; when a float is involved, numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
 - `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
 - `a if condition else b` evaluates `condition` and then only one of `a` and `b`.

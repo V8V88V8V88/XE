@@ -1,12 +1,12 @@
 # Types and Values
 
-XE infers types. Numbers, text and booleans whose types are known are compiled to native Rust values (`f64`, `String`, `bool`); values whose type can vary are stored dynamically and checked at runtime.
+XE infers types. Numbers, text and booleans whose types are known are compiled to native Rust values (`i64` for integers, `String`, `bool`); values whose type can vary are stored dynamically and checked at runtime.
 
 ## Value kinds
 
 | Type | Example | Notes |
 | --- | --- | --- |
-| `number` | `42`, `3.14` | 64-bit floating point |
+| `number` | `42`, `3.14` | A 64-bit integer or a 64-bit float |
 | `text` | `"hello"` | Double-quoted; immutable |
 | `boolean` | `true`, `false` | |
 | `none` | `none` | The absence of a value |
@@ -24,6 +24,19 @@ print(type([1, 2, 3]))
 print(type({"a": 1}))
 print(type(none))
 ```
+
+## Numbers
+
+Whole numbers are exact 64-bit integers, and numbers with a decimal point or an exponent are floats:
+
+```xe
+print(2 ** 53 + 1)              # 9007199254740993, exactly
+print(7 // 2, -7 // 2, -7 % 3)  # 3 -4 2
+print(10 / 5, 7 / 2)            # 2 3.5
+print(1_000_000, 0xFF, 0b101, 1e3, 2.5e-3)
+```
+
+Integer math that goes past 64 bits stops with an error instead of losing digits. For approximate math with huge numbers, use a float: `2.0 ** 100`.
 
 ## Variables
 
