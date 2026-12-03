@@ -1542,7 +1542,7 @@ impl SemanticAnalyzer {
                 let target = match (&l.ty, &r.ty) {
                     (Number, Number | Unknown) | (Unknown, Number) => Number,
                     (Text, Text | Unknown) | (Unknown, Text) => Text,
-                    (Unknown, Unknown) => Unknown,
+                    (Unknown | List, Unknown | List) => Unknown,
                     (lt, rt) => return mismatch(lt, rt),
                 };
                 let l = self.coerce(l, &target).unwrap_or_else(|_| unreachable!());
@@ -1709,12 +1709,23 @@ impl SemanticAnalyzer {
         args: &[Expression],
         span: &Span,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
-        let (positional, keywords) = split_arguments(args);
+        let (positional, mut keywords) = split_arguments(args);
+        let sort_key = match keywords.first() {
+            Some((keyword, value, _)) if builtin == Builtin::Sort && keyword.as_str() == "key" => {
+                let value = *value;
+                keywords.remove(0);
+                Some(value)
+            }
+            _ => None,
+        };
         if let Some((keyword, _, keyword_span)) = keywords.first() {
+            let message = if builtin == Builtin::Sort {
+                format!("sort() accepts only one keyword argument, 'key' (got '{keyword}')")
+            } else {
+                format!("built-in function '{name}' does not accept keyword arguments (got '{keyword}')")
+            };
             return Err(XeError::new(
-                XeErrorKind::InvalidOperation(format!(
-                    "built-in function '{name}' does not accept keyword arguments (got '{keyword}')"
-                )),
+                XeErrorKind::InvalidOperation(message),
                 Some((*keyword_span).clone()),
             ));
         }
@@ -1756,6 +1767,13 @@ impl SemanticAnalyzer {
                 self.coerce(typed, &expected).unwrap_or_else(|_| unreachable!())
             };
             typed_args.push(typed);
+        }
+        if let Some(key) = sort_key {
+            let typed = self.analyze_expression(key)?;
+            if !typed.ty.is_compatible(&XeType::Function) {
+                return Err(type_mismatch(&XeType::Function.name(), typed.ty, &key.span));
+            }
+            typed_args.push(self.coerce_to_dynamic(typed));
         }
 
         let return_type = match builtin {

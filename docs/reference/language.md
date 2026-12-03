@@ -61,7 +61,7 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
 - `+` adds numbers, joins text, and concatenates lists. Text joined with any other value converts that value to text.
 - `/` is floating-point division; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
-- `<`, `>`, `<=`, `>=` compare two numbers or two texts (alphabetically).
+- `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
 - `==` compares values deeply; numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
 - `in` checks list membership, substrings in text, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
@@ -306,7 +306,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `insert(list, index, item)` | Insert before `index` |
 | `pop(list)`, `pop(list, index)` | Remove and return an item |
 | `remove(map, key)` / `remove(list, value)` | Remove a key, or the first matching value |
-| `sort(list)`, `reverse(list)` | Sort or reverse in place; return the list |
+| `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
+| `reverse(list)` | Reverse in place; return the list |
 | `copy(value)` | Shallow copy of a list, map or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
 | `items(map)` | `[key, value]` pairs of a map or struct |

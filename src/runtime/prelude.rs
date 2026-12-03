@@ -727,8 +727,12 @@ thread_local! {
 /// Compares two containers with `body`, unless the same pair is already being compared
 /// further up: then nothing so far tells them apart, so they count as equal.
 fn xe_eq_once(left: usize, right: usize, body: impl FnOnce() -> bool) -> bool {
+    xe_compare_once(left, right, true, body)
+}
+
+fn xe_compare_once<T>(left: usize, right: usize, same: T, body: impl FnOnce() -> T) -> T {
     if XE_COMPARING.with(|seen| seen.borrow().contains(&(left, right))) {
-        return true;
+        return same;
     }
     XE_COMPARING.with(|seen| seen.borrow_mut().push((left, right)));
     let result = body();
@@ -785,6 +789,22 @@ fn xe_ordering(left: &XeValue, right: &XeValue, op: &str) -> Option<std::cmp::Or
     match (left, right) {
         (XeValue::Number(a), XeValue::Number(b)) => a.partial_cmp(b),
         (XeValue::Text(a), XeValue::Text(b)) => Some(a.cmp(b)),
+        (XeValue::List(a), XeValue::List(b)) => {
+            if Rc::ptr_eq(a, b) {
+                return Some(std::cmp::Ordering::Equal);
+            }
+            let equal = Some(std::cmp::Ordering::Equal);
+            xe_compare_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, equal, || {
+                let (a, b) = (a.borrow(), b.borrow());
+                for (x, y) in a.iter().zip(b.iter()) {
+                    match xe_ordering(x, y, op)? {
+                        std::cmp::Ordering::Equal => {}
+                        order => return Some(order),
+                    }
+                }
+                Some(a.len().cmp(&b.len()))
+            })
+        }
         _ => xe_operator_error(op, left, right),
     }
 }
@@ -1325,28 +1345,73 @@ fn xe_builtin_sum(list: &XeValue) -> f64 {
         .sum()
 }
 
-/// Sorts a list in place and returns it; the items must be all numbers or all text.
+/// Sorts a list in place and returns it; the items must be all numbers, all text or all lists.
 fn xe_builtin_sort(list: &XeValue) -> XeValue {
     let items = list.list("sort()");
+    let mut sorted = items.borrow().clone();
     let mut failed = None;
-    items.borrow_mut().sort_by(|a, b| match xe_sort_order(a, b) {
-        Some(order) => order,
-        None => {
-            failed.get_or_insert((a.type_name(), b.type_name()));
-            std::cmp::Ordering::Equal
-        }
-    });
-    if let Some((a, b)) = failed {
-        xe_runtime_error(&format!("sort() cannot compare {} and {}", a, b));
-    }
+    sorted.sort_by(|a, b| xe_sort_cmp(a, b, &mut failed));
+    xe_sort_check(failed);
+    *items.borrow_mut() = sorted;
     list.clone()
 }
 
-fn xe_sort_order(a: &XeValue, b: &XeValue) -> Option<std::cmp::Ordering> {
+/// Sorts a list in place by the value `key` returns for each item, and returns it.
+fn xe_builtin_sort_by(list: &XeValue, key: &XeValue) -> XeValue {
+    let items = list.list("sort()");
+    let snapshot = items.borrow().clone();
+    let mut keyed: Vec<(XeValue, XeValue)> = snapshot
+        .into_iter()
+        .map(|item| (xe_call(key, vec![item.clone()]), item))
+        .collect();
+    let mut failed = None;
+    keyed.sort_by(|a, b| xe_sort_cmp(&a.0, &b.0, &mut failed));
+    xe_sort_check(failed);
+    *items.borrow_mut() = keyed.into_iter().map(|(_, item)| item).collect();
+    list.clone()
+}
+
+fn xe_sort_cmp(
+    a: &XeValue,
+    b: &XeValue,
+    failed: &mut Option<(&'static str, &'static str)>,
+) -> std::cmp::Ordering {
+    match xe_sort_order(a, b) {
+        Ok(order) => order,
+        Err(pair) => {
+            failed.get_or_insert(pair);
+            std::cmp::Ordering::Equal
+        }
+    }
+}
+
+fn xe_sort_check(failed: Option<(&'static str, &'static str)>) {
+    if let Some((a, b)) = failed {
+        xe_runtime_error(&format!("sort() cannot compare {} and {}", a, b));
+    }
+}
+
+fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'static str, &'static str)> {
     match (a, b) {
-        (XeValue::Number(x), XeValue::Number(y)) => Some(x.total_cmp(y)),
-        (XeValue::Text(x), XeValue::Text(y)) => Some(x.cmp(y)),
-        _ => None,
+        (XeValue::Number(x), XeValue::Number(y)) => Ok(x.total_cmp(y)),
+        (XeValue::Text(x), XeValue::Text(y)) => Ok(x.cmp(y)),
+        (XeValue::List(x), XeValue::List(y)) => {
+            if Rc::ptr_eq(x, y) {
+                return Ok(std::cmp::Ordering::Equal);
+            }
+            let equal = Ok(std::cmp::Ordering::Equal);
+            xe_compare_once(Rc::as_ptr(x) as usize, Rc::as_ptr(y) as usize, equal, || {
+                let (x, y) = (x.borrow(), y.borrow());
+                for (p, q) in x.iter().zip(y.iter()) {
+                    match xe_sort_order(p, q)? {
+                        std::cmp::Ordering::Equal => {}
+                        order => return Ok(order),
+                    }
+                }
+                Ok(x.len().cmp(&y.len()))
+            })
+        }
+        _ => Err((a.type_name(), b.type_name())),
     }
 }
 

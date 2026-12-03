@@ -2323,6 +2323,49 @@ fn test_argument_errors() {
 }
 
 #[test]
+fn test_sort_lists_and_key() {
+    let source = r#"
+print(sort([[2, 5], [1, 7], [2, 1], [1]]))
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sort(pairs, key = lambda p: p[1]))
+print(pairs.sort(key = lambda p: p[0]))
+fun neg(x):
+    return -x
+print(sort([3, 1, 2], key = neg), sort(["aa", "b", "ccc"], key = length))
+print(sort([[1, "b"], [1, "a"]], key = lambda p: p[0]))
+print([1, 2] < [1, 3], [2] > [1, 9], [1] <= [1], max([[1, 5], [3, 0], [2, 9]]))
+a = []
+append(a, a)
+print(a < a, sort([a, a]) == [a, a])
+"#;
+    let expected = "[[1], [1, 7], [2, 1], [2, 5]]\n\
+                    [[\"c\", 1], [\"b\", 3], [\"a\", 9]]\n\
+                    [[\"a\", 9], [\"b\", 3], [\"c\", 1]]\n\
+                    [3, 2, 1] [\"b\", \"aa\", \"ccc\"]\n\
+                    [[1, \"b\"], [1, \"a\"]]\n\
+                    true true true [3, 0]\n\
+                    false true\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_sort_errors() {
+    let cases = [
+        ("print(sort([[1], [\"a\"]]))", "sort() cannot compare"),
+        ("print(sort([1, 2], key = lambda x: [x] if x == 1 else \"b\"))", "sort() cannot compare"),
+        ("print(sort([1], reverse = true))", "accepts only one keyword argument, 'key' (got 'reverse')"),
+        ("print(sort([1], key = 5))", "expected function, got number"),
+        ("print([1] < 2)", "operator '<' is not defined for list and number"),
+        ("print([1] < [\"a\"])", "operator '<' is not defined for number and text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
 fn test_struct_methods() {
     let source = r#"
 struct Point:

@@ -117,6 +117,14 @@ print(99 in items)         # true
 print(items.sort())        # sorts in place: [5, 10, 30, 99]
 ```
 
+`sort()` also sorts lists of lists, item by item, and takes a `key` function to sort by:
+
+```xe
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sort(pairs))                          # [["a", 9], ["b", 3], ["c", 1]]
+print(sort(pairs, key = lambda p: p[1]))    # [["c", 1], ["b", 3], ["a", 9]]
+```
+
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
 
 ### Lists are shared

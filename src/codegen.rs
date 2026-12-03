@@ -1302,6 +1302,7 @@ impl CodeGenerator {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
+                Builtin::Sort if a.len() == 2 => format!("xe_builtin_sort_by(&{}, &{})", a[0], a[1]),
                 Builtin::Enumerate => format!("xe_builtin_enumerate(&{}, {})", a[0], optional(1)),
                 Builtin::Input => match a.first() {
                     Some(prompt) => format!("xe_builtin_input(&{prompt})"),
