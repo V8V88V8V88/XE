@@ -1,9 +1,9 @@
 // XE runtime module: text. Added to a program only when it uses one of these builtins.
 
-fn xe_builtin_ord(text: &str) -> f64 {
+fn xe_builtin_ord(text: &str) -> XeNum {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
-        (Some(c), None) => c as u32 as f64,
+        (Some(c), None) => XeNum::from(c as u32),
         _ => xe_runtime_error(&format!(
             "ord() needs a text of exactly one character, got \"{}\"",
             text
@@ -11,7 +11,7 @@ fn xe_builtin_ord(text: &str) -> f64 {
     }
 }
 
-fn xe_builtin_chr(code: f64) -> String {
+fn xe_builtin_chr(code: XeNum) -> String {
     let point = xe_whole_number(code, "chr() code point");
     match u32::try_from(point).ok().and_then(char::from_u32) {
         Some(c) => c.to_string(),
@@ -31,7 +31,7 @@ fn xe_text_fill(fill: Option<&str>, name: &str) -> char {
     }
 }
 
-fn xe_text_padding(text: &str, width: f64, fill: Option<&str>, name: &str) -> String {
+fn xe_text_padding(text: &str, width: XeNum, fill: Option<&str>, name: &str) -> String {
     let fill = xe_text_fill(fill, name);
     let width = xe_whole_number(width, &format!("{}() width", name)).max(0);
     if width > 999_999 {
@@ -42,13 +42,13 @@ fn xe_text_padding(text: &str, width: f64, fill: Option<&str>, name: &str) -> St
     std::iter::repeat(fill).take(missing).collect()
 }
 
-fn xe_builtin_pad_left(text: &str, width: f64, fill: Option<&str>) -> String {
+fn xe_builtin_pad_left(text: &str, width: XeNum, fill: Option<&str>) -> String {
     let mut result = xe_text_padding(text, width, fill, "pad_left");
     result.push_str(text);
     result
 }
 
-fn xe_builtin_pad_right(text: &str, width: f64, fill: Option<&str>) -> String {
+fn xe_builtin_pad_right(text: &str, width: XeNum, fill: Option<&str>) -> String {
     let padding = xe_text_padding(text, width, fill, "pad_right");
     let mut result = text.to_string();
     result.push_str(&padding);
@@ -75,32 +75,33 @@ fn xe_builtin_trim_end(text: &str) -> String {
     text.trim_end().to_string()
 }
 
-fn xe_builtin_count(container: &XeValue, item: &XeValue) -> f64 {
+fn xe_builtin_count(container: &XeValue, item: &XeValue) -> XeNum {
     match container {
         XeValue::Text(text) => match item {
             XeValue::Text(needle) if needle.is_empty() => {
                 xe_runtime_error("count() cannot count occurrences of an empty text")
             }
-            XeValue::Text(needle) => text.matches(needle.as_str()).count() as f64,
+            XeValue::Text(needle) => XeNum::from(text.matches(needle.as_str()).count()),
             other => xe_runtime_error(&format!(
                 "count() in a text needs a text to look for, got {}",
                 other.type_name()
             )),
         },
-        XeValue::List(items) => items.borrow().iter().filter(|value| xe_eq(value, item)).count() as f64,
+        XeValue::List(items) => XeNum::from(items.borrow().iter().filter(|value| xe_eq(value, item)).count()),
         other => xe_runtime_error(&format!("count() needs a text or a list, got {}", other.type_name())),
     }
 }
 
-fn xe_builtin_parse_int(text: &str, base: Option<f64>) -> f64 {
-    let base = base.unwrap_or(10.0);
-    if !base.is_finite() || base.fract() != 0.0 || !(2.0..=36.0).contains(&base) {
-        xe_runtime_error(&format!(
+/// A whole number in base 2 to 36. The result must fit in 64 bits.
+fn xe_builtin_parse_int(text: &str, base: Option<XeNum>) -> XeNum {
+    let base = base.unwrap_or(XeNum::Int(10));
+    let base = match base.as_whole() {
+        Some(b) if (2..=36).contains(&b) => b as u32,
+        _ => xe_runtime_error(&format!(
             "parse_int() base must be a whole number from 2 to 36, got {}",
-            xe_format_number(base)
-        ));
-    }
-    let base = base as u32;
+            base
+        )),
+    };
     let fail = || -> ! {
         xe_runtime_error(&format!("cannot parse \"{}\" as a base-{} whole number", text, base))
     };
@@ -125,31 +126,34 @@ fn xe_builtin_parse_int(text: &str, base: Option<f64>) -> f64 {
     if digits.is_empty() {
         fail();
     }
-    let mut exact: Option<u128> = Some(0);
-    let mut approximate = 0.0f64;
+    let mut magnitude: Option<u64> = Some(0);
     for c in digits.chars() {
         let digit = match c.to_digit(base) {
             Some(digit) => digit,
             None => fail(),
         };
-        exact = exact
-            .and_then(|value| value.checked_mul(base as u128))
-            .and_then(|value| value.checked_add(digit as u128));
-        approximate = approximate * base as f64 + digit as f64;
+        magnitude = magnitude
+            .and_then(|value| value.checked_mul(base as u64))
+            .and_then(|value| value.checked_add(digit as u64));
     }
-    let magnitude = match exact {
-        Some(value) => value as f64,
-        None if base == 10 => digits.parse::<f64>().unwrap_or(f64::INFINITY),
-        None => approximate,
-    };
-    if !magnitude.is_finite() {
-        xe_runtime_error(&format!("\"{}\" is too large for a number", text.trim()));
+    let value = magnitude.and_then(|m| {
+        if negative {
+            0i64.checked_sub_unsigned(m)
+        } else {
+            i64::try_from(m).ok()
+        }
+    });
+    match value {
+        Some(value) => XeNum::Int(value),
+        None => xe_runtime_error(&format!(
+            "\"{}\" does not fit in a 64-bit whole number",
+            trimmed
+        )),
     }
-    if negative && magnitude != 0.0 { -magnitude } else { magnitude }
 }
 
 fn xe_builtin_to_bytes(text: &str) -> XeValue {
-    xe_list(text.bytes().map(|byte| XeValue::Number(byte as f64)).collect())
+    xe_list(text.bytes().map(|byte| XeValue::Number(XeNum::from(byte))).collect())
 }
 
 fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
@@ -159,7 +163,9 @@ fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
     let mut raw = Vec::with_capacity(items.borrow().len());
     for item in items.borrow().iter() {
         match item {
-            XeValue::Number(n) if n.fract() == 0.0 && (0.0..=255.0).contains(n) => raw.push(*n as u8),
+            XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
+                raw.push(n.as_whole().unwrap() as u8)
+            }
             other => xe_runtime_error(&format!(
                 "from_bytes() needs whole numbers from 0 to 255, got {}",
                 XeItem(other)
@@ -367,7 +373,8 @@ fn xe_text_radix(value: f64, bits_per_digit: usize, upper: bool) -> String {
     if trimmed.is_empty() { "0".to_string() } else { trimmed.to_string() }
 }
 
-fn xe_text_format_number(value: f64, parsed: &XeTextSpec, spec: &str) -> String {
+fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> String {
+    let value = number.f();
     let kind = parsed.kind;
     let whole_kind = matches!(kind, Some('d' | 'x' | 'X' | 'o' | 'b' | 'c'));
     if whole_kind {
@@ -421,7 +428,7 @@ fn xe_text_format_number(value: f64, parsed: &XeTextSpec, spec: &str) -> String 
         match kind {
             None => match parsed.precision {
                 None => {
-                    let shown = xe_format_number(value);
+                    let shown = number.to_string();
                     negative = shown.starts_with('-');
                     shown.trim_start_matches('-').to_string()
                 }
@@ -430,7 +437,10 @@ fn xe_text_format_number(value: f64, parsed: &XeTextSpec, spec: &str) -> String 
             },
             Some('d') => {
                 negative = value < 0.0;
-                format!("{:.0}", magnitude)
+                match number {
+                    XeNum::Int(i) => i.unsigned_abs().to_string(),
+                    XeNum::Float(_) => format!("{:.0}", magnitude),
+                }
             }
             Some('x' | 'X' | 'o' | 'b') => {
                 negative = value < 0.0;
@@ -443,7 +453,13 @@ fn xe_text_format_number(value: f64, parsed: &XeTextSpec, spec: &str) -> String 
                 if parsed.alternate {
                     prefix = lead;
                 }
-                xe_text_radix(magnitude, bits, upper)
+                match (number, bits) {
+                    (XeNum::Int(i), 4) if upper => format!("{:X}", i.unsigned_abs()),
+                    (XeNum::Int(i), 4) => format!("{:x}", i.unsigned_abs()),
+                    (XeNum::Int(i), 3) => format!("{:o}", i.unsigned_abs()),
+                    (XeNum::Int(i), _) => format!("{:b}", i.unsigned_abs()),
+                    (XeNum::Float(_), _) => xe_text_radix(magnitude, bits, upper),
+                }
             }
             Some('f' | 'F') => {
                 let precision = parsed.precision.unwrap_or(6);

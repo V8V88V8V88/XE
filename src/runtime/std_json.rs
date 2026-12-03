@@ -108,10 +108,10 @@ impl XeJsonWriter {
             XeValue::None => return self.out.push_str("null"),
             XeValue::Boolean(b) => return self.out.push_str(if *b { "true" } else { "false" }),
             XeValue::Number(n) => {
-                if !n.is_finite() {
-                    xe_runtime_error(&format!("cannot convert {} to JSON", xe_format_number(*n)));
+                if !n.f().is_finite() {
+                    xe_runtime_error(&format!("cannot convert {} to JSON", n));
                 }
-                return self.out.push_str(&xe_format_number(*n));
+                return self.out.push_str(&n.to_string());
             }
             XeValue::Text(s) => return self.text(s),
             XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
@@ -195,14 +195,13 @@ impl XeJsonWriter {
     }
 }
 
-fn xe_builtin_to_json(value: &XeValue, indent: Option<f64>) -> String {
+fn xe_builtin_to_json(value: &XeValue, indent: Option<XeNum>) -> String {
     let indent = indent.map(|n| {
         let whole = xe_whole_number(n, "to_json indent");
-        if whole < 0 || n > XE_JSON_MAX_INDENT {
+        if whole < 0 || whole as f64 > XE_JSON_MAX_INDENT {
             xe_runtime_error(&format!(
                 "to_json indent must be between 0 and {}, got {}",
-                XE_JSON_MAX_INDENT,
-                xe_format_number(n)
+                XE_JSON_MAX_INDENT, n
             ));
         }
         whole as usize
@@ -294,8 +293,12 @@ impl XeJsonParser<'_> {
             }
             self.digits();
         }
-        match self.text[start..self.pos].parse::<f64>() {
-            Ok(n) if n.is_finite() => XeValue::Number(n),
+        let text = &self.text[start..self.pos];
+        if let Ok(i) = text.parse::<i64>() {
+            return XeValue::from(i);
+        }
+        match text.parse::<f64>() {
+            Ok(n) if n.is_finite() => XeValue::from(n),
             _ => self.fail_at(start, "number is too large"),
         }
     }

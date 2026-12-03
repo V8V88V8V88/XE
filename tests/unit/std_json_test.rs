@@ -47,19 +47,19 @@ fn to_json_is_compact_and_keeps_insertion_order() {
 #[test]
 fn to_json_formats_numbers() {
     assert_eq!(encoded("to_json([1, -2, 2.5, -0.0, 0.1 + 0.2, 0.0000001])"), "[1,-2,2.5,0,0.30000000000000004,0.0000001]");
-    assert_eq!(encoded("to_json([2 ** 53, 10 ** 21])"), "[9007199254740992,1000000000000000000000]");
-    let big = encoded("to_json(10 ** 300)");
+    assert_eq!(encoded("to_json([2 ** 53, 10.0 ** 21])"), "[9007199254740992,1000000000000000000000]");
+    let big = encoded("to_json(10.0 ** 300)");
     assert_eq!(big.len(), 301);
     assert!(big.starts_with('1') && big[1..].bytes().all(|b| b == b'0'));
-    assert_eq!(encoded("from_json(to_json(10 ** 300)) == 10 ** 300"), "true");
+    assert_eq!(encoded("from_json(to_json(10.0 ** 300)) == 10.0 ** 300"), "true");
     assert_eq!(encoded("from_json(to_json(1 / 3)) == 1 / 3"), "true");
 }
 
 #[test]
 fn to_json_rejects_non_finite_numbers() {
-    assert!(error_of("to_json([10 ** 400])\n").contains("cannot convert inf to JSON"));
-    assert!(error_of("to_json(-(10 ** 400))\n").contains("cannot convert -inf to JSON"));
-    assert!(error_of("to_json(10 ** 400 - 10 ** 400)\n").contains("cannot convert NaN to JSON"));
+    assert!(error_of("to_json([10.0 ** 400])\n").contains("cannot convert inf to JSON"));
+    assert!(error_of("to_json(-(10.0 ** 400))\n").contains("cannot convert -inf to JSON"));
+    assert!(error_of("to_json(10.0 ** 400 - 10.0 ** 400)\n").contains("cannot convert NaN to JSON"));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn from_json_decodes_escapes() {
 #[test]
 fn from_json_parses_numbers() {
     assert_eq!(encoded("from_json(\"9007199254740992\") == 2 ** 53"), "true");
-    assert_eq!(encoded("from_json(\"1e300\") == 10 ** 300"), "true");
+    assert_eq!(encoded("from_json(\"1e300\") == 10.0 ** 300"), "true");
     assert_eq!(encoded("from_json(\"[0, -0.0, 1.25, 1e-2, 12345678901234567890]\")"), "[0, 0, 1.25, 0.01, 12345678901234567000]");
 }
 

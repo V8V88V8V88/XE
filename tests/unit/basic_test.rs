@@ -1786,7 +1786,7 @@ print(length(s), out)
 
 #[test]
 fn test_large_and_fractional_numbers_print_exactly() {
-    let code = "print(100000000000000000000, 3.0, -0.0, 2.5)\n";
+    let code = "print(1e20, 3.0, -0.0, 2.5)\n";
     assert_eq!(run_xe(code).unwrap(), "100000000000000000000 3 0 2.5\n");
 }
 
@@ -2097,7 +2097,7 @@ print(fib(20))
 ",
     )
     .unwrap();
-    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: f64) -> f64"), "{}", rust_code);
+    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
 }
 
 #[test]
@@ -2134,6 +2134,8 @@ fn test_long_flat_expressions() {
 #[test]
 fn test_number_literal_too_large() {
     let source = format!("print({})", "9".repeat(400));
+    assert!(run_xe(&source).unwrap_err().contains("does not fit in 64 bits"));
+    let source = format!("print({}.0)", "9".repeat(400));
     assert!(run_xe(&source).unwrap_err().contains("invalid number"));
 }
 
@@ -2482,6 +2484,69 @@ print(length(m), length(s), total, keys(m)[0], keys(m)[5], has_key(m, 5), [99999
 }
 
 #[test]
+fn test_integers_are_exact() {
+    let source = r##"
+print(2 ** 53 + 1, 9007199254740993 - 1, 2 ** 62 + (2 ** 62 - 1))
+print(7 // 2, -7 // 2, 7 // -2, -7 % 2, 7 % -2, -7 % -2)
+print(10 / 5, 10 / 4, 1 / 3, type(10 / 5))
+print(2 ** -1, 2 ** 0, (-1) ** 63, 0 ** 0, 2.0 ** 100)
+print(1e3, 2.5e-3, 0x1F, 0XfF, 0o17, 0b101, 1_000_000, 1_0.5)
+print(3 == 3.0, 2 ** 53 + 1 == 2 ** 53, 0.1 + 0.2 == 0.3, 9007199254740993 > 9007199254740992.0)
+m = {}
+m[3] = "a"
+m[6 / 2] = "b"
+m[3.0] = "c"
+print(m, has_key(m, 1.5 * 2))
+print(round(2.5), round(-2.5), floor(-2.5), ceil(2.1), abs(-9223372036854775807), sum([2 ** 62, 2 ** 62 - 1]))
+print(length("abc") * 3, find("abc", "c") + 1, parse_int("-9223372036854775808"), parse_int("7fffffffffffffff", 16))
+print(format(2 ** 60 + 1, "x"), format(-255, "#x"), format(2 ** 53 + 1, ","), f"{2 ** 53 + 1}")
+print(from_json("[9007199254740993, 1.5, 2e3]"), to_json([2 ** 53 + 1]), convert("9007199254740993", "number") + 0)
+total = 0
+for i in range(10):
+    total += i % 3
+print(total, [i for i in range(9007199254740990, 9007199254740993)])
+"##;
+    let expected = "9007199254740993 9007199254740992 9223372036854775807\n\
+                    3 -4 -4 1 -1 -1\n\
+                    2 2.5 0.3333333333333333 number\n\
+                    0.5 1 -1 1 1267650600228229400000000000000\n\
+                    1000 0.0025 31 255 15 5 1000000 10.5\n\
+                    true false true true\n\
+                    {3: \"c\"} true\n\
+                    3 -3 -3 3 9223372036854775807 9223372036854775807\n\
+                    9 3 -9223372036854775808 9223372036854775807\n\
+                    1000000000000001 -0xff 9,007,199,254,740,993 9007199254740993\n\
+                    [9007199254740993, 1.5, 2000] [9007199254740993] 9007199254740993\n\
+                    9 [9007199254740990, 9007199254740991, 9007199254740992]\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_integer_overflow_errors() {
+    let cases = [
+        ("x = 2 ** 62\nprint(x + x)", "line 2: integer overflow: 4611686018427387904 + 4611686018427387904"),
+        ("print(2 ** 64)", "integer overflow: 2 ** 64 does not fit in 64 bits; use a float, like 2.0 ** 100"),
+        ("print(9223372036854775807 * 2)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(-x)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(x // -1)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(abs(x))", "integer overflow"),
+        ("print(parse_int(\"9223372036854775808\"))", "does not fit in a 64-bit whole number"),
+        ("print(1 // 0)", "division by zero"),
+        ("print(1 % 0)", "modulo by zero"),
+        ("print(100000000000000000000)", "does not fit in 64 bits; write it with an exponent"),
+        ("print(1__0)", "invalid number"),
+        ("print(0x)", "invalid number"),
+        ("print(12abc)", "invalid number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    assert_eq!(run_xe("x = -9223372036854775807 - 1\nprint(x % -1, x)").unwrap(), "0 -9223372036854775808\n");
+}
+
+#[test]
 fn test_set_errors() {
     let cases = [
         ("remove(set([1]), 9)", "remove(): 9 is not in the set"),
@@ -2629,7 +2694,7 @@ print(v.dot(v))
 "#;
     let rust_code = compile_xe(source).unwrap();
     let program = rust_code.split("// Program").nth(1).unwrap();
-    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> f64"), "{}", program);
+    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> XeNum"), "{}", program);
     assert!(!program.contains("xe_call_method("), "{}", program);
     assert_eq!(run_xe(source).unwrap().trim(), "5");
 }

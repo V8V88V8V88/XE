@@ -80,7 +80,7 @@ fn xe_sys_execute(mut command: std::process::Command, label: &str, input: Option
     let output =
         output.unwrap_or_else(|e| xe_runtime_error(&format!("cannot run '{}': {}", label, e)));
     xe_make_map(vec![
-        (XeValue::from("code"), XeValue::Number(output.status.code().unwrap_or(-1) as f64)),
+        (XeValue::from("code"), XeValue::from(output.status.code().unwrap_or(-1) as i64)),
         (XeValue::from("output"), XeValue::Text(String::from_utf8_lossy(&output.stdout).into_owned())),
         (XeValue::from("error"), XeValue::Text(String::from_utf8_lossy(&output.stderr).into_owned())),
     ])
@@ -129,7 +129,7 @@ fn xe_builtin_platform() -> String {
     std::env::consts::OS.to_string()
 }
 
-fn xe_builtin_time() -> f64 {
+fn xe_sys_now() -> f64 {
     let now = std::time::SystemTime::now();
     match now.duration_since(std::time::UNIX_EPOCH) {
         Ok(elapsed) => elapsed.as_secs_f64(),
@@ -137,11 +137,16 @@ fn xe_builtin_time() -> f64 {
     }
 }
 
-fn xe_builtin_clock() -> f64 {
-    XE_SYS_CLOCK_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+fn xe_builtin_time() -> XeNum {
+    XeNum::Float(xe_sys_now())
 }
 
-fn xe_builtin_sleep(seconds: f64) {
+fn xe_builtin_clock() -> XeNum {
+    XeNum::Float(XE_SYS_CLOCK_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64())
+}
+
+fn xe_builtin_sleep(seconds: XeNum) {
+    let seconds = seconds.f();
     if seconds.is_nan() || seconds < 0.0 {
         xe_runtime_error(&format!(
             "sleep time must not be negative, got {}",
@@ -214,9 +219,9 @@ fn xe_sys_date(timestamp: f64) -> XeSysDate {
     }
 }
 
-fn xe_builtin_date(timestamp: Option<f64>) -> XeValue {
-    let date = xe_sys_date(timestamp.unwrap_or_else(xe_builtin_time));
-    let field = |name: &str, value: i64| (XeValue::from(name), XeValue::Number(value as f64));
+fn xe_builtin_date(timestamp: Option<XeNum>) -> XeValue {
+    let date = xe_sys_date(timestamp.map_or_else(xe_sys_now, XeNum::f));
+    let field = |name: &str, value: i64| (XeValue::from(name), XeValue::from(value));
     xe_make_map(vec![
         field("year", date.year),
         field("month", date.month),
@@ -233,8 +238,8 @@ fn xe_sys_year_text(year: i64) -> String {
     if year < 0 { format!("-{:04}", -year) } else { format!("{:04}", year) }
 }
 
-fn xe_builtin_format_date(timestamp: f64, format: &str) -> String {
-    let date = xe_sys_date(timestamp);
+fn xe_builtin_format_date(timestamp: XeNum, format: &str) -> String {
+    let date = xe_sys_date(timestamp.f());
     let weekday = XE_SYS_WEEKDAYS[date.weekday as usize];
     let month = XE_SYS_MONTHS[(date.month - 1) as usize];
     let mut out = String::new();
@@ -278,49 +283,39 @@ fn xe_builtin_format_date(timestamp: f64, format: &str) -> String {
     out
 }
 
-fn xe_sys_date_part(value: f64, what: &str, low: i64, high: i64, context: &str) -> i64 {
-    if !value.is_finite() || value.fract() != 0.0 {
-        xe_runtime_error(&format!(
-            "{} must be a whole number, got {}",
-            what,
-            xe_format_number(value)
-        ));
-    }
-    if value < low as f64 || value > high as f64 {
+fn xe_sys_date_part(value: XeNum, what: &str, low: i64, high: i64, context: &str) -> i64 {
+    let whole = value.whole(what);
+    if whole < low || whole > high {
         xe_runtime_error(&format!(
             "{} must be between {} and {}{}, got {}",
-            what,
-            low,
-            high,
-            context,
-            xe_format_number(value)
+            what, low, high, context, value
         ));
     }
-    value as i64
+    whole
 }
 
 fn xe_builtin_timestamp(
-    year: f64,
-    month: f64,
-    day: f64,
-    hour: Option<f64>,
-    minute: Option<f64>,
-    second: Option<f64>,
-) -> f64 {
+    year: XeNum,
+    month: XeNum,
+    day: XeNum,
+    hour: Option<XeNum>,
+    minute: Option<XeNum>,
+    second: Option<XeNum>,
+) -> XeNum {
     let max_year = XE_SYS_MAX_YEAR as i64;
     let year = xe_sys_date_part(year, "year", -max_year, max_year, "");
     let month = xe_sys_date_part(month, "month", 1, 12, "");
     let context = format!(" in month {} of {}", month, year);
     let day = xe_sys_date_part(day, "day", 1, xe_sys_days_in_month(year, month), &context);
-    let hour = xe_sys_date_part(hour.unwrap_or(0.0), "hour", 0, 23, "");
-    let minute = xe_sys_date_part(minute.unwrap_or(0.0), "minute", 0, 59, "");
-    let second = second.unwrap_or(0.0);
-    if !(0.0..60.0).contains(&second) {
+    let hour = xe_sys_date_part(hour.unwrap_or(XeNum::Int(0)), "hour", 0, 23, "");
+    let minute = xe_sys_date_part(minute.unwrap_or(XeNum::Int(0)), "minute", 0, 59, "");
+    let second = second.unwrap_or(XeNum::Int(0));
+    if !(0.0..60.0).contains(&second.f()) {
         xe_runtime_error(&format!(
             "second must be at least 0 and less than 60, got {}",
-            xe_format_number(second)
+            second
         ));
     }
     let whole = xe_sys_days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60;
-    whole as f64 + second
+    XeNum::Int(whole) + second
 }

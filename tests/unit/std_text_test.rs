@@ -75,7 +75,7 @@ fn count_in_text_and_lists() {
 fn parse_int_in_any_base() {
     assert_eq!(
         output_of("print(parse_int(\"42\"), parse_int(\" -17 \"), parse_int(\"+8\"), parse_int(\"ff\", 16), parse_int(\"0xFF\", 16))\nprint(parse_int(\"0b101\", 2), parse_int(\"-0o17\", 8), parse_int(\"zz\", 36), parse_int(\"-0\"), parse_int(\"9007199254740993\"))\n"),
-        "42 -17 8 255 255\n5 -15 1295 0 9007199254740992\n"
+        "42 -17 8 255 255\n5 -15 1295 0 9007199254740993\n"
     );
     assert!(error_of("print(parse_int(\"zz\"))\n").contains("cannot parse \"zz\" as a base-10 whole number"));
     assert!(error_of("print(parse_int(\"0x1f\"))\n").contains("cannot parse \"0x1f\" as a base-10 whole number"));
@@ -85,9 +85,11 @@ fn parse_int_in_any_base() {
     assert!(error_of("print(parse_int(\"1\", 37))\n").contains("parse_int() base must be a whole number from 2 to 36, got 37"));
     assert!(error_of("print(parse_int(\"1\", 2.5))\n").contains("base must be a whole number"));
     let huge = "9".repeat(400);
-    assert!(error_of(&format!("print(parse_int(\"{huge}\"))\n")).contains("is too large for a number"));
-    assert!(error_of(&format!("print(parse_int(\"{}\", 36))\n", "z".repeat(300))).contains("is too large for a number"));
-    assert_eq!(output_of(&format!("s = \"1{}\"\nprint(parse_int(s) == convert(s, \"number\"))\n", "0".repeat(60))), "true\n");
+    assert!(error_of(&format!("print(parse_int(\"{huge}\"))\n")).contains("does not fit in a 64-bit whole number"));
+    assert!(error_of(&format!("print(parse_int(\"{}\", 36))\n", "z".repeat(300))).contains("does not fit in a 64-bit whole number"));
+    assert!(error_of("print(parse_int(\"9223372036854775808\"))\n").contains("does not fit in a 64-bit whole number"));
+    assert_eq!(output_of("print(parse_int(\"9223372036854775807\"), parse_int(\"-9223372036854775808\"))\n"), "9223372036854775807 -9223372036854775808\n");
+    assert_eq!(output_of(&format!("s = \"1{}\"\nprint(convert(s, \"number\") == 1e60)\n", "0".repeat(60))), "true\n");
 }
 
 #[test]
@@ -144,7 +146,7 @@ fn format_matches_python_for_numbers() {
         ("1234.5", ".6", "1234.5"),
         ("convert(\"1e22\", \"number\")", "", "10000000000000000000000"),
         ("convert(\"1e22\", \"number\")", ",.0f", "10,000,000,000,000,000,000,000"),
-        ("2 ** 70", "x", "400000000000000000"),
+        ("2.0 ** 70", "x", "400000000000000000"),
         ("convert(\"1e-300\", \"number\")", ".3e", "1.000e-300"),
         ("65", "c", "A"),
         ("7", "", "7"),

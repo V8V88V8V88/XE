@@ -2,6 +2,13 @@ use std::fmt;
 use crate::builtins::Builtin;
 use crate::error::Span;
 
+/// A number literal: whole numbers without `.` or an exponent are 64-bit integers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NumberLiteral {
+    Int(i64),
+    Float(f64),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum XeType {
     Number,
@@ -48,7 +55,7 @@ impl XeType {
 
     pub fn to_rust_type(&self) -> String {
         match self {
-            XeType::Number => "f64".to_string(),
+            XeType::Number => "XeNum".to_string(),
             XeType::Text => "String".to_string(),
             XeType::Boolean => "bool".to_string(),
             XeType::Void => "()".to_string(),
@@ -184,7 +191,7 @@ pub struct Expression {
 #[derive(Debug, Clone)]
 pub enum ExpressionKind {
     // Literals
-    Number(f64),
+    Number(NumberLiteral),
     String(String),
     Boolean(bool),
     None,
@@ -459,7 +466,7 @@ pub struct TypedExpression {
 #[derive(Debug, Clone)]
 pub enum TypedExpressionKind {
     // Literals
-    Number(f64),
+    Number(NumberLiteral),
     String(String),
     Boolean(bool),
     None,

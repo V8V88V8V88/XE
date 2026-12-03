@@ -728,8 +728,8 @@ impl CodeGenerator {
                     .map(|arg| self.expr_as(arg, &XeType::Number))
                     .collect::<Vec<_>>();
                 let (start, stop, step) = match args.as_slice() {
-                    [stop] => ("0.0".to_string(), stop.clone(), "1.0".to_string()),
-                    [start, stop] => (start.clone(), stop.clone(), "1.0".to_string()),
+                    [stop] => ("XeNum::Int(0)".to_string(), stop.clone(), "XeNum::Int(1)".to_string()),
+                    [start, stop] => (start.clone(), stop.clone(), "XeNum::Int(1)".to_string()),
                     [start, stop, step] => (start.clone(), stop.clone(), step.clone()),
                     _ => unreachable!("range() takes 1 to 3 arguments"),
                 };
@@ -884,7 +884,8 @@ impl CodeGenerator {
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
         match &expr.kind {
-            TypedExpressionKind::Number(n) => format!("{n:?}f64"),
+            TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("XeNum::Int({n}i64)"),
+            TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
             TypedExpressionKind::String(s) => format!("{s:?}.to_string()"),
             TypedExpressionKind::Boolean(b) => b.to_string(),
             TypedExpressionKind::None => "XeValue::None".to_string(),
@@ -1066,7 +1067,7 @@ impl CodeGenerator {
                 let code = self.expr(inner);
                 match &inner.ty {
                     XeType::Boolean => code,
-                    XeType::Number => format!("({code} != 0.0)"),
+                    XeType::Number => format!("({code}).truthy()"),
                     XeType::Void => format!("{{ {code}; false }}"),
                     _ => format!("xe_truthy(&{code})"),
                 }
@@ -1351,8 +1352,8 @@ impl CodeGenerator {
                     None => format!("xe_builtin_split(&{}, None)", a[0]),
                 },
                 Builtin::Range => match a {
-                    [stop] => format!("xe_builtin_range(0.0, {stop}, 1.0)"),
-                    [start, stop] => format!("xe_builtin_range({start}, {stop}, 1.0)"),
+                    [stop] => format!("xe_builtin_range(XeNum::Int(0), {stop}, XeNum::Int(1))"),
+                    [start, stop] => format!("xe_builtin_range({start}, {stop}, XeNum::Int(1))"),
                     [start, stop, step] => format!("xe_builtin_range({start}, {stop}, {step})"),
                     _ => unreachable!("range() takes 1 to 3 arguments"),
                 },
@@ -1501,7 +1502,7 @@ fn convert(code: &str, from: &XeType, to: &XeType) -> String {
         (true, true) => code.to_string(),
         (false, true) => format!("XeValue::from({code})"),
         (true, false) => match to {
-            XeType::Number => format!("({code}).as_f64()"),
+            XeType::Number => format!("({code}).as_num()"),
             XeType::Boolean => format!("({code}).as_bool()"),
             XeType::Text => format!("({code}).as_string()"),
             _ => unreachable!("only scalars are native"),
@@ -1519,7 +1520,7 @@ fn cached_function_value(name: &str, value: &str) -> String {
 
 fn default_value(ty: &XeType) -> &'static str {
     match ty {
-        XeType::Number => "0.0",
+        XeType::Number => "XeNum::Int(0)",
         XeType::Boolean => "false",
         XeType::Text => "String::new()",
         XeType::Void => "()",

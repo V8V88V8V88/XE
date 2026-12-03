@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::ast::NumberLiteral;
 use crate::error::{Span, XeError, XeErrorKind, XeResult};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -16,7 +17,7 @@ pub enum FStringPart {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Literals
-    Number(f64),
+    Number(NumberLiteral),
     String(String),
     FString(Vec<FStringPart>),
     True,
@@ -551,22 +552,96 @@ impl Lexer {
         }
     }
 
+    /// Numbers: `42`, `1_000_000`, `3.14`, `1e-9`, `2.5E3`, `0x1F`, `0o17` and `0b101`.
+    /// Whole numbers without `.` or an exponent are 64-bit integers.
     fn scan_number(&mut self) -> XeResult<Token> {
         let start_column = self.column;
-        let mut num_str = String::new();
-
-        while !self.is_at_end() && (self.peek().is_ascii_digit() || self.peek() == '.') {
-            num_str.push(self.peek());
+        let mut text = String::new();
+        let radix = match (self.peek(), self.peek_next().to_ascii_lowercase()) {
+            ('0', 'x') => 16,
+            ('0', 'o') => 8,
+            ('0', 'b') => 2,
+            _ => 10,
+        };
+        if radix != 10 {
+            text.push(self.peek());
+            text.push(self.peek_next());
+            self.advance();
+            self.advance();
+        }
+        let mut is_float = false;
+        loop {
+            let c = self.peek();
+            if c.is_digit(radix) || c == '_' {
+                text.push(c);
+                self.advance();
+            } else if radix == 10 && c == '.' && !is_float && !text.contains(['e', 'E']) {
+                is_float = true;
+                text.push(c);
+                self.advance();
+            } else if radix == 10 && (c == 'e' || c == 'E') && !text.contains(['e', 'E']) {
+                let after = self.peek_next();
+                let signed = (after == '+' || after == '-')
+                    && self.source.get(self.pos + 2).is_some_and(|d| d.is_ascii_digit());
+                if !after.is_ascii_digit() && !signed {
+                    break;
+                }
+                is_float = true;
+                text.push(c);
+                self.advance();
+                if signed {
+                    text.push(self.peek());
+                    self.advance();
+                }
+            } else {
+                break;
+            }
+        }
+        while self.peek().is_alphanumeric() || self.peek() == '_' {
+            text.push(self.peek());
             self.advance();
         }
 
-        match num_str.parse::<f64>() {
-            Ok(n) if n.is_finite() => Ok(self.make_token(TokenKind::Number(n), self.line, start_column)),
-            _ => Err(XeError::new(
-                XeErrorKind::InvalidNumber(num_str),
-                Some(self.make_span(self.line, start_column)),
-            )),
+        let invalid = |lexer: &Self, text: String| {
+            Err(XeError::new(
+                XeErrorKind::InvalidNumber(text),
+                Some(lexer.make_span(lexer.line, start_column)),
+            ))
+        };
+        let digits = if radix == 10 { &text[..] } else { &text[2..] };
+        let misplaced_underscore = digits.starts_with('_')
+            || digits.ends_with('_')
+            || digits.contains("__")
+            || digits.contains("_.")
+            || digits.contains("._")
+            || digits.contains("_e")
+            || digits.contains("_E")
+            || digits.contains("e_")
+            || digits.contains("E_");
+        if digits.is_empty() || misplaced_underscore {
+            return invalid(self, text);
         }
+        let clean = digits.replace('_', "");
+        let literal = if is_float {
+            match clean.parse::<f64>() {
+                Ok(n) if n.is_finite() => NumberLiteral::Float(n),
+                _ => return invalid(self, text),
+            }
+        } else {
+            match i64::from_str_radix(&clean, radix) {
+                Ok(n) => NumberLiteral::Int(n),
+                Err(e) if matches!(e.kind(), std::num::IntErrorKind::PosOverflow) => {
+                    return Err(XeError::new(
+                        XeErrorKind::Syntax(format!(
+                            "the whole number {text} does not fit in 64 bits; write it with an exponent, like 1e20, for an approximate number"
+                        )),
+                        Some(self.make_span(self.line, start_column)),
+                    ));
+                }
+                Err(_) => return invalid(self, text),
+            }
+        };
+        Ok(self.make_token(TokenKind::Number(literal), self.line, start_column))
     }
 
     fn scan_identifier(&mut self) -> XeResult<Token> {

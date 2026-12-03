@@ -28,11 +28,210 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // Values
 // ---------------------------------------------------------------------------
 
+/// A number: a 64-bit integer, or a 64-bit float. Literals without `.` or an exponent
+/// are integers, and integer math stays exact (an overflow is an error). Anything involving
+/// a float gives a float.
+#[derive(Clone, Copy, Debug)]
+enum XeNum {
+    Int(i64),
+    Float(f64),
+}
+
+/// Integers from -2^63 up to (not including) 2^63, as floats.
+const XE_I64_MIN_F: f64 = -9_223_372_036_854_775_808.0;
+const XE_I64_END_F: f64 = 9_223_372_036_854_775_808.0;
+
+impl XeNum {
+    fn f(self) -> f64 {
+        match self {
+            XeNum::Int(i) => i as f64,
+            XeNum::Float(f) => f,
+        }
+    }
+
+    fn truthy(self) -> bool {
+        match self {
+            XeNum::Int(i) => i != 0,
+            XeNum::Float(f) => f != 0.0,
+        }
+    }
+
+    fn is_zero(self) -> bool {
+        !self.truthy()
+    }
+
+    /// The whole number this is, or `None` for a fraction, infinity or NaN.
+    fn as_whole(self) -> Option<i64> {
+        match self {
+            XeNum::Int(i) => Some(i),
+            XeNum::Float(f) if f.fract() == 0.0 && (XE_I64_MIN_F..XE_I64_END_F).contains(&f) => {
+                Some(f as i64)
+            }
+            XeNum::Float(_) => None,
+        }
+    }
+
+    fn whole(self, what: &str) -> i64 {
+        self.as_whole().unwrap_or_else(|| {
+            xe_runtime_error(&format!("{} must be a whole number, got {}", what, self))
+        })
+    }
+
+    /// A count or size: a whole number from 0 up.
+    fn count(self, what: &str) -> usize {
+        let n = self.whole(what);
+        usize::try_from(n).unwrap_or_else(|_| {
+            xe_runtime_error(&format!("{} must not be negative, got {}", what, n))
+        })
+    }
+}
+
+impl From<f64> for XeNum {
+    fn from(f: f64) -> Self {
+        XeNum::Float(f)
+    }
+}
+
+impl From<i64> for XeNum {
+    fn from(i: i64) -> Self {
+        XeNum::Int(i)
+    }
+}
+
+impl From<usize> for XeNum {
+    fn from(n: usize) -> Self {
+        XeNum::Int(i64::try_from(n).unwrap_or(i64::MAX))
+    }
+}
+
+impl From<u32> for XeNum {
+    fn from(n: u32) -> Self {
+        XeNum::Int(n as i64)
+    }
+}
+
+impl From<u8> for XeNum {
+    fn from(n: u8) -> Self {
+        XeNum::Int(n as i64)
+    }
+}
+
+impl fmt::Display for XeNum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            XeNum::Int(i) => write!(f, "{}", i),
+            XeNum::Float(n) => write!(f, "{}", xe_format_number(*n)),
+        }
+    }
+}
+
+fn xe_overflow(op: &str, a: impl fmt::Display, b: impl fmt::Display) -> ! {
+    xe_runtime_error(&format!(
+        "integer overflow: {} {} {} does not fit in 64 bits; use a float, like 2.0 ** 100, for approximate math",
+        a, op, b
+    ))
+}
+
+impl std::ops::Add for XeNum {
+    type Output = XeNum;
+    fn add(self, other: XeNum) -> XeNum {
+        match (self, other) {
+            (XeNum::Int(a), XeNum::Int(b)) => {
+                XeNum::Int(a.checked_add(b).unwrap_or_else(|| xe_overflow("+", a, b)))
+            }
+            (a, b) => XeNum::Float(a.f() + b.f()),
+        }
+    }
+}
+
+impl std::ops::Sub for XeNum {
+    type Output = XeNum;
+    fn sub(self, other: XeNum) -> XeNum {
+        match (self, other) {
+            (XeNum::Int(a), XeNum::Int(b)) => {
+                XeNum::Int(a.checked_sub(b).unwrap_or_else(|| xe_overflow("-", a, b)))
+            }
+            (a, b) => XeNum::Float(a.f() - b.f()),
+        }
+    }
+}
+
+impl std::ops::Mul for XeNum {
+    type Output = XeNum;
+    fn mul(self, other: XeNum) -> XeNum {
+        match (self, other) {
+            (XeNum::Int(a), XeNum::Int(b)) => {
+                XeNum::Int(a.checked_mul(b).unwrap_or_else(|| xe_overflow("*", a, b)))
+            }
+            (a, b) => XeNum::Float(a.f() * b.f()),
+        }
+    }
+}
+
+impl std::ops::Neg for XeNum {
+    type Output = XeNum;
+    fn neg(self) -> XeNum {
+        match self {
+            XeNum::Int(a) => XeNum::Int(a.checked_neg().unwrap_or_else(|| {
+                xe_runtime_error(&format!(
+                    "integer overflow: -({}) does not fit in 64 bits; use a float for approximate math",
+                    a
+                ))
+            })),
+            XeNum::Float(f) => XeNum::Float(-f),
+        }
+    }
+}
+
+/// Compares an integer with a float exactly, even past 2^53.
+fn xe_cmp_int_float(i: i64, f: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::*;
+    if f.is_nan() {
+        return None;
+    }
+    if f >= XE_I64_END_F {
+        return Some(Less);
+    }
+    if f < XE_I64_MIN_F {
+        return Some(Greater);
+    }
+    let floor = f.floor();
+    match i.cmp(&(floor as i64)) {
+        Equal if f > floor => Some(Less),
+        order => Some(order),
+    }
+}
+
+impl PartialEq for XeNum {
+    fn eq(&self, other: &XeNum) -> bool {
+        self.partial_cmp(other) == Some(std::cmp::Ordering::Equal)
+    }
+}
+
+impl PartialOrd for XeNum {
+    fn partial_cmp(&self, other: &XeNum) -> Option<std::cmp::Ordering> {
+        match (*self, *other) {
+            (XeNum::Int(a), XeNum::Int(b)) => Some(a.cmp(&b)),
+            (XeNum::Float(a), XeNum::Float(b)) => a.partial_cmp(&b),
+            (XeNum::Int(a), XeNum::Float(b)) => xe_cmp_int_float(a, b),
+            (XeNum::Float(a), XeNum::Int(b)) => xe_cmp_int_float(b, a).map(|o| o.reverse()),
+        }
+    }
+}
+
+impl XeNum {
+    /// A total order for sorting: NaN sorts after every other number.
+    fn total_cmp(self, other: XeNum) -> std::cmp::Ordering {
+        self.partial_cmp(&other).unwrap_or_else(|| self.f().total_cmp(&other.f()))
+    }
+}
+
 /// A hashable map key or set item: numbers, text, booleans, and lists of these.
 /// A list is copied when it becomes a key, so changing the list later does not change the key.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum XeKey {
-    Number(u64),
+    Int(i64),
+    Float(u64),
     Text(String),
     Boolean(bool),
     List(Vec<XeKey>),
@@ -49,14 +248,13 @@ impl XeKey {
 
     fn build(value: &XeValue, open: &mut Vec<usize>) -> Result<XeKey, String> {
         match value {
-            XeValue::Number(n) => {
-                if n.is_nan() {
-                    return Err("NaN cannot be used as a map key or set item".to_string());
+            XeValue::Number(n) => match (n.as_whole(), n) {
+                (Some(i), _) => Ok(XeKey::Int(i)),
+                (None, XeNum::Float(f)) if f.is_nan() => {
+                    Err("NaN cannot be used as a map key or set item".to_string())
                 }
-                // 0 and -0 are the same key.
-                let n = if *n == 0.0 { 0.0 } else { *n };
-                Ok(XeKey::Number(n.to_bits()))
-            }
+                (None, _) => Ok(XeKey::Float(n.f().to_bits())),
+            },
             XeValue::Text(s) => Ok(XeKey::Text(s.clone())),
             XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
             XeValue::List(items) => {
@@ -82,7 +280,8 @@ impl XeKey {
 
     fn to_value(&self) -> XeValue {
         match self {
-            XeKey::Number(bits) => XeValue::Number(f64::from_bits(*bits)),
+            XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
+            XeKey::Float(bits) => XeValue::Number(XeNum::Float(f64::from_bits(*bits))),
             XeKey::Text(s) => XeValue::Text(s.clone()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
@@ -386,7 +585,7 @@ struct XeFunction {
 #[derive(Clone)]
 enum XeValue {
     None,
-    Number(f64),
+    Number(XeNum),
     Text(String),
     Boolean(bool),
     List(Rc<RefCell<Vec<XeValue>>>),
@@ -397,9 +596,27 @@ enum XeValue {
     Function(Rc<XeFunction>),
 }
 
+impl From<XeNum> for XeValue {
+    fn from(n: XeNum) -> Self {
+        XeValue::Number(n)
+    }
+}
+
 impl From<f64> for XeValue {
     fn from(n: f64) -> Self {
-        XeValue::Number(n)
+        XeValue::Number(XeNum::Float(n))
+    }
+}
+
+impl From<i64> for XeValue {
+    fn from(n: i64) -> Self {
+        XeValue::Number(XeNum::Int(n))
+    }
+}
+
+impl From<usize> for XeValue {
+    fn from(n: usize) -> Self {
+        XeValue::Number(XeNum::from(n))
     }
 }
 
@@ -436,11 +653,15 @@ impl XeValue {
         }
     }
 
-    fn as_f64(&self) -> f64 {
+    fn as_num(&self) -> XeNum {
         match self {
             XeValue::Number(n) => *n,
             other => xe_runtime_error(&format!("expected a number, got {}", other.type_name())),
         }
+    }
+
+    fn as_f64(&self) -> f64 {
+        self.as_num().f()
     }
 
     fn as_bool(&self) -> bool {
@@ -708,7 +929,7 @@ impl fmt::Display for XeValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             XeValue::None => write!(f, "none"),
-            XeValue::Number(n) => write!(f, "{}", xe_format_number(*n)),
+            XeValue::Number(n) => write!(f, "{}", n),
             XeValue::Text(s) => write!(f, "{}", s),
             XeValue::Boolean(b) => write!(f, "{}", b),
             XeValue::List(items) => xe_display_once(f, Rc::as_ptr(items) as usize, "[...]", |f| {
@@ -861,35 +1082,75 @@ fn xe_gset<T: 'static>(key: &'static XeGlobal<T>, value: T) {
 // Operators
 // ---------------------------------------------------------------------------
 
-fn xe_div(left: f64, right: f64) -> f64 {
-    if right == 0.0 {
+fn xe_div(left: XeNum, right: XeNum) -> XeNum {
+    if right.is_zero() {
         xe_runtime_error("division by zero");
     }
-    left / right
+    match (left, right) {
+        (XeNum::Int(a), XeNum::Int(b)) => match a.checked_rem(b) {
+            Some(0) => XeNum::Int(a.checked_div(b).unwrap_or_else(|| xe_overflow("/", a, b))),
+            Some(_) => XeNum::Float(a as f64 / b as f64),
+            None => xe_overflow("/", a, b),
+        },
+        (a, b) => XeNum::Float(a.f() / b.f()),
+    }
 }
 
-fn xe_floor_div(left: f64, right: f64) -> f64 {
-    if right == 0.0 {
+fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
+    if right.is_zero() {
         xe_runtime_error("division by zero");
     }
-    (left / right).floor()
+    match (left, right) {
+        (XeNum::Int(a), XeNum::Int(b)) => {
+            let q = a.checked_div(b).unwrap_or_else(|| xe_overflow("//", a, b));
+            if a % b != 0 && ((a < 0) != (b < 0)) {
+                XeNum::Int(q - 1)
+            } else {
+                XeNum::Int(q)
+            }
+        }
+        (a, b) => XeNum::Float((a.f() / b.f()).floor()),
+    }
 }
 
 /// Modulo with the sign of the divisor, so `a == (a // b) * b + a % b`.
-fn xe_mod(left: f64, right: f64) -> f64 {
-    if right == 0.0 {
+fn xe_mod(left: XeNum, right: XeNum) -> XeNum {
+    if right.is_zero() {
         xe_runtime_error("modulo by zero");
     }
-    let remainder = left % right;
-    if remainder != 0.0 && ((remainder < 0.0) != (right < 0.0)) {
-        remainder + right
-    } else {
-        remainder
+    match (left, right) {
+        (XeNum::Int(a), XeNum::Int(b)) => {
+            let r = a.wrapping_rem(b);
+            if r != 0 && ((r < 0) != (b < 0)) {
+                XeNum::Int(r + b)
+            } else {
+                XeNum::Int(r)
+            }
+        }
+        (a, b) => {
+            let (a, b) = (a.f(), b.f());
+            let remainder = a % b;
+            if remainder != 0.0 && ((remainder < 0.0) != (b < 0.0)) {
+                XeNum::Float(remainder + b)
+            } else {
+                XeNum::Float(remainder)
+            }
+        }
     }
 }
 
-fn xe_pow(left: f64, right: f64) -> f64 {
-    left.powf(right)
+fn xe_pow(left: XeNum, right: XeNum) -> XeNum {
+    match (left, right) {
+        (XeNum::Int(a), XeNum::Int(b)) if b >= 0 => {
+            let result = match a {
+                0 | 1 => Some(if b == 0 { 1 } else { a }),
+                -1 => Some(if b % 2 == 0 { 1 } else { -1 }),
+                _ => u32::try_from(b).ok().and_then(|b| a.checked_pow(b)),
+            };
+            XeNum::Int(result.unwrap_or_else(|| xe_overflow("**", a, b)))
+        }
+        (a, b) => XeNum::Float(a.f().powf(b.f())),
+    }
 }
 
 fn xe_concat(mut left: String, right: &str) -> String {
@@ -908,7 +1169,7 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
 
 fn xe_add(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
-        (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(a + b),
+        (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
         (XeValue::Text(a), _) => XeValue::Text(format!("{}{}", a, right)),
         (_, XeValue::Text(b)) => XeValue::Text(format!("{}{}", left, b)),
         (XeValue::List(a), XeValue::List(b)) => {
@@ -940,9 +1201,16 @@ fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     })
 }
 
-/// Numbers within a tiny relative tolerance compare equal, so `0.1 + 0.2 == 0.3`.
-fn xe_num_eq(a: f64, b: f64) -> bool {
-    a == b || (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs()).max(1.0)
+/// Integers compare exactly; when a float is involved, numbers within a tiny relative
+/// tolerance compare equal, so `0.1 + 0.2 == 0.3`.
+fn xe_num_eq(a: XeNum, b: XeNum) -> bool {
+    match (a, b) {
+        (XeNum::Int(a), XeNum::Int(b)) => a == b,
+        _ => {
+            let (a, b) = (a.f(), b.f());
+            a == b || (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs()).max(1.0)
+        }
+    }
 }
 
 thread_local! {
@@ -1056,7 +1324,7 @@ fn xe_compare(left: &XeValue, right: &XeValue, op: &str) -> bool {
 fn xe_truthy(value: &XeValue) -> bool {
     match value {
         XeValue::None => false,
-        XeValue::Number(n) => *n != 0.0,
+        XeValue::Number(n) => n.truthy(),
         XeValue::Text(s) => !s.is_empty(),
         XeValue::Boolean(b) => *b,
         XeValue::List(items) => !items.borrow().is_empty(),
@@ -1074,15 +1342,12 @@ fn xe_in(item: &XeValue, container: &XeValue) -> bool {
 // Indexing, slicing and fields
 // ---------------------------------------------------------------------------
 
-fn xe_whole_number(value: f64, what: &str) -> i64 {
-    if !value.is_finite() || value.fract() != 0.0 {
-        xe_runtime_error(&format!("{} must be a whole number, got {}", what, xe_format_number(value)));
-    }
-    value as i64
+fn xe_whole_number(value: XeNum, what: &str) -> i64 {
+    value.whole(what)
 }
 
 /// The position for index `index` (negative counts from the end) in a sequence of `len`.
-fn xe_position(len: usize, index: f64, what: &str) -> usize {
+fn xe_position(len: usize, index: XeNum, what: &str) -> usize {
     let raw = xe_whole_number(index, &format!("{} index", what));
     let position = if raw < 0 { raw + len as i64 } else { raw };
     if position < 0 || position >= len as i64 {
@@ -1094,7 +1359,7 @@ fn xe_position(len: usize, index: f64, what: &str) -> usize {
     position as usize
 }
 
-fn xe_index_number(index: &XeValue, what: &str) -> f64 {
+fn xe_index_number(index: &XeValue, what: &str) -> XeNum {
     match index {
         XeValue::Number(n) => *n,
         other => xe_runtime_error(&format!(
@@ -1141,7 +1406,7 @@ fn xe_text_index(text: &str, index: &XeValue) -> XeValue {
     XeValue::Text(text.chars().nth(position).unwrap().to_string())
 }
 
-fn xe_text_slice(text: &str, start: Option<f64>, end: Option<f64>) -> String {
+fn xe_text_slice(text: &str, start: Option<XeNum>, end: Option<XeNum>) -> String {
     if text.is_ascii() {
         let (start, end) = xe_slice_range(text.len(), start, end);
         return text[start..end].to_string();
@@ -1150,8 +1415,8 @@ fn xe_text_slice(text: &str, start: Option<f64>, end: Option<f64>) -> String {
     text.chars().skip(start).take(end - start).collect()
 }
 
-fn xe_text_length(text: &str) -> f64 {
-    text.chars().count() as f64
+fn xe_text_length(text: &str) -> XeNum {
+    XeNum::from(text.chars().count())
 }
 
 fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
@@ -1214,8 +1479,8 @@ fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
 }
 
 /// Python-style slice bounds: negative values count from the end and are clamped.
-fn xe_slice_range(len: usize, start: Option<f64>, end: Option<f64>) -> (usize, usize) {
-    let clamp = |bound: f64, what: &str| {
+fn xe_slice_range(len: usize, start: Option<XeNum>, end: Option<XeNum>) -> (usize, usize) {
+    let clamp = |bound: XeNum, what: &str| {
         let raw = xe_whole_number(bound, what);
         let position = if raw < 0 { raw + len as i64 } else { raw };
         position.clamp(0, len as i64) as usize
@@ -1225,7 +1490,7 @@ fn xe_slice_range(len: usize, start: Option<f64>, end: Option<f64>) -> (usize, u
     (start, end.max(start))
 }
 
-fn xe_slice(object: &XeValue, start: Option<f64>, end: Option<f64>) -> XeValue {
+fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeValue {
     match object {
         XeValue::List(items) => {
             let items = items.borrow();
@@ -1258,52 +1523,64 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
     }
 }
 
-struct XeRange {
-    next: f64,
-    stop: f64,
-    step: f64,
+enum XeRange {
+    Int { next: i64, stop: i64, step: i64, done: bool },
+    Float { next: f64, stop: f64, step: f64 },
 }
 
 impl Iterator for XeRange {
-    type Item = f64;
+    type Item = XeNum;
 
-    fn next(&mut self) -> Option<f64> {
-        let more = if self.step > 0.0 {
-            self.next < self.stop
-        } else {
-            self.next > self.stop
-        };
-        if !more {
-            return None;
+    #[inline]
+    fn next(&mut self) -> Option<XeNum> {
+        match self {
+            XeRange::Int { next, stop, step, done } => {
+                let more = if *step > 0 { *next < *stop } else { *next > *stop };
+                if *done || !more {
+                    return None;
+                }
+                let value = *next;
+                match next.checked_add(*step) {
+                    Some(n) => *next = n,
+                    None => *done = true,
+                }
+                Some(XeNum::Int(value))
+            }
+            XeRange::Float { next, stop, step } => {
+                let more = if *step > 0.0 { *next < *stop } else { *next > *stop };
+                if !more {
+                    return None;
+                }
+                let value = *next;
+                *next += *step;
+                Some(XeNum::Float(value))
+            }
         }
-        let value = self.next;
-        self.next += self.step;
-        Some(value)
     }
 }
 
-fn xe_range(start: f64, stop: f64, step: f64) -> XeRange {
+fn xe_range(start: XeNum, stop: XeNum, step: XeNum) -> XeRange {
+    if step.is_zero() {
+        xe_runtime_error("range() step cannot be zero");
+    }
+    if let (XeNum::Int(start), XeNum::Int(stop), XeNum::Int(step)) = (start, stop, step) {
+        return XeRange::Int { next: start, stop, step, done: false };
+    }
+    let (start, stop, step) = (start.f(), stop.f(), step.f());
     if !start.is_finite() || !stop.is_finite() || !step.is_finite() {
         xe_runtime_error("range() arguments must be finite numbers");
     }
-    if step == 0.0 {
-        xe_runtime_error("range() step cannot be zero");
-    }
-    XeRange {
-        next: start,
-        stop,
-        step,
-    }
+    XeRange::Float { next: start, stop, step }
 }
 
-fn xe_repeat_count(count: f64) -> u64 {
-    if !count.is_finite() || count < 0.0 || count.fract() != 0.0 {
-        xe_runtime_error(&format!(
+fn xe_repeat_count(count: XeNum) -> u64 {
+    match count.as_whole() {
+        Some(n) if n >= 0 => n as u64,
+        _ => xe_runtime_error(&format!(
             "repeat count must be a non-negative whole number, got {}",
-            xe_format_number(count)
-        ));
+            count
+        )),
     }
-    count as u64
 }
 
 // ---------------------------------------------------------------------------
@@ -1325,13 +1602,13 @@ fn xe_builtin_input(prompt: &str) -> String {
     input
 }
 
-fn xe_builtin_length(value: &XeValue) -> f64 {
+fn xe_builtin_length(value: &XeValue) -> XeNum {
     match value {
-        XeValue::Text(s) => s.chars().count() as f64,
-        XeValue::List(items) => items.borrow().len() as f64,
-        XeValue::Map(map) => map.borrow().len() as f64,
-        XeValue::Set(set) => set.borrow().len() as f64,
-        XeValue::Struct(object) => object.borrow().fields.len() as f64,
+        XeValue::Text(s) => XeNum::from(s.chars().count()),
+        XeValue::List(items) => XeNum::from(items.borrow().len()),
+        XeValue::Map(map) => XeNum::from(map.borrow().len()),
+        XeValue::Set(set) => XeNum::from(set.borrow().len()),
+        XeValue::Struct(object) => XeNum::from(object.borrow().fields.len()),
         other => xe_runtime_error(&format!(
             "length() expected text, list, map, or struct, got {}",
             other.type_name()
@@ -1347,11 +1624,12 @@ fn xe_builtin_convert(value: &XeValue, target: &str) -> XeValue {
     match target {
         "number" => match value {
             XeValue::Number(n) => XeValue::Number(*n),
-            XeValue::Text(s) => match s.trim().parse::<f64>() {
-                Ok(n) => XeValue::Number(n),
-                Err(_) => xe_runtime_error(&format!("cannot convert text '{}' to number", s)),
+            XeValue::Text(s) => match (s.trim().parse::<i64>(), s.trim().parse::<f64>()) {
+                (Ok(i), _) => XeValue::from(i),
+                (_, Ok(f)) => XeValue::from(f),
+                _ => xe_runtime_error(&format!("cannot convert text '{}' to number", s)),
             },
-            XeValue::Boolean(b) => XeValue::Number(if *b { 1.0 } else { 0.0 }),
+            XeValue::Boolean(b) => XeValue::from(*b as i64),
             other => xe_runtime_error(&format!("cannot convert {} to number", other.type_name())),
         },
         "text" => XeValue::Text(value.to_string()),
@@ -1365,7 +1643,7 @@ fn xe_builtin_append(list: &XeValue, item: XeValue) -> XeValue {
     list.clone()
 }
 
-fn xe_builtin_pop(list: &XeValue, index: Option<f64>) -> XeValue {
+fn xe_builtin_pop(list: &XeValue, index: Option<XeNum>) -> XeValue {
     let items = list.list("pop()");
     let mut items = items.borrow_mut();
     if items.is_empty() {
@@ -1378,7 +1656,7 @@ fn xe_builtin_pop(list: &XeValue, index: Option<f64>) -> XeValue {
     items.remove(position)
 }
 
-fn xe_builtin_insert(list: &XeValue, index: f64, item: XeValue) {
+fn xe_builtin_insert(list: &XeValue, index: XeNum, item: XeValue) {
     let items = list.list("insert()");
     let mut items = items.borrow_mut();
     let len = items.len() as i64;
@@ -1471,7 +1749,7 @@ fn xe_builtin_join(list: &XeValue, separator: &str) -> String {
         .join(separator)
 }
 
-fn xe_builtin_range(start: f64, stop: f64, step: f64) -> XeValue {
+fn xe_builtin_range(start: XeNum, stop: XeNum, step: XeNum) -> XeValue {
     xe_list(xe_range(start, stop, step).map(XeValue::Number).collect())
 }
 
@@ -1503,40 +1781,63 @@ fn xe_builtin_ends_with(text: &str, suffix: &str) -> bool {
 }
 
 /// The character position of the first occurrence of `needle`, or -1.
-fn xe_builtin_find(text: &str, needle: &str) -> f64 {
+fn xe_builtin_find(text: &str, needle: &str) -> XeNum {
     match text.find(needle) {
-        Some(byte_index) => text[..byte_index].chars().count() as f64,
-        None => -1.0,
+        Some(byte_index) => XeNum::from(text[..byte_index].chars().count()),
+        None => XeNum::Int(-1),
     }
 }
 
-fn xe_builtin_abs(n: f64) -> f64 {
-    n.abs()
-}
-
-fn xe_builtin_floor(n: f64) -> f64 {
-    n.floor()
-}
-
-fn xe_builtin_ceil(n: f64) -> f64 {
-    n.ceil()
-}
-
-fn xe_builtin_sqrt(n: f64) -> f64 {
-    if n < 0.0 {
-        xe_runtime_error(&format!("sqrt() of a negative number ({})", xe_format_number(n)));
+fn xe_builtin_abs(n: XeNum) -> XeNum {
+    match n {
+        XeNum::Int(i) => XeNum::Int(i.checked_abs().unwrap_or_else(|| {
+            xe_runtime_error(&format!("integer overflow: abs({}) does not fit in 64 bits", i))
+        })),
+        XeNum::Float(f) => XeNum::Float(f.abs()),
     }
-    n.sqrt()
+}
+
+/// A float that became whole, as an integer when it fits.
+fn xe_whole_float(f: f64) -> XeNum {
+    match XeNum::Float(f).as_whole() {
+        Some(i) => XeNum::Int(i),
+        None => XeNum::Float(f),
+    }
+}
+
+fn xe_builtin_floor(n: XeNum) -> XeNum {
+    match n {
+        XeNum::Int(_) => n,
+        XeNum::Float(f) => xe_whole_float(f.floor()),
+    }
+}
+
+fn xe_builtin_ceil(n: XeNum) -> XeNum {
+    match n {
+        XeNum::Int(_) => n,
+        XeNum::Float(f) => xe_whole_float(f.ceil()),
+    }
+}
+
+fn xe_builtin_sqrt(n: XeNum) -> XeNum {
+    if n.f() < 0.0 {
+        xe_runtime_error(&format!("sqrt() of a negative number ({})", n));
+    }
+    XeNum::Float(n.f().sqrt())
 }
 
 /// Rounds half away from zero, optionally to a number of decimal places.
-fn xe_builtin_round(n: f64, digits: Option<f64>) -> f64 {
-    match digits {
-        None => n.round(),
-        Some(digits) => {
+fn xe_builtin_round(n: XeNum, digits: Option<XeNum>) -> XeNum {
+    match (n, digits) {
+        (XeNum::Int(_), None) => n,
+        (XeNum::Float(f), None) => xe_whole_float(f.round()),
+        (_, Some(digits)) => {
             let digits = xe_whole_number(digits, "round() digits");
-            let factor = 10f64.powi(digits as i32);
-            (n * factor).round() / factor
+            if let (XeNum::Int(_), true) = (n, digits >= 0) {
+                return n;
+            }
+            let factor = 10f64.powi(digits.clamp(-400, 400) as i32);
+            XeNum::Float((n.f() * factor).round() / factor)
         }
     }
 }
@@ -1575,15 +1876,14 @@ fn xe_builtin_max(args: Vec<XeValue>) -> XeValue {
     best
 }
 
-fn xe_builtin_sum(list: &XeValue) -> f64 {
+fn xe_builtin_sum(list: &XeValue) -> XeNum {
     list.list("sum()")
         .borrow()
         .iter()
-        .map(|item| match item {
-            XeValue::Number(n) => *n,
+        .fold(XeNum::Int(0), |total, item| match item {
+            XeValue::Number(n) => total + *n,
             other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
         })
-        .sum()
 }
 
 /// Sorts a list in place and returns it; the items must be all numbers, all text or all lists.
@@ -1634,7 +1934,7 @@ fn xe_sort_check(failed: Option<(&'static str, &'static str)>) {
 
 fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'static str, &'static str)> {
     match (a, b) {
-        (XeValue::Number(x), XeValue::Number(y)) => Ok(x.total_cmp(y)),
+        (XeValue::Number(x), XeValue::Number(y)) => Ok(x.total_cmp(*y)),
         (XeValue::Text(x), XeValue::Text(y)) => Ok(x.cmp(y)),
         (XeValue::List(x), XeValue::List(y)) => {
             if Rc::ptr_eq(x, y) {
@@ -1757,22 +2057,22 @@ thread_local! {
 }
 
 /// A pseudo-random number in [0, 1) (xorshift64*; not for cryptography).
-fn xe_builtin_random() -> f64 {
-    XE_RANDOM_STATE.with(|state| {
+fn xe_builtin_random() -> XeNum {
+    XeNum::Float(XE_RANDOM_STATE.with(|state| {
         let mut x = *state.borrow();
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
         *state.borrow_mut() = x;
         (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
-    })
+    }))
 }
 
 fn xe_builtin_args() -> XeValue {
     xe_list(std::env::args().skip(1).map(XeValue::Text).collect())
 }
 
-fn xe_builtin_exit(code: Option<f64>) {
+fn xe_builtin_exit(code: Option<XeNum>) {
     let code = code.map_or(0, |c| xe_whole_number(c, "exit code") as i32);
     let _ = io::stdout().flush();
     std::process::exit(code);
@@ -1820,13 +2120,13 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
     }
 }
 
-fn xe_builtin_enumerate(value: &XeValue, start: Option<f64>) -> XeValue {
-    let start = start.unwrap_or(0.0);
+fn xe_builtin_enumerate(value: &XeValue, start: Option<XeNum>) -> XeValue {
+    let start = start.unwrap_or(XeNum::Int(0));
     xe_list(
         xe_iter(value)
             .into_iter()
             .enumerate()
-            .map(|(i, item)| xe_list(vec![XeValue::Number(start + i as f64), item]))
+            .map(|(i, item)| xe_list(vec![XeValue::Number(start + XeNum::from(i)), item]))
             .collect(),
     )
 }
