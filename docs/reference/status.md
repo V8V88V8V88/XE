@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.3.0). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.1). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -8,12 +8,22 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 *   **Native Execution**: XE translates source code into Rust, which is then compiled into a standalone executable. Programs run directly on host hardware without the overhead of an interpreter.
 *   **Indentation-Based Syntax**: Uses Python-style indentation for block structure, focusing on readability and a compact code footprint.
-*   **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native Rust values (`f64`, `String`, `bool`). Values whose type can vary are stored dynamically and checked at runtime.
+*   **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native Rust values (64-bit integers, floats, text and `bool`). Values whose type can vary are stored dynamically and checked at runtime.
 *   **Module System**: Projects can be organized across multiple files using `import` and `from ... import`. The compiler resolves the dependency graph and links all modules into a single binary.
 *   **Scoped State**: Functions can read their parameters, local variables, and module-level globals, and assign to globals declared with `global`.
 *   **Standard Control Flow**: `if/elif/else`, `while`, `for` (over lists, text, maps and `range`), `repeat N times`, and `try/catch` error handling.
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
+
+## New in v0.3.1
+
+*   **Exact Integers**: Whole numbers are 64-bit integers, so `2 ** 53 + 1` is exact and overflow is an error instead of a wrong answer. Integer parameters and results compile to native `i64`, and `%` and `//` on integers no longer go through floats. Number literals can be written as `1e5`, `0x1F`, `0b101` and `1_000_000`.
+*   **Sets and Grid Keys**: `set()`, `add`, `union`, `intersection` and `difference`, and lists as map keys and set items, so `seen[[x, y]] = true` works. Maps and sets hash with a seeded fast hash that switches to SipHash when keys collide on purpose.
+*   **Sorting**: `sort()` compares lists item by item and takes a key (`sort(items, key = lambda p: p[1])`); `sorted()` returns a new list; `min()` and `max()` take a key too, and `max("abc")` is `"c"`.
+*   **Heap and Queues**: `heap_push` and `heap_pop` use a list as a priority queue, and `pop(list, 0)` takes constant time, so BFS and Dijkstra need no extra types. 200,000 `pop(q, 0)` calls went from 28 s to under 0.1 s.
+*   **Fast Text**: `s[i]`, slices and `length(s)` take constant time, even for non-ASCII text. Indexing every character of a 200,000-character text went from 0.86 s (5.4 s with one non-ASCII character) to 0.08 s. Short text is stored without allocation, and passing text around no longer copies it.
+*   **More Built-ins**: `[0] * n` and `"ab" * 3`, `get(map, key, default)`, `any`, `all`, `gcd` and `lcm`.
+*   **Rust 1.100**: Building XE needs Rust 1.100 or newer.
 
 ## New in v0.3.0
 

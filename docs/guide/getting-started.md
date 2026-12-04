@@ -84,7 +84,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > XE_INSTALL_DIR="$HOME/bin" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 >
 > # Install a specific release version
-> XE_VERSION="v0.3.0" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
+> XE_VERSION="v0.3.1" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > ```
 
 ### 2. Windows Installation
@@ -146,7 +146,7 @@ xe --version
 ```
 Expected output:
 ```text
-xe version 0.3.0
+xe version 0.3.1
 ```
 
 > **PATH Troubleshooting:** If `xe` is not recognized after installation:

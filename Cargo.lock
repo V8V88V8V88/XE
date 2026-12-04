@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "xe"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "self_update",
 ]
