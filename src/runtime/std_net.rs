@@ -318,7 +318,7 @@ fn xe_builtin_tcp_receive(connection: XeNum, max_bytes: Option<XeNum>) -> XeValu
         loop {
             if !conn.buffer.is_empty() {
                 if let Some(text) = xe_net_take_text(conn, limit) {
-                    return XeValue::Text(text);
+                    return XeValue::from(text);
                 }
             }
             if !xe_net_fill(conn, connection) && conn.buffer.is_empty() {
@@ -339,7 +339,7 @@ fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
                 if line.last() == Some(&b'\r') {
                     line = &line[..line.len() - 1];
                 }
-                return XeValue::Text(String::from_utf8_lossy(line).into_owned());
+                return XeValue::from(String::from_utf8_lossy(line).into_owned());
             }
             searched = conn.buffer.len();
             if !xe_net_fill(conn, connection) {
@@ -347,7 +347,7 @@ fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
                     return XeValue::None;
                 }
                 let line: Vec<u8> = conn.buffer.drain(..).collect();
-                return XeValue::Text(String::from_utf8_lossy(&line).into_owned());
+                return XeValue::from(String::from_utf8_lossy(&line).into_owned());
             }
         }
     })
@@ -587,7 +587,7 @@ impl XeNetResponse {
         for (name, _) in &self.headers {
             let key = XeKey::Text(name.clone());
             if map.get(&key).is_none() {
-                map.insert(key, XeValue::Text(self.header(name).unwrap_or_default()));
+                map.insert(key, XeValue::from(self.header(name).unwrap_or_default()));
             }
         }
         xe_make_map(vec![
@@ -598,7 +598,7 @@ impl XeNetResponse {
             ),
             (
                 XeValue::from("body"),
-                XeValue::Text(String::from_utf8_lossy(&self.body).into_owned()),
+                XeValue::from(String::from_utf8_lossy(&self.body).into_owned()),
             ),
         ])
     }

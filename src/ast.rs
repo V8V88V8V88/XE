@@ -78,7 +78,7 @@ impl XeType {
         match self {
             XeType::Number => "XeNum".to_string(),
             XeType::Int => "i64".to_string(),
-            XeType::Text => "String".to_string(),
+            XeType::Text => "XeStr".to_string(),
             XeType::Boolean => "bool".to_string(),
             XeType::Void => "()".to_string(),
             _ => "XeValue".to_string(),

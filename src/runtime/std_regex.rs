@@ -957,7 +957,7 @@ fn xe_regex_match_value(program: &XeRegexProgram, text: &str, caps: &[usize]) ->
             if s == XE_REGEX_UNSET || e == XE_REGEX_UNSET {
                 XeValue::None
             } else {
-                XeValue::Text(text[s..e].to_string())
+                XeValue::from(text[s..e].to_string())
             }
         })
         .collect();
@@ -1076,9 +1076,9 @@ fn xe_builtin_regex_split(text: &str, pattern: &str) -> XeValue {
     let mut pieces = Vec::new();
     let mut last = 0;
     for caps in program.find_all(text) {
-        pieces.push(XeValue::Text(text[last..caps[0]].to_string()));
+        pieces.push(XeValue::from(text[last..caps[0]].to_string()));
         last = caps[1];
     }
-    pieces.push(XeValue::Text(text[last..].to_string()));
+    pieces.push(XeValue::from(text[last..].to_string()));
     xe_list(pieces)
 }

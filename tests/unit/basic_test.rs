@@ -3066,3 +3066,37 @@ print(seen, length(queue))
         "1 [2, 3]\n[4, 3, 2, 9] [2, 3] 4 [4, 3, 2, 9] [2, 3, 4, 9] [4, 3, 2, 9, 0]\n100000 1\n"
     );
 }
+
+#[test]
+fn test_text_indexing_across_lengths_and_characters() {
+    let source = r##"
+s = "héllo wörld ✓ 日本語"
+print(length(s), s[1], s[-1], s[12], s[1:5], s[-3:], s[100:] == "")
+long = ""
+for i in range(200):
+    long += "aé✓"[i % 3]
+print(length(long), long[63], long[64], long[65], long[127], long[128], long[199], long[-1])
+print(long[60:70], length(long[60:70]), long[195:500])
+ok = true
+for i in range(length(long)):
+    if long[i] != "aé✓"[i % 3]:
+        ok = false
+print(ok)
+t = "abcdefghijklmnopqrstuv"
+t += "w"
+print(length(t), t[22], t[-2], t[5:8])
+u = "日本語日本語日本"
+u += "x"
+print(u, length(u), u[8], u[2:4])
+k = "ab"
+k2 = k
+k += "c"
+print(k, k2)
+big = "x" * 100 + "é"
+print(length(big), big[100], big[99], big[50:52])
+"##;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "17 é 語 ✓ éllo 日本語 true\n200 a é ✓ é ✓ é é\naé✓aé✓aé✓a 10 aé✓aé\ntrue\n23 w v fgh\n日本語日本語日本x 9 x 語日\nabc ab\n101 é x xx\n"
+    );
+}

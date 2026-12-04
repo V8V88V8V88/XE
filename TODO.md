@@ -35,7 +35,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 ## Text
 
-- [ ] Make `s[i]` fast. Each `s[i]` scans the whole text, so looping over a 200,000-character text by index takes 0.58 s, against 0.02 s in Python, and 5.2 s when the text has one non-ASCII character. `length(s)` also counts every character each time.
+- [x] Make `s[i]` fast. Each `s[i]` scans the whole text, so looping over a 200,000-character text by index takes 0.58 s, against 0.02 s in Python, and 5.2 s when the text has one non-ASCII character. `length(s)` also counts every character each time.
 - [x] `max("abc")` returns `"abc"`; Python returns `"c"`.
 - [ ] `regex_find_all(pattern, text)` with the arguments swapped returns `[]` without an error. The order is the reverse of Python's `re.findall`.
 - [ ] Hashing and encoding: `md5`, `sha256`, `base64`. Some AoC puzzles need `md5`. Python has `hashlib`, and Go has `crypto/md5`.
@@ -43,7 +43,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 ## Speed
 
 - [ ] Top-level code is 10 times slower than the same code in a function (0.10 s vs 0.01 s for 30 million loops), because top-level variables live in `thread_local` + `RefCell` + `Option`. Most AoC scripts are top-level code.
-- [ ] `for x in list` copies the whole list first, and `for ch in text` makes a new `String` for every character.
+- [ ] `for x in list` copies the whole list first. (`for ch in text` no longer allocates: short text is stored inline.)
 
 ## Functions
 

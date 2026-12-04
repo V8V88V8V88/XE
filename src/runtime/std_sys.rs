@@ -42,13 +42,13 @@ fn xe_builtin_env(name: Option<&str>, default: Option<&XeValue>) -> XeValue {
             for (key, value) in std::env::vars_os() {
                 map.insert(
                     XeKey::Text(key.to_string_lossy().into_owned()),
-                    XeValue::Text(value.to_string_lossy().into_owned()),
+                    XeValue::from(value.to_string_lossy().into_owned()),
                 );
             }
             XeValue::Map(Rc::new(RefCell::new(map)))
         }
         Some(name) => match std::env::var_os(name) {
-            Some(value) => XeValue::Text(value.to_string_lossy().into_owned()),
+            Some(value) => XeValue::from(value.to_string_lossy().into_owned()),
             None => default.cloned().unwrap_or(XeValue::None),
         },
     }
@@ -81,8 +81,8 @@ fn xe_sys_execute(mut command: std::process::Command, label: &str, input: Option
         output.unwrap_or_else(|e| xe_runtime_error(&format!("cannot run '{}': {}", label, e)));
     xe_make_map(vec![
         (XeValue::from("code"), XeValue::from(output.status.code().unwrap_or(-1) as i64)),
-        (XeValue::from("output"), XeValue::Text(String::from_utf8_lossy(&output.stdout).into_owned())),
-        (XeValue::from("error"), XeValue::Text(String::from_utf8_lossy(&output.stderr).into_owned())),
+        (XeValue::from("output"), XeValue::from(String::from_utf8_lossy(&output.stdout).into_owned())),
+        (XeValue::from("error"), XeValue::from(String::from_utf8_lossy(&output.stderr).into_owned())),
     ])
 }
 

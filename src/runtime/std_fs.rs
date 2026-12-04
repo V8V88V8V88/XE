@@ -47,7 +47,7 @@ fn xe_fs_metadata(action: &str, path: &str) -> std::fs::Metadata {
 
 fn xe_builtin_read_lines(path: &str) -> XeValue {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| xe_fs_fail("read file", path, e));
-    xe_list(text.lines().map(|line| XeValue::Text(line.to_string())).collect())
+    xe_list(text.lines().map(|line| XeValue::from(line.to_string())).collect())
 }
 
 fn xe_builtin_read_bytes(path: &str) -> XeValue {
@@ -84,7 +84,7 @@ fn xe_builtin_list_dir(path: &str) -> XeValue {
         }
     }
     names.sort();
-    xe_list(names.into_iter().map(XeValue::Text).collect())
+    xe_list(names.into_iter().map(XeValue::from).collect())
 }
 
 fn xe_builtin_make_dir(path: &str) {

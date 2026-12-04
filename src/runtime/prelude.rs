@@ -267,6 +267,271 @@ impl XeNum {
     }
 }
 
+const XE_STR_STEP: usize = 64;
+
+struct XeCharIndex {
+    count: usize,
+    offsets: Vec<usize>,
+}
+
+const XE_STR_INLINE: usize = 22;
+
+#[derive(Clone)]
+struct XeStrData {
+    text: String,
+    ascii: std::cell::OnceCell<bool>,
+    index: std::cell::OnceCell<Rc<XeCharIndex>>,
+}
+
+#[derive(Clone)]
+enum XeStr {
+    Inline { len: u8, bytes: [u8; XE_STR_INLINE] },
+    Shared(Rc<XeStrData>),
+}
+
+impl XeStr {
+    fn inline(text: &str) -> Option<XeStr> {
+        if text.len() > XE_STR_INLINE {
+            return None;
+        }
+        let mut bytes = [0; XE_STR_INLINE];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Some(XeStr::Inline { len: text.len() as u8, bytes })
+    }
+
+    fn shared(text: String, ascii: std::cell::OnceCell<bool>) -> XeStr {
+        XeStr::Shared(Rc::new(XeStrData { text, ascii, index: std::cell::OnceCell::new() }))
+    }
+
+    fn new(text: String) -> XeStr {
+        XeStr::inline(&text).unwrap_or_else(|| XeStr::shared(text, std::cell::OnceCell::new()))
+    }
+
+    fn ascii(text: String) -> XeStr {
+        XeStr::inline(&text).unwrap_or_else(|| XeStr::shared(text, std::cell::OnceCell::from(true)))
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            XeStr::Inline { len, bytes } => {
+                std::str::from_utf8(&bytes[..*len as usize]).expect("inline text is valid UTF-8")
+            }
+            XeStr::Shared(data) => &data.text,
+        }
+    }
+
+    fn into_string(self) -> String {
+        match self {
+            XeStr::Inline { .. } => self.as_str().to_string(),
+            XeStr::Shared(data) => match Rc::try_unwrap(data) {
+                Ok(data) => data.text,
+                Err(shared) => shared.text.clone(),
+            },
+        }
+    }
+
+    fn is_ascii(&self) -> bool {
+        match self {
+            XeStr::Inline { len, bytes } => bytes[..*len as usize].is_ascii(),
+            XeStr::Shared(data) => *data.ascii.get_or_init(|| data.text.is_ascii()),
+        }
+    }
+
+    fn push_str(&mut self, more: &str) {
+        match self {
+            XeStr::Inline { len, bytes } if *len as usize + more.len() <= XE_STR_INLINE => {
+                let start = *len as usize;
+                bytes[start..start + more.len()].copy_from_slice(more.as_bytes());
+                *len += more.len() as u8;
+            }
+            XeStr::Inline { .. } => {
+                let mut text = String::with_capacity((self.len() + more.len()) * 2);
+                text.push_str(self.as_str());
+                text.push_str(more);
+                *self = XeStr::shared(text, std::cell::OnceCell::new());
+            }
+            XeStr::Shared(data) => {
+                let ascii = data.ascii.get().map(|known| *known && more.is_ascii());
+                let data = Rc::make_mut(data);
+                data.text.push_str(more);
+                data.ascii = match ascii {
+                    Some(known) => std::cell::OnceCell::from(known),
+                    None => std::cell::OnceCell::new(),
+                };
+                data.index = std::cell::OnceCell::new();
+            }
+        }
+    }
+
+    fn char_count(&self) -> usize {
+        match self {
+            _ if self.is_ascii() => self.len(),
+            XeStr::Inline { .. } => self.as_str().chars().count(),
+            XeStr::Shared(data) => XeStr::char_index(data).count,
+        }
+    }
+
+    fn char_index(data: &XeStrData) -> &XeCharIndex {
+        data.index.get_or_init(|| {
+            let mut offsets = Vec::with_capacity(data.text.len() / XE_STR_STEP + 1);
+            let mut count = 0;
+            for (byte, _) in data.text.char_indices() {
+                if count % XE_STR_STEP == 0 {
+                    offsets.push(byte);
+                }
+                count += 1;
+            }
+            Rc::new(XeCharIndex { count, offsets })
+        })
+    }
+
+    fn byte_offset(&self, position: usize) -> usize {
+        if self.is_ascii() {
+            return position.min(self.len());
+        }
+        let text = self.as_str();
+        let (start, skip) = match self {
+            XeStr::Inline { .. } => (0, position),
+            XeStr::Shared(data) => {
+                let index = XeStr::char_index(data);
+                if position >= index.count {
+                    return text.len();
+                }
+                (index.offsets[position / XE_STR_STEP], position % XE_STR_STEP)
+            }
+        };
+        text[start..].char_indices().nth(skip).map_or(text.len(), |(byte, _)| start + byte)
+    }
+
+    fn char_at(&self, position: usize) -> XeStr {
+        let text = self.as_str();
+        let start = self.byte_offset(position);
+        let end = start + text[start..].chars().next().map_or(0, char::len_utf8);
+        XeStr::from(&text[start..end])
+    }
+
+    fn slice(&self, start: usize, end: usize) -> XeStr {
+        let (from, to) = (self.byte_offset(start), self.byte_offset(end));
+        let part = &self.as_str()[from..to];
+        match XeStr::inline(part) {
+            Some(small) => small,
+            None if self.is_ascii() => XeStr::ascii(part.to_string()),
+            None => XeStr::new(part.to_string()),
+        }
+    }
+}
+
+impl Default for XeStr {
+    fn default() -> Self {
+        XeStr::Inline { len: 0, bytes: [0; XE_STR_INLINE] }
+    }
+}
+
+impl std::ops::Deref for XeStr {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for XeStr {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for XeStr {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.as_str().as_ref()
+    }
+}
+
+impl AsRef<std::path::Path> for XeStr {
+    fn as_ref(&self) -> &std::path::Path {
+        self.as_str().as_ref()
+    }
+}
+
+impl std::borrow::Borrow<str> for XeStr {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<String> for XeStr {
+    fn from(text: String) -> Self {
+        XeStr::new(text)
+    }
+}
+
+impl From<&str> for XeStr {
+    fn from(text: &str) -> Self {
+        XeStr::inline(text).unwrap_or_else(|| XeStr::shared(text.to_string(), std::cell::OnceCell::new()))
+    }
+}
+
+impl From<&String> for XeStr {
+    fn from(text: &String) -> Self {
+        XeStr::from(text.as_str())
+    }
+}
+
+impl From<XeStr> for String {
+    fn from(text: XeStr) -> Self {
+        text.into_string()
+    }
+}
+
+impl PartialEq for XeStr {
+    fn eq(&self, other: &XeStr) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for XeStr {}
+
+impl PartialEq<str> for XeStr {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for XeStr {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialOrd for XeStr {
+    fn partial_cmp(&self, other: &XeStr) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for XeStr {
+    fn cmp(&self, other: &XeStr) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl std::hash::Hash for XeStr {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state)
+    }
+}
+
+impl fmt::Display for XeStr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Display::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Debug for XeStr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
 /// A hashable map key or set item: numbers, text, booleans, and lists of these.
 /// A list is copied when it becomes a key, so changing the list later does not change the key.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -296,7 +561,7 @@ impl XeKey {
                 }
                 (None, _) => Ok(XeKey::Float(n.f().to_bits())),
             },
-            XeValue::Text(s) => Ok(XeKey::Text(s.clone())),
+            XeValue::Text(s) => Ok(XeKey::Text(s.as_str().to_string())),
             XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
             XeValue::List(items) => {
                 let address = Rc::as_ptr(items) as usize;
@@ -323,7 +588,7 @@ impl XeKey {
         match self {
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
             XeKey::Float(bits) => XeValue::Number(XeNum::Float(f64::from_bits(*bits))),
-            XeKey::Text(s) => XeValue::Text(s.clone()),
+            XeKey::Text(s) => XeValue::from(s.as_str()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
         }
@@ -627,7 +892,7 @@ struct XeFunction {
 enum XeValue {
     None,
     Number(XeNum),
-    Text(String),
+    Text(XeStr),
     Boolean(bool),
     List(Rc<RefCell<XeItems>>),
     Map(Rc<RefCell<XeMap>>),
@@ -669,13 +934,19 @@ impl From<bool> for XeValue {
 
 impl From<String> for XeValue {
     fn from(s: String) -> Self {
+        XeValue::Text(XeStr::new(s))
+    }
+}
+
+impl From<XeStr> for XeValue {
+    fn from(s: XeStr) -> Self {
         XeValue::Text(s)
     }
 }
 
 impl From<&str> for XeValue {
     fn from(s: &str) -> Self {
-        XeValue::Text(s.to_string())
+        XeValue::Text(XeStr::from(s))
     }
 }
 
@@ -716,7 +987,7 @@ impl XeValue {
         }
     }
 
-    fn as_string(&self) -> String {
+    fn as_string(&self) -> XeStr {
         match self {
             XeValue::Text(s) => s.clone(),
             other => xe_runtime_error(&format!("expected text, got {}", other.type_name())),
@@ -1117,7 +1388,7 @@ fn xe_gref<T: 'static, R>(key: &'static XeGlobal<T>, name: &str, body: impl FnOn
     })
 }
 
-fn xe_gappend(key: &'static XeGlobal<String>, text: &str) {
+fn xe_gappend(key: &'static XeGlobal<XeStr>, text: &str) {
     key.with(|cell| {
         if let Some(value) = &mut *cell.borrow_mut() {
             value.push_str(text);
@@ -1190,7 +1461,7 @@ fn xe_pow(left: XeNum, right: XeNum) -> XeNum {
     }
 }
 
-fn xe_concat(mut left: String, right: &str) -> String {
+fn xe_concat(mut left: XeStr, right: &str) -> XeStr {
     left.push_str(right);
     left
 }
@@ -1207,8 +1478,8 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
 fn xe_add(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
-        (XeValue::Text(a), _) => XeValue::Text(format!("{}{}", a, right)),
-        (_, XeValue::Text(b)) => XeValue::Text(format!("{}{}", left, b)),
+        (XeValue::Text(a), _) => XeValue::from(format!("{}{}", a, right)),
+        (_, XeValue::Text(b)) => XeValue::from(format!("{}{}", left, b)),
         (XeValue::List(a), XeValue::List(b)) => {
             let mut items = a.borrow().clone();
             items.extend(b.borrow().iter().cloned());
@@ -1263,7 +1534,7 @@ fn xe_repeat(left: XeValue, right: XeValue) -> XeValue {
             xe_repeat_list(items, *n)
         }
         (XeValue::Text(text), XeValue::Number(n)) | (XeValue::Number(n), XeValue::Text(text)) => {
-            XeValue::Text(xe_repeat_text(text, *n))
+            XeValue::from(xe_repeat_text(text, *n))
         }
         _ => xe_operator_error("*", &left, &right),
     }
@@ -1487,27 +1758,18 @@ fn xe_index(object: &XeValue, index: &XeValue) -> XeValue {
     }
 }
 
-fn xe_text_index(text: &str, index: &XeValue) -> XeValue {
-    let index = xe_index_number(index, "text");
-    if text.is_ascii() {
-        let position = xe_position(text.len(), index, "text");
-        return XeValue::Text(text[position..=position].to_string());
-    }
-    let position = xe_position(text.chars().count(), index, "text");
-    XeValue::Text(text.chars().nth(position).unwrap().to_string())
+fn xe_text_index(text: &XeStr, index: &XeValue) -> XeValue {
+    let position = xe_position(text.char_count(), xe_index_number(index, "text"), "text");
+    XeValue::Text(text.char_at(position))
 }
 
-fn xe_text_slice(text: &str, start: Option<XeNum>, end: Option<XeNum>) -> String {
-    if text.is_ascii() {
-        let (start, end) = xe_slice_range(text.len(), start, end);
-        return text[start..end].to_string();
-    }
-    let (start, end) = xe_slice_range(text.chars().count(), start, end);
-    text.chars().skip(start).take(end - start).collect()
+fn xe_text_slice(text: &XeStr, start: Option<XeNum>, end: Option<XeNum>) -> XeStr {
+    let (start, end) = xe_slice_range(text.char_count(), start, end);
+    text.slice(start, end)
 }
 
-fn xe_text_length(text: &str) -> XeNum {
-    XeNum::from(text.chars().count())
+fn xe_text_length(text: &XeStr) -> XeNum {
+    XeNum::from(text.char_count())
 }
 
 fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
@@ -1601,14 +1863,14 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
 fn xe_iter(value: &XeValue) -> Vec<XeValue> {
     match value {
         XeValue::List(items) => items.borrow().iter().cloned().collect(),
-        XeValue::Text(s) => s.chars().map(|c| XeValue::Text(c.to_string())).collect(),
+        XeValue::Text(s) => s.chars().map(|c| XeValue::from(c.to_string())).collect(),
         XeValue::Map(map) => map.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Set(set) => set.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Struct(object) => object
             .borrow()
             .fields
             .iter()
-            .map(|(name, _)| XeValue::Text(name.clone()))
+            .map(|(name, _)| XeValue::from(name.clone()))
             .collect(),
         other => xe_runtime_error(&format!("cannot loop over a {} value", other.type_name())),
     }
@@ -1695,7 +1957,7 @@ fn xe_builtin_input(prompt: &str) -> String {
 
 fn xe_builtin_length(value: &XeValue) -> XeNum {
     match value {
-        XeValue::Text(s) => XeNum::from(s.chars().count()),
+        XeValue::Text(s) => XeNum::from(s.char_count()),
         XeValue::List(items) => XeNum::from(items.borrow().len()),
         XeValue::Map(map) => XeNum::from(map.borrow().len()),
         XeValue::Set(set) => XeNum::from(set.borrow().len()),
@@ -1723,7 +1985,7 @@ fn xe_builtin_convert(value: &XeValue, target: &str) -> XeValue {
             XeValue::Boolean(b) => XeValue::from(*b as i64),
             other => xe_runtime_error(&format!("cannot convert {} to number", other.type_name())),
         },
-        "text" => XeValue::Text(value.to_string()),
+        "text" => XeValue::from(value.to_string()),
         "boolean" => XeValue::Boolean(xe_truthy(value)),
         _ => xe_runtime_error(&format!("unsupported convert() target '{}'", target)),
     }
@@ -2331,7 +2593,7 @@ fn xe_builtin_random() -> XeNum {
 }
 
 fn xe_builtin_args() -> XeValue {
-    xe_list(std::env::args().skip(1).map(XeValue::Text).collect())
+    xe_list(std::env::args().skip(1).map(XeValue::from).collect())
 }
 
 fn xe_builtin_exit(code: Option<XeNum>) {
@@ -2375,7 +2637,7 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
                 .borrow()
                 .fields
                 .iter()
-                .map(|(name, v)| pair(XeValue::Text(name.clone()), v.clone()))
+                .map(|(name, v)| pair(XeValue::from(name.clone()), v.clone()))
                 .collect(),
         ),
         other => xe_runtime_error(&format!("items() expected a map or struct, got {}", other.type_name())),

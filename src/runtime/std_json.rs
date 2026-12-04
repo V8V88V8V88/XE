@@ -426,7 +426,7 @@ impl XeJsonParser<'_> {
                         continue;
                     }
                 }
-                Some(b'"') => XeValue::Text(self.string()),
+                Some(b'"') => XeValue::from(self.string()),
                 Some(b'-' | b'0'..=b'9') => self.number(),
                 Some(b't') => self.literal("true", XeValue::Boolean(true)),
                 Some(b'f') => self.literal("false", XeValue::Boolean(false)),

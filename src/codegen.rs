@@ -843,7 +843,7 @@ impl CodeGenerator {
             let code = self.assign_code(name, &message);
             self.scopes.pop();
             // `l___xe_message` is the local-name form of the message binding.
-            self.line(&format!("    let {} = __xe_message;", local_name("__xe_message")));
+            self.line(&format!("    let {} = XeStr::from(__xe_message);", local_name("__xe_message")));
             self.line(&format!("    {code}"));
         }
         self.generate_block(handler);
@@ -888,7 +888,7 @@ impl CodeGenerator {
         match &expr.kind {
             TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("{n}i64"),
             TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
-            TypedExpressionKind::String(s) => format!("{s:?}.to_string()"),
+            TypedExpressionKind::String(s) => format!("XeStr::from({s:?})"),
             TypedExpressionKind::Boolean(b) => b.to_string(),
             TypedExpressionKind::None => "XeValue::None".to_string(),
             TypedExpressionKind::List(elements) => {
@@ -1329,13 +1329,14 @@ impl CodeGenerator {
                 (arg, arg.ty.clone(), pass)
             })
             .collect();
+        let returns_text = builtin_result_type(builtin, &signature.return_type) == XeType::Text;
         self.with_operands(&operands, |_, a| {
             let optional = |i: usize| match a.get(i) {
                 Some(code) => format!("Some({code})"),
                 None => "None".to_string(),
             };
             let name = builtin.name();
-            match builtin {
+            let call = match builtin {
                 Builtin::Print => format!("xe_builtin_print(vec![{}])", a.join(", ")),
                 Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Gcd | Builtin::Lcm => {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
@@ -1440,7 +1441,8 @@ impl CodeGenerator {
                         .collect();
                     format!("xe_builtin_{}({})", name, passed.join(", "))
                 }
-            }
+            };
+            if returns_text { format!("XeStr::from({call})") } else { call }
         })
     }
 
@@ -1580,7 +1582,7 @@ fn default_value(ty: &XeType) -> &'static str {
         XeType::Number => "XeNum::Int(0)",
         XeType::Int => "0i64",
         XeType::Boolean => "false",
-        XeType::Text => "String::new()",
+        XeType::Text => "XeStr::default()",
         XeType::Void => "()",
         _ => "XeValue::None",
     }

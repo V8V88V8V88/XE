@@ -261,7 +261,7 @@ npm run docs:dev
 - [x] `get` with a default, `any`/`all`, `gcd`/`lcm`
 - [x] `sorted`, and `min`/`max` with a key
 - [x] Heap (priority queue), and lists that pop from the front in constant time
-- [ ] Fast text indexing (`s[i]` in constant time)
+- [x] Fast text: `s[i]` and `length(s)` in constant time, short text stored without allocation
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
 - [ ] Top-level code as fast as code in functions
