@@ -18,7 +18,7 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
@@ -629,7 +629,7 @@ enum XeValue {
     Number(XeNum),
     Text(String),
     Boolean(bool),
-    List(Rc<RefCell<Vec<XeValue>>>),
+    List(Rc<RefCell<XeItems>>),
     Map(Rc<RefCell<XeMap>>),
     /// An insertion-ordered set.
     Set(Rc<RefCell<XeMap<()>>>),
@@ -723,7 +723,7 @@ impl XeValue {
         }
     }
 
-    fn list(&self, context: &str) -> Rc<RefCell<Vec<XeValue>>> {
+    fn list(&self, context: &str) -> Rc<RefCell<XeItems>> {
         match self {
             XeValue::List(items) => items.clone(),
             other => xe_runtime_error(&format!(
@@ -735,7 +735,13 @@ impl XeValue {
     }
 }
 
+type XeItems = VecDeque<XeValue>;
+
 fn xe_list(items: Vec<XeValue>) -> XeValue {
+    xe_list_of(VecDeque::from(items))
+}
+
+fn xe_list_of(items: XeItems) -> XeValue {
     XeValue::List(Rc::new(RefCell::new(items)))
 }
 
@@ -1206,7 +1212,7 @@ fn xe_add(left: XeValue, right: XeValue) -> XeValue {
         (XeValue::List(a), XeValue::List(b)) => {
             let mut items = a.borrow().clone();
             items.extend(b.borrow().iter().cloned());
-            xe_list(items)
+            xe_list_of(items)
         }
         _ => xe_operator_error("+", &left, &right),
     }
@@ -1217,7 +1223,7 @@ fn xe_repeat_len(len: usize, times: usize) -> usize {
         .unwrap_or_else(|| xe_runtime_error(&format!("cannot repeat {len} items {times} times: too large")))
 }
 
-fn xe_repeat_list(items: &Rc<RefCell<Vec<XeValue>>>, times: XeNum) -> XeValue {
+fn xe_repeat_list(items: &Rc<RefCell<XeItems>>, times: XeNum) -> XeValue {
     let times = times.count("repeat count");
     let items = items.borrow();
     let mut repeated = Vec::new();
@@ -1580,7 +1586,7 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
         XeValue::List(items) => {
             let items = items.borrow();
             let (start, end) = xe_slice_range(items.len(), start, end);
-            xe_list(items[start..end].to_vec())
+            xe_list_of(items.range(start..end).cloned().collect())
         }
         XeValue::Text(text) => XeValue::Text(xe_text_slice(text, start, end)),
         other => xe_runtime_error(&format!("cannot slice a {} value", other.type_name())),
@@ -1594,7 +1600,7 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
 /// Values a `for` loop visits: list items, text characters, map keys or struct field names.
 fn xe_iter(value: &XeValue) -> Vec<XeValue> {
     match value {
-        XeValue::List(items) => items.borrow().clone(),
+        XeValue::List(items) => items.borrow().iter().cloned().collect(),
         XeValue::Text(s) => s.chars().map(|c| XeValue::Text(c.to_string())).collect(),
         XeValue::Map(map) => map.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Set(set) => set.borrow().iter().map(|(k, _)| k.to_value()).collect(),
@@ -1724,7 +1730,7 @@ fn xe_builtin_convert(value: &XeValue, target: &str) -> XeValue {
 }
 
 fn xe_builtin_append(list: &XeValue, item: XeValue) -> XeValue {
-    list.list("append()").borrow_mut().push(item);
+    list.list("append()").borrow_mut().push_back(item);
     list.clone()
 }
 
@@ -1736,9 +1742,9 @@ fn xe_builtin_pop(list: &XeValue, index: Option<XeNum>) -> XeValue {
     }
     let position = match index {
         Some(index) => xe_position(items.len(), index, "list"),
-        None => items.len() - 1,
+        None => return items.pop_back().unwrap_or(XeValue::None),
     };
-    items.remove(position)
+    items.remove(position).unwrap_or(XeValue::None)
 }
 
 fn xe_builtin_insert(list: &XeValue, index: XeNum, item: XeValue) {
@@ -1768,7 +1774,7 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             match items.iter().position(|item| xe_eq(item, key)) {
-                Some(position) => items.remove(position),
+                Some(position) => items.remove(position).unwrap_or(XeValue::None),
                 None => xe_runtime_error(&format!("remove(): {} is not in the list", key)),
             }
         }
@@ -2010,7 +2016,7 @@ fn xe_builtin_all(items: &XeValue) -> bool {
 
 fn xe_int_args(args: Vec<XeValue>, name: &str) -> Vec<i64> {
     let items = match args.as_slice() {
-        [XeValue::List(items)] => items.borrow().clone(),
+        [XeValue::List(items)] => items.borrow().iter().cloned().collect(),
         _ => args,
     };
     items
@@ -2067,11 +2073,11 @@ fn xe_builtin_sum(list: &XeValue) -> XeNum {
 /// Sorts a list in place and returns it; the items must be all numbers, all text or all lists.
 fn xe_builtin_sort(list: &XeValue) -> XeValue {
     let items = list.list("sort()");
-    let mut sorted = items.borrow().clone();
+    let mut sorted: Vec<XeValue> = items.borrow().iter().cloned().collect();
     let mut failed = None;
     sorted.sort_by(|a, b| xe_sort_cmp(a, b, &mut failed));
     xe_sort_check(failed);
-    *items.borrow_mut() = sorted;
+    *items.borrow_mut() = sorted.into();
     list.clone()
 }
 
@@ -2096,6 +2102,56 @@ fn xe_builtin_sorted(items: &XeValue) -> XeValue {
 
 fn xe_builtin_sorted_by(items: &XeValue, key: &XeValue) -> XeValue {
     xe_builtin_sort_by(&xe_list(xe_iter(items)), key)
+}
+
+fn xe_heap_less(a: &XeValue, b: &XeValue, name: &str) -> bool {
+    match xe_sort_order(a, b) {
+        Ok(order) => order == std::cmp::Ordering::Less,
+        Err((x, y)) => xe_runtime_error(&format!("{name}() cannot compare {x} and {y}")),
+    }
+}
+
+fn xe_builtin_heap_push(heap: &XeValue, item: &XeValue) {
+    let items = heap.list("heap_push()");
+    let mut items = items.borrow_mut();
+    items.push_back(item.clone());
+    let mut child = items.len() - 1;
+    while child > 0 {
+        let parent = (child - 1) / 2;
+        if !xe_heap_less(&items[child], &items[parent], "heap_push") {
+            break;
+        }
+        items.swap(child, parent);
+        child = parent;
+    }
+}
+
+fn xe_builtin_heap_pop(heap: &XeValue) -> XeValue {
+    let items = heap.list("heap_pop()");
+    let mut items = items.borrow_mut();
+    let Some(last) = items.pop_back() else {
+        xe_runtime_error("heap_pop() called on an empty list");
+    };
+    if items.is_empty() {
+        return last;
+    }
+    let top = std::mem::replace(&mut items[0], last);
+    let len = items.len();
+    let mut parent = 0;
+    loop {
+        let mut smallest = parent;
+        for child in [2 * parent + 1, 2 * parent + 2] {
+            if child < len && xe_heap_less(&items[child], &items[smallest], "heap_pop") {
+                smallest = child;
+            }
+        }
+        if smallest == parent {
+            break;
+        }
+        items.swap(parent, smallest);
+        parent = smallest;
+    }
+    top
 }
 
 fn xe_sort_cmp(
@@ -2125,6 +2181,26 @@ fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'stat
         (XeValue::List(x), XeValue::List(y)) => {
             if Rc::ptr_eq(x, y) {
                 return Ok(std::cmp::Ordering::Equal);
+            }
+            {
+                let (x, y) = (x.borrow(), y.borrow());
+                let mut flat = true;
+                for (p, q) in x.iter().zip(y.iter()) {
+                    let order = match (p, q) {
+                        (XeValue::Number(p), XeValue::Number(q)) => p.total_cmp(*q),
+                        (XeValue::Text(p), XeValue::Text(q)) => p.cmp(q),
+                        _ => {
+                            flat = false;
+                            break;
+                        }
+                    };
+                    if order != std::cmp::Ordering::Equal {
+                        return Ok(order);
+                    }
+                }
+                if flat {
+                    return Ok(x.len().cmp(&y.len()));
+                }
             }
             let equal = Ok(std::cmp::Ordering::Equal);
             xe_compare_once(Rc::as_ptr(x) as usize, Rc::as_ptr(y) as usize, equal, || {
@@ -2217,14 +2293,14 @@ fn xe_builtin_difference(a: &XeValue, b: &XeValue) -> XeValue {
 
 /// Reverses a list in place and returns it.
 fn xe_builtin_reverse(list: &XeValue) -> XeValue {
-    list.list("reverse()").borrow_mut().reverse();
+    list.list("reverse()").borrow_mut().make_contiguous().reverse();
     list.clone()
 }
 
 /// A shallow copy of a list, map or struct; other values are returned as they are.
 fn xe_builtin_copy(value: &XeValue) -> XeValue {
     match value {
-        XeValue::List(items) => xe_list(items.borrow().clone()),
+        XeValue::List(items) => xe_list_of(items.borrow().clone()),
         XeValue::Map(map) => XeValue::Map(Rc::new(RefCell::new(map.borrow().clone()))),
         XeValue::Set(set) => XeValue::Set(Rc::new(RefCell::new(set.borrow().clone()))),
         XeValue::Struct(object) => XeValue::Struct(Rc::new(RefCell::new(object.borrow().clone()))),

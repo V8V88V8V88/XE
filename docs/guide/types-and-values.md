@@ -166,6 +166,28 @@ print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))   # true false
 
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
 
+### Queues and heaps
+
+A list works as a queue: `pop(list, 0)` and `insert(list, 0, item)` take constant time, so breadth-first search needs no special type:
+
+```xe
+queue = [start]
+while queue:
+    node = pop(queue, 0)
+    ...
+```
+
+`heap_push(list, item)` and `heap_pop(list)` use a list as a min-heap (priority queue), like Python's `heapq`. `heap_pop` removes and returns the smallest item, and `list[0]` is the smallest without removing it. Items are compared like `sort()` compares them, so `[distance, node]` pairs come out by distance:
+
+```xe
+queue = [[0, "start"]]
+heap_push(queue, [5, "b"])
+heap_push(queue, [2, "a"])
+print(heap_pop(queue), heap_pop(queue))   # [0, "start"] [2, "a"]
+```
+
+A sorted list is already a valid heap.
+
 ### Lists are shared
 
 Assigning a list or passing it to a function does not copy it, as in Python:

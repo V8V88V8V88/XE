@@ -260,8 +260,8 @@ npm run docs:dev
 - [x] Repeating lists and text: `[0] * n`, `"ab" * 3`
 - [x] `get` with a default, `any`/`all`, `gcd`/`lcm`
 - [x] `sorted`, and `min`/`max` with a key
+- [x] Heap (priority queue), and lists that pop from the front in constant time
 - [ ] Fast text indexing (`s[i]` in constant time)
-- [ ] Heap (priority queue) and deque
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
 - [ ] Top-level code as fast as code in functions

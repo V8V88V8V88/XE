@@ -130,6 +130,8 @@ pub enum Builtin {
     Gcd,
     Lcm,
     Sorted,
+    HeapPush,
+    HeapPop,
     MinBy,
     MaxBy,
 }
@@ -323,6 +325,8 @@ impl Builtin {
         Builtin::Gcd,
         Builtin::Lcm,
         Builtin::Sorted,
+        Builtin::HeapPush,
+        Builtin::HeapPop,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -464,6 +468,8 @@ impl Builtin {
             Builtin::Gcd => "gcd",
             Builtin::Lcm => "lcm",
             Builtin::Sorted => "sorted",
+            Builtin::HeapPush => "heap_push",
+            Builtin::HeapPop => "heap_pop",
             Builtin::MinBy => "min_by",
             Builtin::MaxBy => "max_by",
         }
@@ -672,6 +678,8 @@ impl Builtin {
             Builtin::Any | Builtin::All => sig(1, Some(1), vec![Unknown], Boolean),
             Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
             Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
+            Builtin::HeapPush => sig(2, Some(2), vec![List, Unknown], Void),
+            Builtin::HeapPop => sig(1, Some(1), vec![List], Unknown),
             Builtin::MinBy | Builtin::MaxBy => sig(1, None, vec![Unknown], Unknown),
         }
     }

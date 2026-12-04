@@ -1367,6 +1367,7 @@ impl CodeGenerator {
                 | Builtin::Sum
                 | Builtin::Sort
                 | Builtin::Sorted
+                | Builtin::HeapPop
                 | Builtin::Reverse
                 | Builtin::Copy
                 | Builtin::Any
@@ -1386,6 +1387,7 @@ impl CodeGenerator {
                 | Builtin::EndsWith
                 | Builtin::Find
                 | Builtin::Add
+                | Builtin::HeapPush
                 | Builtin::Union
                 | Builtin::Intersection
                 | Builtin::Difference

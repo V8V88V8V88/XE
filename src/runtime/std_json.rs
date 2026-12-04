@@ -6,7 +6,7 @@ const XE_JSON_MAX_OUTPUT: usize = 1 << 30;
 
 #[derive(Clone)]
 enum XeJsonContainer {
-    List(Rc<RefCell<Vec<XeValue>>>),
+    List(Rc<RefCell<XeItems>>),
     Map(Rc<RefCell<XeMap>>),
     Struct(Rc<RefCell<XeStruct>>),
 }
@@ -117,7 +117,7 @@ impl XeJsonWriter {
             XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
-            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(xe_iter(value)))),
+            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(VecDeque::from(xe_iter(value))))),
             XeValue::Struct(object) => XeJsonContainer::Struct(object.clone()),
         };
         let (opening, closing) = container.brackets();

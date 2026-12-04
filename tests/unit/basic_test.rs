@@ -3000,3 +3000,69 @@ print(f([2, 1]))
         assert!(err.contains(expected), "{source}: {err}");
     }
 }
+
+#[test]
+fn test_heap() {
+    let source = r#"
+h = []
+for x in [5, 1, 8, 3, 9, 2, 7]:
+    heap_push(h, x)
+out = []
+while length(h) > 0:
+    out.append(heap_pop(h))
+print(out)
+graph = {"a": [["b", 7], ["c", 2]], "c": [["b", 3], ["d", 8]], "b": [["d", 1]], "d": []}
+dist = {"a": 0}
+queue = [[0, "a"]]
+while queue:
+    d, node = heap_pop(queue)
+    if d > get(dist, node, d):
+        continue
+    for next, w in graph[node]:
+        nd = d + w
+        if nd < get(dist, next, nd + 1):
+            dist[next] = nd
+            queue.heap_push([nd, next])
+print(dist)
+s = sort([4, 2, 9, 1])
+print(heap_pop(s), heap_pop(s), s[0])
+words = []
+for w in ["pear", "fig", "apple"]:
+    heap_push(words, [length(w), w])
+print(heap_pop(words), heap_pop(words))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[1, 2, 3, 5, 7, 8, 9]\n{\"a\": 0, \"b\": 5, \"c\": 2, \"d\": 6}\n1 2 4\n[3, \"fig\"] [4, \"pear\"]\n"
+    );
+    let cases = [
+        ("x = heap_pop([])", "heap_pop() called on an empty list"),
+        ("x = [1]\nheap_push(x, \"a\")", "heap_push() cannot compare text and number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_list_as_queue() {
+    let source = r#"
+q = [1, 2, 3]
+print(pop(q, 0), q)
+insert(q, 0, 9)
+append(q, 4)
+print(q, q[1:3], q[-1], reverse(q), sorted(q), copy(q) + [0])
+seen = 0
+queue = [0]
+while queue and seen < 100000:
+    v = pop(queue, 0)
+    seen += 1
+    append(queue, v + 1)
+print(seen, length(queue))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1 [2, 3]\n[4, 3, 2, 9] [2, 3] 4 [4, 3, 2, 9] [2, 3, 4, 9] [4, 3, 2, 9, 0]\n100000 1\n"
+    );
+}

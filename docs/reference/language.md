@@ -326,11 +326,12 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `range(stop)`, `range(start, stop, step)` | List of numbers |
 | `append(list, item)` | Add to the end; returns the list |
 | `insert(list, index, item)` | Insert before `index` |
-| `pop(list)`, `pop(list, index)` | Remove and return an item |
+| `pop(list)`, `pop(list, index)` | Remove and return an item; removing from either end takes constant time |
 | `remove(map, key)` / `remove(set, item)` / `remove(list, value)` | Remove a key or item, or the first matching value |
 | `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
 | `sorted(items)`, `sorted(items, key = f)` | A new sorted list of the items of a list, set, text or map (its keys) |
 | `reverse(list)` | Reverse in place; return the list |
+| `heap_push(list, item)`, `heap_pop(list)` | Use a list as a min-heap: add an item, or remove and return the smallest |
 | `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
 | `get(map, key)`, `get(map, key, default)` | The value for `key`, or `default` (`none` if not given) when it is missing |
