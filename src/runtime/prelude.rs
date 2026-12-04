@@ -1961,6 +1961,77 @@ fn xe_builtin_max(args: Vec<XeValue>) -> XeValue {
     best
 }
 
+fn xe_builtin_get(target: &XeValue, key: &XeValue, default: Option<&XeValue>) -> XeValue {
+    match target {
+        XeValue::Map(map) => map
+            .borrow()
+            .get(&XeKey::from_value(key))
+            .cloned()
+            .unwrap_or_else(|| default.cloned().unwrap_or(XeValue::None)),
+        other => xe_runtime_error(&format!("get() expected a map, got {}", other.type_name())),
+    }
+}
+
+fn xe_builtin_any(items: &XeValue) -> bool {
+    match items {
+        XeValue::List(items) => items.borrow().iter().any(xe_truthy),
+        other => xe_iter(other).iter().any(xe_truthy),
+    }
+}
+
+fn xe_builtin_all(items: &XeValue) -> bool {
+    match items {
+        XeValue::List(items) => items.borrow().iter().all(xe_truthy),
+        other => xe_iter(other).iter().all(xe_truthy),
+    }
+}
+
+fn xe_int_args(args: Vec<XeValue>, name: &str) -> Vec<i64> {
+    let items = match args.as_slice() {
+        [XeValue::List(items)] => items.borrow().clone(),
+        _ => args,
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            XeValue::Number(n) => n.whole(&format!("{name}() argument")),
+            other => xe_runtime_error(&format!("{name}() expected numbers, got {}", other.type_name())),
+        })
+        .collect()
+}
+
+fn xe_gcd(a: u64, b: u64) -> u64 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn xe_builtin_gcd(args: Vec<XeValue>) -> XeNum {
+    let ints = xe_int_args(args, "gcd");
+    let result = ints.iter().fold(0, |g, n| xe_gcd(g, n.unsigned_abs()));
+    XeNum::Int(i64::try_from(result).unwrap_or_else(|_| {
+        xe_runtime_error(&format!("gcd() result {result} is too large for a 64-bit integer"))
+    }))
+}
+
+fn xe_builtin_lcm(args: Vec<XeValue>) -> XeNum {
+    let ints = xe_int_args(args, "lcm");
+    let mut result: i64 = 1;
+    for n in ints {
+        if n == 0 {
+            return XeNum::Int(0);
+        }
+        let g = xe_gcd(result.unsigned_abs(), n.unsigned_abs());
+        result = i64::try_from(n.unsigned_abs() / g)
+            .ok()
+            .and_then(|step| result.checked_mul(step))
+            .unwrap_or_else(|| xe_runtime_error("lcm() result is too large for a 64-bit integer"));
+    }
+    XeNum::Int(result)
+}
+
 fn xe_builtin_sum(list: &XeValue) -> XeNum {
     list.list("sum()")
         .borrow()

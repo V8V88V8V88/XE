@@ -2926,3 +2926,46 @@ fn test_repeat_errors() {
         assert!(err.contains(expected), "{source}: {err}");
     }
 }
+
+#[test]
+fn test_get_any_all() {
+    let source = r##"
+counts = {}
+for w in split("a b a c a b"):
+    counts[w] = get(counts, w, 0) + 1
+print(counts, get(counts, "z"), get(counts, "z", "-"), counts.get("a", 0))
+grid = {[0, 0]: "#"}
+print(get(grid, [0, 0], "."), get(grid, [5, 5], "."))
+print(any([0, "", 3]), any([]), all([1, "x"]), all([]), all([1, 0]), any("ab"), all(set([1, 2])))
+print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))
+check = all
+print(check([true, true]))
+"##;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "{\"a\": 3, \"b\": 2, \"c\": 1} none - 3\n# .\ntrue false true true false true true\ntrue false\ntrue\n"
+    );
+    let err = run_xe("print(get([1], 0))").unwrap_err();
+    assert!(err.contains("get() expected a map, got list"), "{err}");
+}
+
+#[test]
+fn test_gcd_lcm() {
+    let source = r#"
+print(gcd(12, 18), gcd(-12, 18), gcd(0, 0), gcd(7), gcd([12, 18, 27]), gcd(12.0, 8), gcd([]))
+print(lcm(4, 6), lcm(-4, 6), lcm(0, 5), lcm([2, 3, 4, 5]), lcm(21, 6, 4), lcm([]))
+f = lcm
+print(f(3, 5))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "6 6 0 7 3 4 0\n12 12 0 60 84 1\n15\n");
+    let cases = [
+        ("print(gcd(1.5, 2))", "gcd() argument must be a whole number, got 1.5"),
+        ("print(gcd(\"a\", 2))", "gcd() expected numbers, got text"),
+        ("print(lcm(2 ** 62, 3))", "lcm() result is too large for a 64-bit integer"),
+        ("print(gcd(-9223372036854775807 - 1, 0))", "gcd() result 9223372036854775808 is too large"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}

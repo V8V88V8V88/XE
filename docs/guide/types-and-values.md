@@ -60,7 +60,7 @@ print(-7 // 2, -7 % 3)               # -4 2
 
 Division and modulo by zero raise runtime errors instead of silently returning fallback values.
 
-Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `random()`.
+Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `random()`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`.
 
 ## Text
 
@@ -149,6 +149,12 @@ grid = [[0] * 4 for y in range(3)]        # 3 separate rows
 
 `[[0] * 4] * 3` would hold the same row three times, so changing one row would change them all.
 
+`any(list)` is `true` when some item is truthy, and `all(list)` when every item is (`all([])` is `true`):
+
+```xe
+print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))   # true false
+```
+
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
 
 ### Lists are shared
@@ -187,6 +193,15 @@ remove(user, "admin")
 
 for key in user:
     print(key, user[key])
+```
+
+`get(map, key, default)` reads a key, or gives `default` when the key is missing (`none` without a default). It makes counting short:
+
+```xe
+counts = {}
+for word in split("a b a"):
+    counts[word] = get(counts, word, 0) + 1
+print(counts)   # {"a": 2, "b": 1}
 ```
 
 A list key is copied when it is stored, so changing the list afterwards does not change the key. This makes lists useful as positions on a grid:

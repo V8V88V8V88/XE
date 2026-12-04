@@ -258,12 +258,13 @@ npm run docs:dev
 - [x] 64-bit integers: exact whole numbers, and fast `%` and `//`
 - [x] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
 - [x] Repeating lists and text: `[0] * n`, `"ab" * 3`
+- [x] `get` with a default, `any`/`all`, `gcd`/`lcm`
 - [ ] Fast text indexing (`s[i]` in constant time)
 - [ ] Heap (priority queue) and deque
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
 - [ ] Top-level code as fast as code in functions
-- [ ] Standard library: `gcd`/`lcm`, trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`, `get` with a default
+- [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`
 - [ ] `assert`, `xe test` and `xe fmt`
 - [ ] Package manager
 - [ ] Concurrency (threads or tasks)

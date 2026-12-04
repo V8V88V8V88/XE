@@ -124,6 +124,11 @@ pub enum Builtin {
     RegexFindAll,
     RegexReplace,
     RegexSplit,
+    Get,
+    Any,
+    All,
+    Gcd,
+    Lcm,
 }
 
 /// Optional parts of the runtime. A module's source is added to a compiled program only
@@ -309,6 +314,11 @@ impl Builtin {
         Builtin::RegexFindAll,
         Builtin::RegexReplace,
         Builtin::RegexSplit,
+        Builtin::Get,
+        Builtin::Any,
+        Builtin::All,
+        Builtin::Gcd,
+        Builtin::Lcm,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -440,6 +450,11 @@ impl Builtin {
             Builtin::RegexFindAll => "regex_find_all",
             Builtin::RegexReplace => "regex_replace",
             Builtin::RegexSplit => "regex_split",
+            Builtin::Get => "get",
+            Builtin::Any => "any",
+            Builtin::All => "all",
+            Builtin::Gcd => "gcd",
+            Builtin::Lcm => "lcm",
         }
     }
 
@@ -642,6 +657,9 @@ impl Builtin {
             Builtin::RegexFindAll => sig(2, Some(2), vec![Text, Text], List),
             Builtin::RegexReplace => sig(3, Some(3), vec![Text, Text, Text], Text),
             Builtin::RegexSplit => sig(2, Some(2), vec![Text, Text], List),
+            Builtin::Get => sig(2, Some(3), vec![Unknown, Unknown, Unknown], Unknown),
+            Builtin::Any | Builtin::All => sig(1, Some(1), vec![Unknown], Boolean),
+            Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
         }
     }
 }

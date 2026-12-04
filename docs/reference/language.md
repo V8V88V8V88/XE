@@ -332,6 +332,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `reverse(list)` | Reverse in place; return the list |
 | `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
+| `get(map, key)`, `get(map, key, default)` | The value for `key`, or `default` (`none` if not given) when it is missing |
 | `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set |
 | `add(set, item)` | Add an item; `true` when it was not already there |
 | `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | A new set from two sets, lists or texts |
@@ -344,6 +345,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `starts_with`, `ends_with`, `find(text, part)` | Text search (`find` returns -1 if absent) |
 | `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)` | Math (`round` rounds halves away from zero) |
 | `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values or one list |
+| `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
+| `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
 | `random()` | Pseudo-random number in [0, 1) |
 | `args()` | Command-line arguments as a list of text |
 | `exit()`, `exit(code)` | Stop the program |

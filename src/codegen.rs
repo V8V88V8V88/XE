@@ -336,6 +336,8 @@ impl CodeGenerator {
                     Builtin::Min => "xe_builtin_min(__xe_args)",
                     Builtin::Max => "xe_builtin_max(__xe_args)",
                     Builtin::Zip => "xe_builtin_zip(__xe_args)",
+                    Builtin::Gcd => "XeValue::from(xe_builtin_gcd(__xe_args))",
+                    Builtin::Lcm => "XeValue::from(xe_builtin_lcm(__xe_args))",
                     _ => "",
                 };
                 if call.is_empty() {
@@ -1300,7 +1302,13 @@ impl CodeGenerator {
         let generic = builtin.module().is_some();
         let by_reference = |i: usize| match builtin {
             _ if generic => signature.max_args.is_some() && !signature.param_type(i).is_scalar_copy(),
-            Builtin::Print | Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Exit => false,
+            Builtin::Print
+            | Builtin::Min
+            | Builtin::Max
+            | Builtin::Zip
+            | Builtin::Gcd
+            | Builtin::Lcm
+            | Builtin::Exit => false,
             Builtin::Append | Builtin::Insert | Builtin::Pop | Builtin::Enumerate => i == 0,
             Builtin::Range
             | Builtin::Abs
@@ -1328,10 +1336,14 @@ impl CodeGenerator {
             let name = builtin.name();
             match builtin {
                 Builtin::Print => format!("xe_builtin_print(vec![{}])", a.join(", ")),
-                Builtin::Min | Builtin::Max | Builtin::Zip => {
+                Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Gcd | Builtin::Lcm => {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
+                Builtin::Get => match a.get(2) {
+                    Some(default) => format!("xe_builtin_get(&{}, &{}, Some(&{default}))", a[0], a[1]),
+                    None => format!("xe_builtin_get(&{}, &{}, None)", a[0], a[1]),
+                },
                 Builtin::Sort if a.len() == 2 => format!("xe_builtin_sort_by(&{}, &{})", a[0], a[1]),
                 Builtin::Set => match a.first() {
                     Some(items) => format!("xe_builtin_set(Some(&{items}))"),
@@ -1350,6 +1362,8 @@ impl CodeGenerator {
                 | Builtin::Sort
                 | Builtin::Reverse
                 | Builtin::Copy
+                | Builtin::Any
+                | Builtin::All
                 | Builtin::Upper
                 | Builtin::Lower
                 | Builtin::Trim

@@ -9,7 +9,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [ ] Make `==` and map keys agree for floats (integers now agree: `m[3]` and `m[3.0]` are one key). `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
 - [ ] Stop `==` from calling different large floats equal (integers now compare exactly). `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
 - [x] Number literals: `1e5`, `1e-9`, `0x1F`, `0b101` and `1_000_000` are syntax errors. Rust and Go accept all of them.
-- [ ] Math functions: `gcd`, `lcm`, `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`.
+- [ ] Math functions (`gcd` and `lcm` are done): `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`.
 
 ## Types
 
@@ -27,10 +27,10 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [ ] Add a heap (priority queue) for Dijkstra and other shortest paths, like Python's `heapq`, Go's `container/heap` and Rust's `BinaryHeap`.
 - [ ] Add a deque for BFS. `pop(list, 0)` shifts the whole list every time. Python has `deque`, and Rust has `VecDeque`.
 - [x] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.
-- [ ] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
+- [x] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
 - [ ] `sorted(list)`, which returns a new list instead of sorting in place.
 - [ ] `min` and `max` with `key`, like `sort`.
-- [ ] `any`, `all`, `index_of(list, item)`, `list("abc")`, and slices with a step, such as `items[::-1]`.
+- [ ] `index_of(list, item)` (`any` and `all` are done), `list("abc")`, and slices with a step, such as `items[::-1]`.
 - [ ] `permutations`, `combinations` and `product`, like Python's `itertools`.
 
 ## Text
