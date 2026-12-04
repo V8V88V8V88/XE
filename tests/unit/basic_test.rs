@@ -1786,7 +1786,7 @@ print(length(s), out)
 
 #[test]
 fn test_large_and_fractional_numbers_print_exactly() {
-    let code = "print(100000000000000000000, 3.0, -0.0, 2.5)\n";
+    let code = "print(1e20, 3.0, -0.0, 2.5)\n";
     assert_eq!(run_xe(code).unwrap(), "100000000000000000000 3 0 2.5\n");
 }
 
@@ -2097,7 +2097,29 @@ print(fib(20))
 ",
     )
     .unwrap();
-    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: f64) -> f64"), "{}", rust_code);
+    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: i64) -> i64"), "{}", rust_code);
+
+    let mixed = r"
+fun half(n):
+    return n / 2
+fun twice(n):
+    return n * 2
+print(half(4), half(0.5), twice(3), twice(2.5))
+";
+    let rust_code = compile_xe(mixed).unwrap();
+    assert!(rust_code.contains("fn xe_m0_half(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
+    assert!(rust_code.contains("fn xe_m0_twice(mut l_n: XeNum) -> XeNum"), "{}", rust_code);
+    assert_eq!(run_xe(mixed).unwrap(), "2 0.25 6 5\n");
+
+    let reassigned = r"
+fun count_down(n):
+    while n > 0:
+        n = n - 0.5
+    return n
+print(count_down(3))
+";
+    assert_eq!(run_xe(reassigned).unwrap(), "0\n");
+    assert_eq!(compile_and_run_binary(reassigned).unwrap(), "0\n");
 }
 
 #[test]
@@ -2134,6 +2156,8 @@ fn test_long_flat_expressions() {
 #[test]
 fn test_number_literal_too_large() {
     let source = format!("print({})", "9".repeat(400));
+    assert!(run_xe(&source).unwrap_err().contains("does not fit in 64 bits"));
+    let source = format!("print({}.0)", "9".repeat(400));
     assert!(run_xe(&source).unwrap_err().contains("invalid number"));
 }
 
@@ -2323,6 +2347,246 @@ fn test_argument_errors() {
 }
 
 #[test]
+fn test_sort_lists_and_key() {
+    let source = r#"
+print(sort([[2, 5], [1, 7], [2, 1], [1]]))
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sort(pairs, key = lambda p: p[1]))
+print(pairs.sort(key = lambda p: p[0]))
+fun neg(x):
+    return -x
+print(sort([3, 1, 2], key = neg), sort(["aa", "b", "ccc"], key = length))
+print(sort([[1, "b"], [1, "a"]], key = lambda p: p[0]))
+print([1, 2] < [1, 3], [2] > [1, 9], [1] <= [1], max([[1, 5], [3, 0], [2, 9]]))
+a = []
+append(a, a)
+print(a < a, sort([a, a]) == [a, a])
+"#;
+    let expected = "[[1], [1, 7], [2, 1], [2, 5]]\n\
+                    [[\"c\", 1], [\"b\", 3], [\"a\", 9]]\n\
+                    [[\"a\", 9], [\"b\", 3], [\"c\", 1]]\n\
+                    [3, 2, 1] [\"b\", \"aa\", \"ccc\"]\n\
+                    [[1, \"b\"], [1, \"a\"]]\n\
+                    true true true [3, 0]\n\
+                    false true\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_sort_errors() {
+    let cases = [
+        ("print(sort([[1], [\"a\"]]))", "sort() cannot compare"),
+        ("print(sort([1, 2], key = lambda x: [x] if x == 1 else \"b\"))", "sort() cannot compare"),
+        ("print(sort([1], reverse = true))", "accepts only one keyword argument, 'key' (got 'reverse')"),
+        ("print(sort([1], key = 5))", "expected function, got number"),
+        ("print([1] < 2)", "operator '<' is not defined for list and number"),
+        ("print([1] < [\"a\"])", "operator '<' is not defined for number and text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_sets() {
+    let source = r#"
+s = set([3, 1, 3, [1, 2]])
+print(s, length(s), 1 in s, [1, 2] in s, 9 in s, contains(s, 3))
+print(add(s, 5), add(s, 5), s)
+remove(s, 3)
+print(s, set(), set("abca"), set({"a": 1}), type(s))
+print(union([1, 2], [2, 3]), intersection(set([1, 2, 3]), [2, 3, 4]), difference([1, 2, 3], set([2])))
+print(set([1, 2]) == set([2, 1]), set([1]) == set([1, 2]), copy(s) == s)
+seen = set()
+for p in [[0, 0], [0, 1], [0, 0]]:
+    if seen.add(p):
+        print("new", p)
+print("yes" if seen else "no", "yes" if set() else "no", [x for x in seen], to_json(seen))
+f = set
+print(f([2, 2]), sort([x for x in set([3, 1, 2])]))
+"#;
+    let expected = "{3, 1, [1, 2]} 3 true true false true\n\
+                    true false {3, 1, [1, 2], 5}\n\
+                    {1, [1, 2], 5} set() {\"a\", \"b\", \"c\"} {\"a\"} set\n\
+                    {1, 2, 3} {2, 3} {1, 3}\n\
+                    true false true\n\
+                    new [0, 0]\n\
+                    new [0, 1]\n\
+                    yes no [[0, 0], [0, 1]] [[0,0],[0,1]]\n\
+                    {2} [1, 2, 3]\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_list_map_keys() {
+    let source = r#"
+m = {}
+p = [1, 2]
+m[p] = "a"
+append(p, 3)
+m[[1, 2]] += "b"
+m[[[1], "x"]] = 1
+print(m, m[[1, 2]], has_key(m, [1, 2]), has_key(m, p), has_key(m, {}), [1, 2] in m)
+for k in m:
+    append(k, 0)
+print(m, to_json({[1, 2]: 3}))
+"#;
+    let expected = "{[1, 2]: \"ab\", [[1], \"x\"]: 1} ab true false false true\n\
+                    {[1, 2]: \"ab\", [[1], \"x\"]: 1} {\"[1, 2]\":3}\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_map_order_after_many_removals() {
+    let source = r#"
+m = {}
+for i in range(1000):
+    m[i] = i * 2
+for i in range(0, 1000, 2):
+    remove(m, i)
+m[0] = "back"
+s = set(range(1000))
+for i in range(999):
+    remove(s, i)
+ok = true
+for i in range(1, 1000, 2):
+    if m[i] != i * 2:
+        ok = false
+print(length(m), keys(m)[0], keys(m)[1], keys(m)[-1], m[0], has_key(m, 2), ok, s, length(s))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "501 1 3 0 back false true {999} 1\n");
+}
+
+#[test]
+fn test_map_switches_to_secure_hash_when_keys_collide() {
+    let source = r#"
+m = {}
+s = set()
+for i in range(100000):
+    m[i] = i
+    add(s, [i, "k"])
+total = 0
+for i in range(100000):
+    total += m[i]
+remove(m, 5)
+print(length(m), length(s), total, keys(m)[0], keys(m)[5], has_key(m, 5), [99999, "k"] in s)
+"#;
+    let marker = "fn xe_fast_hash(key: &XeKey) -> u64 {";
+    let rust = compile_xe(source).unwrap();
+    assert!(rust.contains(marker));
+    let rust = rust.replacen(marker, &format!("{marker}\n    return 7;"), 1);
+
+    let dir = std::env::temp_dir().join(format!("xe_collide_test_{}", get_unique_id()));
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.rs");
+    let program = dir.join("program");
+    fs::write(&main, rust).unwrap();
+    let built = Command::new("rustc")
+        .arg(&main)
+        .arg("-o")
+        .arg(&program)
+        .args(["-C", "opt-level=3", "--edition", "2024"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let start = std::time::Instant::now();
+    let output = Command::new(&program).output().unwrap();
+    let elapsed = start.elapsed();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "99999 100000 4999950000 0 6 false true\n"
+    );
+    assert!(elapsed.as_secs() < 10, "colliding keys took {elapsed:?}");
+}
+
+#[test]
+fn test_integers_are_exact() {
+    let source = r##"
+print(2 ** 53 + 1, 9007199254740993 - 1, 2 ** 62 + (2 ** 62 - 1))
+print(7 // 2, -7 // 2, 7 // -2, -7 % 2, 7 % -2, -7 % -2)
+print(10 / 5, 10 / 4, 1 / 3, type(10 / 5))
+print(2 ** -1, 2 ** 0, (-1) ** 63, 0 ** 0, 2.0 ** 100)
+print(1e3, 2.5e-3, 0x1F, 0XfF, 0o17, 0b101, 1_000_000, 1_0.5)
+print(3 == 3.0, 2 ** 53 + 1 == 2 ** 53, 0.1 + 0.2 == 0.3, 9007199254740993 > 9007199254740992.0)
+m = {}
+m[3] = "a"
+m[6 / 2] = "b"
+m[3.0] = "c"
+print(m, has_key(m, 1.5 * 2))
+print(round(2.5), round(-2.5), floor(-2.5), ceil(2.1), abs(-9223372036854775807), sum([2 ** 62, 2 ** 62 - 1]))
+print(length("abc") * 3, find("abc", "c") + 1, parse_int("-9223372036854775808"), parse_int("7fffffffffffffff", 16))
+print(format(2 ** 60 + 1, "x"), format(-255, "#x"), format(2 ** 53 + 1, ","), f"{2 ** 53 + 1}")
+print(from_json("[9007199254740993, 1.5, 2e3]"), to_json([2 ** 53 + 1]), convert("9007199254740993", "number") + 0)
+total = 0
+for i in range(10):
+    total += i % 3
+print(total, [i for i in range(9007199254740990, 9007199254740993)])
+"##;
+    let expected = "9007199254740993 9007199254740992 9223372036854775807\n\
+                    3 -4 -4 1 -1 -1\n\
+                    2 2.5 0.3333333333333333 number\n\
+                    0.5 1 -1 1 1267650600228229400000000000000\n\
+                    1000 0.0025 31 255 15 5 1000000 10.5\n\
+                    true false true true\n\
+                    {3: \"c\"} true\n\
+                    3 -3 -3 3 9223372036854775807 9223372036854775807\n\
+                    9 3 -9223372036854775808 9223372036854775807\n\
+                    1000000000000001 -0xff 9,007,199,254,740,993 9007199254740993\n\
+                    [9007199254740993, 1.5, 2000] [9007199254740993] 9007199254740993\n\
+                    9 [9007199254740990, 9007199254740991, 9007199254740992]\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+#[test]
+fn test_integer_overflow_errors() {
+    let cases = [
+        ("x = 2 ** 62\nprint(x + x)", "line 2: integer overflow: 4611686018427387904 + 4611686018427387904"),
+        ("print(2 ** 64)", "integer overflow: 2 ** 64 does not fit in 64 bits; use a float, like 2.0 ** 100"),
+        ("print(9223372036854775807 * 2)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(-x)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(x // -1)", "integer overflow"),
+        ("x = -9223372036854775807 - 1\nprint(abs(x))", "integer overflow"),
+        ("print(parse_int(\"9223372036854775808\"))", "does not fit in a 64-bit whole number"),
+        ("print(1 // 0)", "division by zero"),
+        ("print(1 % 0)", "modulo by zero"),
+        ("print(100000000000000000000)", "does not fit in 64 bits; write it with an exponent"),
+        ("print(1__0)", "invalid number"),
+        ("print(0x)", "invalid number"),
+        ("print(12abc)", "invalid number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    assert_eq!(run_xe("x = -9223372036854775807 - 1\nprint(x % -1, x)").unwrap(), "0 -9223372036854775808\n");
+}
+
+#[test]
+fn test_set_errors() {
+    let cases = [
+        ("remove(set([1]), 9)", "remove(): 9 is not in the set"),
+        ("add([1], 2)", "add() expected a set, got list; use append() for lists"),
+        ("add(set(), {})", "a map cannot be used as a map key or set item"),
+        ("a = []\nappend(a, a)\nm = {}\nm[a] = 1", "a list that contains itself cannot be used as a map key"),
+        ("print(set(5))", "set() expected a list, text, set or map, got number"),
+        ("print(union(set([1]), 5))", "union() expected a list, text, set or map, got number"),
+        ("s = set([1])\nprint(s[0])", "cannot index into a set value"),
+        ("print(sort(set([2, 1])))", "sort() expected a list, got set"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
 fn test_struct_methods() {
     let source = r#"
 struct Point:
@@ -2452,7 +2716,7 @@ print(v.dot(v))
 "#;
     let rust_code = compile_xe(source).unwrap();
     let program = rust_code.split("// Program").nth(1).unwrap();
-    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> f64"), "{}", program);
+    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> XeValue"), "{}", program);
     assert!(!program.contains("xe_call_method("), "{}", program);
     assert_eq!(run_xe(source).unwrap().trim(), "5");
 }
@@ -2616,4 +2880,223 @@ print(t.run(), m.format(3), m.count(), id(m).format(4))
 print(Job("x").run(), id(Job("y")).run(), {"a": 1}.to_json(), id("7").pad_left(3, "0"))
 "#;
     assert_eq!(run_xe(source).unwrap(), "42 6 7 8\nmethod x method y {\"a\":1} 007\n");
+}
+
+#[test]
+fn test_repeat_lists_and_text() {
+    let source = r#"
+print([0] * 3, 3 * [1, 2], "ab" * 3, 2 * "x", [] * 5, length("q" * 0))
+grid = [[0] * 3 for y in range(2)]
+grid[0][1] = 5
+print(grid)
+shared = [[0] * 2] * 2
+shared[0][0] = 9
+print(shared)
+s = "ab"
+s *= 2
+xs = [1]
+xs *= 3
+print(s, xs)
+fun twice(v):
+    return v * 2
+print(twice(4), twice(2.5), twice("hi"), twice([7]))
+items = [[1, 2], 3]
+items[1] *= 4
+items[0] *= 2
+print(items)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[0, 0, 0] [1, 2, 1, 2, 1, 2] ababab xx [] 0\n[[0, 5, 0], [0, 0, 0]]\n[[9, 0], [9, 0]]\nabab [1, 1, 1]\n8 5 hihi [7, 7]\n[[1, 2, 1, 2], 12]\n"
+    );
+}
+
+#[test]
+fn test_repeat_errors() {
+    let cases = [
+        ("x = [1] * -1", "repeat count must not be negative, got -1"),
+        ("x = \"a\" * 1.5", "repeat count must be a whole number, got 1.5"),
+        ("x = [1] * \"a\"", "operator '*' is not defined for list and text"),
+        ("x = [1] * [2]", "operator '*' is not defined for list and list"),
+        ("x = [0] * 9000000000000000000", "out of memory while repeating a list"),
+        ("fun f(a, b):\n    return a * b\nprint(f(\"a\", \"b\"))", "operator '*' is not defined for text and text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_get_any_all() {
+    let source = r##"
+counts = {}
+for w in split("a b a c a b"):
+    counts[w] = get(counts, w, 0) + 1
+print(counts, get(counts, "z"), get(counts, "z", "-"), counts.get("a", 0))
+grid = {[0, 0]: "#"}
+print(get(grid, [0, 0], "."), get(grid, [5, 5], "."))
+print(any([0, "", 3]), any([]), all([1, "x"]), all([]), all([1, 0]), any("ab"), all(set([1, 2])))
+print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))
+check = all
+print(check([true, true]))
+"##;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "{\"a\": 3, \"b\": 2, \"c\": 1} none - 3\n# .\ntrue false true true false true true\ntrue false\ntrue\n"
+    );
+    let err = run_xe("print(get([1], 0))").unwrap_err();
+    assert!(err.contains("get() expected a map, got list"), "{err}");
+}
+
+#[test]
+fn test_gcd_lcm() {
+    let source = r#"
+print(gcd(12, 18), gcd(-12, 18), gcd(0, 0), gcd(7), gcd([12, 18, 27]), gcd(12.0, 8), gcd([]))
+print(lcm(4, 6), lcm(-4, 6), lcm(0, 5), lcm([2, 3, 4, 5]), lcm(21, 6, 4), lcm([]))
+f = lcm
+print(f(3, 5))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "6 6 0 7 3 4 0\n12 12 0 60 84 1\n15\n");
+    let cases = [
+        ("print(gcd(1.5, 2))", "gcd() argument must be a whole number, got 1.5"),
+        ("print(gcd(\"a\", 2))", "gcd() expected numbers, got text"),
+        ("print(lcm(2 ** 62, 3))", "lcm() result is too large for a 64-bit integer"),
+        ("print(gcd(-9223372036854775807 - 1, 0))", "gcd() result 9223372036854775808 is too large"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_sorted_and_min_max_with_key() {
+    let source = r#"
+xs = [3, 1, 2]
+ys = sorted(xs)
+print(xs, ys, sorted("cab"), sorted(set([5, 4])), sorted({"b": 1, "a": 2}))
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sorted(pairs, key = lambda p: p[1]), pairs)
+print(max("abc"), min("bca"), max(set([2, 9, 4])), max({"x": 1, "z": 2}))
+print(min(pairs, key = lambda p: p[1]), max(pairs, key = lambda p: p[1]))
+print(max("apple", "fig", "kiwi", key = length), min(["bb", "a", "cc"], key = length))
+print(max([[1, "a"], [1, "b"]], key = lambda p: p[0]))
+print(pairs.sorted(key = lambda p: p[0]), xs.max(), min(4, 2.5))
+f = sorted
+print(f([2, 1]))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[3, 1, 2] [1, 2, 3] [\"a\", \"b\", \"c\"] [4, 5] [\"a\", \"b\"]\n[[\"c\", 1], [\"b\", 3], [\"a\", 9]] [[\"b\", 3], [\"a\", 9], [\"c\", 1]]\nc a 9 z\n[\"c\", 1] [\"a\", 9]\napple a\n[1, \"a\"]\n[[\"a\", 9], [\"b\", 3], [\"c\", 1]] 3 2.5\n[1, 2]\n"
+    );
+    let cases = [
+        ("print(min([], key = length))", "min() of an empty list"),
+        ("print(sorted([1], reverse = true))", "sorted() accepts only one keyword argument, 'key' (got 'reverse')"),
+        ("print(max([1], key = 3))", "expected function, got number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_heap() {
+    let source = r#"
+h = []
+for x in [5, 1, 8, 3, 9, 2, 7]:
+    heap_push(h, x)
+out = []
+while length(h) > 0:
+    out.append(heap_pop(h))
+print(out)
+graph = {"a": [["b", 7], ["c", 2]], "c": [["b", 3], ["d", 8]], "b": [["d", 1]], "d": []}
+dist = {"a": 0}
+queue = [[0, "a"]]
+while queue:
+    d, node = heap_pop(queue)
+    if d > get(dist, node, d):
+        continue
+    for next, w in graph[node]:
+        nd = d + w
+        if nd < get(dist, next, nd + 1):
+            dist[next] = nd
+            queue.heap_push([nd, next])
+print(dist)
+s = sort([4, 2, 9, 1])
+print(heap_pop(s), heap_pop(s), s[0])
+words = []
+for w in ["pear", "fig", "apple"]:
+    heap_push(words, [length(w), w])
+print(heap_pop(words), heap_pop(words))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[1, 2, 3, 5, 7, 8, 9]\n{\"a\": 0, \"b\": 5, \"c\": 2, \"d\": 6}\n1 2 4\n[3, \"fig\"] [4, \"pear\"]\n"
+    );
+    let cases = [
+        ("x = heap_pop([])", "heap_pop() called on an empty list"),
+        ("x = [1]\nheap_push(x, \"a\")", "heap_push() cannot compare text and number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_list_as_queue() {
+    let source = r#"
+q = [1, 2, 3]
+print(pop(q, 0), q)
+insert(q, 0, 9)
+append(q, 4)
+print(q, q[1:3], q[-1], reverse(q), sorted(q), copy(q) + [0])
+seen = 0
+queue = [0]
+while queue and seen < 100000:
+    v = pop(queue, 0)
+    seen += 1
+    append(queue, v + 1)
+print(seen, length(queue))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1 [2, 3]\n[4, 3, 2, 9] [2, 3] 4 [4, 3, 2, 9] [2, 3, 4, 9] [4, 3, 2, 9, 0]\n100000 1\n"
+    );
+}
+
+#[test]
+fn test_text_indexing_across_lengths_and_characters() {
+    let source = r##"
+s = "héllo wörld ✓ 日本語"
+print(length(s), s[1], s[-1], s[12], s[1:5], s[-3:], s[100:] == "")
+long = ""
+for i in range(200):
+    long += "aé✓"[i % 3]
+print(length(long), long[63], long[64], long[65], long[127], long[128], long[199], long[-1])
+print(long[60:70], length(long[60:70]), long[195:500])
+ok = true
+for i in range(length(long)):
+    if long[i] != "aé✓"[i % 3]:
+        ok = false
+print(ok)
+t = "abcdefghijklmnopqrstuv"
+t += "w"
+print(length(t), t[22], t[-2], t[5:8])
+u = "日本語日本語日本"
+u += "x"
+print(u, length(u), u[8], u[2:4])
+k = "ab"
+k2 = k
+k += "c"
+print(k, k2)
+big = "x" * 100 + "é"
+print(length(big), big[100], big[99], big[50:52])
+"##;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "17 é 語 ✓ éllo 日本語 true\n200 a é ✓ é ✓ é é\naé✓aé✓aé✓a 10 aé✓aé\ntrue\n23 w v fgh\n日本語日本語日本x 9 x 語日\nabc ab\n101 é x xx\n"
+    );
 }

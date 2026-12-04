@@ -234,7 +234,7 @@ fn sleep_pauses_the_program() {
 fn sleep_rejects_negative_and_invalid_times() {
     let error = error_of("sleep(-1)\n");
     assert!(error.contains("sleep time must not be negative, got -1"), "{error}");
-    let source = "try:\n    sleep(-0.5)\ncatch e:\n    print(e)\ntry:\n    sleep(convert(\"NaN\", \"number\"))\ncatch e:\n    print(starts_with(e, \"sleep time must not be negative\"))\ntry:\n    sleep(10 ** 300)\ncatch e:\n    print(starts_with(e, \"sleep time is too long\"))\n";
+    let source = "try:\n    sleep(-0.5)\ncatch e:\n    print(e)\ntry:\n    sleep(convert(\"NaN\", \"number\"))\ncatch e:\n    print(starts_with(e, \"sleep time must not be negative\"))\ntry:\n    sleep(10.0 ** 300)\ncatch e:\n    print(starts_with(e, \"sleep time is too long\"))\n";
     assert_eq!(
         output_of(source),
         "sleep time must not be negative, got -0.5\ntrue\ntrue\n"

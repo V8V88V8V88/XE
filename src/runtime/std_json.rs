@@ -6,7 +6,7 @@ const XE_JSON_MAX_OUTPUT: usize = 1 << 30;
 
 #[derive(Clone)]
 enum XeJsonContainer {
-    List(Rc<RefCell<Vec<XeValue>>>),
+    List(Rc<RefCell<XeItems>>),
     Map(Rc<RefCell<XeMap>>),
     Struct(Rc<RefCell<XeStruct>>),
 }
@@ -108,15 +108,16 @@ impl XeJsonWriter {
             XeValue::None => return self.out.push_str("null"),
             XeValue::Boolean(b) => return self.out.push_str(if *b { "true" } else { "false" }),
             XeValue::Number(n) => {
-                if !n.is_finite() {
-                    xe_runtime_error(&format!("cannot convert {} to JSON", xe_format_number(*n)));
+                if !n.f().is_finite() {
+                    xe_runtime_error(&format!("cannot convert {} to JSON", n));
                 }
-                return self.out.push_str(&xe_format_number(*n));
+                return self.out.push_str(&n.to_string());
             }
             XeValue::Text(s) => return self.text(s),
             XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
+            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(VecDeque::from(xe_iter(value))))),
             XeValue::Struct(object) => XeJsonContainer::Struct(object.clone()),
         };
         let (opening, closing) = container.brackets();
@@ -167,7 +168,7 @@ impl XeJsonWriter {
                         XeKey::Text(s) => self.key(top, index, s),
                         other => {
                             let name = other.to_value().to_string();
-                            if map.index.contains_key(&XeKey::Text(name.clone())) {
+                            if map.get(&XeKey::Text(name.clone())).is_some() {
                                 xe_runtime_error(&format!(
                                     "cannot convert a map with both {} and {:?} as keys to JSON",
                                     name, name
@@ -194,14 +195,13 @@ impl XeJsonWriter {
     }
 }
 
-fn xe_builtin_to_json(value: &XeValue, indent: Option<f64>) -> String {
+fn xe_builtin_to_json(value: &XeValue, indent: Option<XeNum>) -> String {
     let indent = indent.map(|n| {
         let whole = xe_whole_number(n, "to_json indent");
-        if whole < 0 || n > XE_JSON_MAX_INDENT {
+        if whole < 0 || whole as f64 > XE_JSON_MAX_INDENT {
             xe_runtime_error(&format!(
                 "to_json indent must be between 0 and {}, got {}",
-                XE_JSON_MAX_INDENT,
-                xe_format_number(n)
+                XE_JSON_MAX_INDENT, n
             ));
         }
         whole as usize
@@ -293,8 +293,12 @@ impl XeJsonParser<'_> {
             }
             self.digits();
         }
-        match self.text[start..self.pos].parse::<f64>() {
-            Ok(n) if n.is_finite() => XeValue::Number(n),
+        let text = &self.text[start..self.pos];
+        if let Ok(i) = text.parse::<i64>() {
+            return XeValue::from(i);
+        }
+        match text.parse::<f64>() {
+            Ok(n) if n.is_finite() => XeValue::from(n),
             _ => self.fail_at(start, "number is too large"),
         }
     }
@@ -422,7 +426,7 @@ impl XeJsonParser<'_> {
                         continue;
                     }
                 }
-                Some(b'"') => XeValue::Text(self.string()),
+                Some(b'"') => XeValue::from(self.string()),
                 Some(b'-' | b'0'..=b'9') => self.number(),
                 Some(b't') => self.literal("true", XeValue::Boolean(true)),
                 Some(b'f') => self.literal("false", XeValue::Boolean(false)),

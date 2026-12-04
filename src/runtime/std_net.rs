@@ -77,13 +77,13 @@ thread_local! {
     static XE_NET_TABLE: RefCell<XeNetTable> = RefCell::new(XeNetTable { next: 1, handles: HashMap::new() });
 }
 
-fn xe_net_add(handle: XeNetHandle) -> f64 {
+fn xe_net_add(handle: XeNetHandle) -> XeNum {
     XE_NET_TABLE.with(|table| {
         let mut table = table.borrow_mut();
         let id = table.next;
         table.next += 1;
         table.handles.insert(id, handle);
-        id as f64
+        XeNum::Int(id as i64)
     })
 }
 
@@ -179,7 +179,8 @@ fn xe_net_connect(
     xe_runtime_error(&format!("cannot connect to {}:{}: {}", host, port, reason))
 }
 
-fn xe_builtin_tcp_connect(host: &str, port: f64) -> f64 {
+fn xe_builtin_tcp_connect(host: &str, port: XeNum) -> XeNum {
+    let port = port.f();
     let port = xe_net_port(port);
     let stream = xe_net_connect(host, port, None);
     xe_net_add(XeNetHandle::Connection(XeNetConnection {
@@ -189,7 +190,8 @@ fn xe_builtin_tcp_connect(host: &str, port: f64) -> f64 {
     }))
 }
 
-fn xe_builtin_tcp_listen(port: f64, host: Option<&str>) -> f64 {
+fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
+    let port = port.f();
     let port = xe_net_port(port);
     let host = host.unwrap_or("127.0.0.1");
     let bare = host
@@ -202,7 +204,8 @@ fn xe_builtin_tcp_listen(port: f64, host: Option<&str>) -> f64 {
     }
 }
 
-fn xe_builtin_tcp_accept(listener: f64) -> f64 {
+fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {
+    let listener = listener.f();
     let id = xe_net_id(listener, "listener");
     let accepted = XE_NET_TABLE.with(|table| match table.borrow().handles.get(&id) {
         Some(XeNetHandle::Listener(socket)) => Some(socket.accept()),
@@ -222,7 +225,8 @@ fn xe_builtin_tcp_accept(listener: f64) -> f64 {
     }
 }
 
-fn xe_builtin_tcp_send(connection: f64, text: &str) {
+fn xe_builtin_tcp_send(connection: XeNum, text: &str) {
+    let connection = connection.f();
     xe_net_with_connection(connection, |conn| {
         if let Err(e) = io::Write::write_all(&mut conn.stream, text.as_bytes())
             .and_then(|_| io::Write::flush(&mut conn.stream))
@@ -295,7 +299,9 @@ fn xe_net_take_text(conn: &mut XeNetConnection, limit: usize) -> Option<String> 
     Some(String::from_utf8_lossy(&taken).into_owned())
 }
 
-fn xe_builtin_tcp_receive(connection: f64, max_bytes: Option<f64>) -> XeValue {
+fn xe_builtin_tcp_receive(connection: XeNum, max_bytes: Option<XeNum>) -> XeValue {
+    let connection = connection.f();
+    let max_bytes = max_bytes.map(XeNum::f);
     let limit = match max_bytes {
         Some(n) => {
             if !n.is_finite() || n.fract() != 0.0 || n < 1.0 {
@@ -312,7 +318,7 @@ fn xe_builtin_tcp_receive(connection: f64, max_bytes: Option<f64>) -> XeValue {
         loop {
             if !conn.buffer.is_empty() {
                 if let Some(text) = xe_net_take_text(conn, limit) {
-                    return XeValue::Text(text);
+                    return XeValue::from(text);
                 }
             }
             if !xe_net_fill(conn, connection) && conn.buffer.is_empty() {
@@ -322,7 +328,8 @@ fn xe_builtin_tcp_receive(connection: f64, max_bytes: Option<f64>) -> XeValue {
     })
 }
 
-fn xe_builtin_tcp_receive_line(connection: f64) -> XeValue {
+fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
+    let connection = connection.f();
     xe_net_with_connection(connection, |conn| {
         let mut searched = 0;
         loop {
@@ -332,7 +339,7 @@ fn xe_builtin_tcp_receive_line(connection: f64) -> XeValue {
                 if line.last() == Some(&b'\r') {
                     line = &line[..line.len() - 1];
                 }
-                return XeValue::Text(String::from_utf8_lossy(line).into_owned());
+                return XeValue::from(String::from_utf8_lossy(line).into_owned());
             }
             searched = conn.buffer.len();
             if !xe_net_fill(conn, connection) {
@@ -340,13 +347,14 @@ fn xe_builtin_tcp_receive_line(connection: f64) -> XeValue {
                     return XeValue::None;
                 }
                 let line: Vec<u8> = conn.buffer.drain(..).collect();
-                return XeValue::Text(String::from_utf8_lossy(&line).into_owned());
+                return XeValue::from(String::from_utf8_lossy(&line).into_owned());
             }
         }
     })
 }
 
-fn xe_builtin_tcp_close(handle: f64) {
+fn xe_builtin_tcp_close(handle: XeNum) {
+    let handle = handle.f();
     let id = xe_net_id(handle, "connection or listener");
     let removed = XE_NET_TABLE.with(|table| table.borrow_mut().handles.remove(&id));
     match removed {
@@ -579,18 +587,18 @@ impl XeNetResponse {
         for (name, _) in &self.headers {
             let key = XeKey::Text(name.clone());
             if map.get(&key).is_none() {
-                map.insert(key, XeValue::Text(self.header(name).unwrap_or_default()));
+                map.insert(key, XeValue::from(self.header(name).unwrap_or_default()));
             }
         }
         xe_make_map(vec![
-            (XeValue::from("status"), XeValue::Number(self.status as f64)),
+            (XeValue::from("status"), XeValue::from(self.status as i64)),
             (
                 XeValue::from("headers"),
                 XeValue::Map(Rc::new(RefCell::new(map))),
             ),
             (
                 XeValue::from("body"),
-                XeValue::Text(String::from_utf8_lossy(&self.body).into_owned()),
+                XeValue::from(String::from_utf8_lossy(&self.body).into_owned()),
             ),
         ])
     }

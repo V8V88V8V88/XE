@@ -42,16 +42,15 @@ struct Report {
 /// and no variable became native while also receiving runtime-checked dynamic values.
 /// Otherwise the conservative analysis is used, so behavior never changes.
 fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> TypedProgram {
-    let mut demoted_params: HashSet<(String, usize)> = HashSet::new();
-    let mut failed_returns: HashSet<String> = HashSet::new();
+    let mut demoted = Demoted::default();
     let mut report = base_report.clone();
     let mut best = base;
     let mut tried: Vec<Seeds> = Vec::new();
 
     // Each round may reveal more (e.g. native parameters make a recursive function's
     // return type native), so keep refining while the guesses change.
-    for _ in 0..8 {
-        let seeds = seeds_from(&report, &demoted_params, &failed_returns);
+    for _ in 0..12 {
+        let seeds = seeds_from(&report, &demoted);
         if (seeds.params.is_empty() && seeds.returns.is_empty()) || tried.contains(&seeds) {
             break;
         }
@@ -65,22 +64,32 @@ fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> Typed
 
         let mut consistent = true;
         for (function, seeded) in &seeds.returns {
-            if round.returns.get(function) != Some(seeded) {
-                failed_returns.insert(function.clone());
-                consistent = false;
+            let inferred = round.returns.get(function);
+            if inferred == Some(seeded) {
+                continue;
             }
+            consistent = false;
+            // A function seeded to return any number that only returned integers is not
+            // wrong, just imprecise: the next round seeds `Int`.
+            if *seeded == XeType::Number && inferred == Some(&XeType::Int) {
+                continue;
+            }
+            demoted.fail_return(function, seeded);
         }
         for (function, params) in &seeds.params {
             for (i, seeded) in params.iter().enumerate() {
                 if *seeded == XeType::Unknown {
                     continue;
                 }
+                let accepts = |site: &XeType| {
+                    site == seeded || (*seeded == XeType::Number && *site == XeType::Int)
+                };
                 let mismatch = round
                     .call_sites
                     .get(function)
-                    .is_some_and(|sites| sites.iter().any(|site| site.get(i) != Some(seeded)));
+                    .is_some_and(|sites| sites.iter().any(|site| !site.get(i).is_some_and(accepts)));
                 if mismatch {
-                    demoted_params.insert((function.clone(), i));
+                    demoted.fail_param(function, i, seeded);
                     consistent = false;
                 }
             }
@@ -91,13 +100,20 @@ fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> Typed
                 if function.is_empty() {
                     return best;
                 }
-                // Back off every guess about the function this variable lives in.
-                if let Some(params) = seeds.params.get(function) {
-                    for i in 0..params.len() {
-                        demoted_params.insert((function.to_string(), i));
+                // Back off the guesses about the function this variable lives in: first
+                // only its integer guesses, then all of them.
+                let params = seeds.params.get(function).cloned().unwrap_or_default();
+                let seeded_int = params.contains(&XeType::Int)
+                    || seeds.returns.get(function) == Some(&XeType::Int);
+                for (i, seeded) in params.iter().enumerate() {
+                    if !seeded_int || *seeded == XeType::Int {
+                        demoted.fail_param(function, i, seeded);
                     }
                 }
-                failed_returns.insert(function.to_string());
+                let returned = seeds.returns.get(function).cloned().unwrap_or(XeType::Unknown);
+                if !seeded_int || returned == XeType::Int {
+                    demoted.fail_return(function, &returned);
+                }
                 consistent = false;
             }
         }
@@ -111,11 +127,45 @@ fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> Typed
     best
 }
 
-fn seeds_from(
-    report: &Report,
-    demoted_params: &HashSet<(String, usize)>,
-    failed_returns: &HashSet<String>,
-) -> Seeds {
+/// Guesses that failed: an `Int` guess falls back to `Number`, any other guess to dynamic.
+#[derive(Default)]
+struct Demoted {
+    int_params: HashSet<(String, usize)>,
+    params: HashSet<(String, usize)>,
+    int_returns: HashSet<String>,
+    returns: HashSet<String>,
+}
+
+impl Demoted {
+    fn fail_param(&mut self, function: &str, index: usize, seeded: &XeType) {
+        let key = (function.to_string(), index);
+        if *seeded == XeType::Int {
+            self.int_params.insert(key);
+        } else {
+            self.params.insert(key);
+        }
+    }
+
+    fn fail_return(&mut self, function: &str, seeded: &XeType) {
+        if *seeded == XeType::Int {
+            self.int_returns.insert(function.to_string());
+        } else {
+            self.returns.insert(function.to_string());
+        }
+    }
+
+    /// The native type to guess for a value of type `ty`, given past failures.
+    fn allowed(&self, ty: &XeType, int_failed: bool, failed: bool) -> XeType {
+        match ty {
+            XeType::Int if !int_failed => XeType::Int,
+            XeType::Int | XeType::Number if !failed => XeType::Number,
+            ty if ty.is_scalar() && !failed => ty.clone(),
+            _ => XeType::Unknown,
+        }
+    }
+}
+
+fn seeds_from(report: &Report, demoted: &Demoted) -> Seeds {
     let mut seeds = Seeds::default();
 
     for (function, sites) in &report.call_sites {
@@ -127,13 +177,18 @@ fn seeds_from(
         };
         let params: Vec<XeType> = (0..first.len())
             .map(|i| {
-                let ty = &first[i];
-                let agreed = sites.iter().all(|site| site.get(i) == Some(ty));
-                if agreed && ty.is_scalar() && !demoted_params.contains(&(function.clone(), i)) {
-                    ty.clone()
+                let types: Vec<&XeType> = sites.iter().filter_map(|site| site.get(i)).collect();
+                let agreed = if types.iter().all(|ty| ty.is_number()) {
+                    // Guess `Int` when any call passes an integer: the other calls may pass
+                    // integers too once this guess makes their arguments `Int`.
+                    if types.contains(&&XeType::Int) { XeType::Int } else { XeType::Number }
+                } else if types.iter().all(|ty| *ty == &first[i]) {
+                    first[i].clone()
                 } else {
                     XeType::Unknown
-                }
+                };
+                let key = (function.clone(), i);
+                demoted.allowed(&agreed, demoted.int_params.contains(&key), demoted.params.contains(&key))
             })
             .collect();
         if params.iter().any(|ty| *ty != XeType::Unknown) {
@@ -142,13 +197,18 @@ fn seeds_from(
     }
 
     for (function, inferred) in &report.returns {
-        if failed_returns.contains(function) {
-            continue;
-        }
-        if inferred.is_scalar() {
-            seeds.returns.insert(function.clone(), inferred.clone());
+        let int_failed = demoted.int_returns.contains(function);
+        let failed = demoted.returns.contains(function);
+        let guess = if inferred.is_scalar() {
+            inferred.clone()
         } else if let Some(optimistic) = report.optimistic_returns.get(function) {
-            seeds.returns.insert(function.clone(), optimistic.clone());
+            optimistic.clone()
+        } else {
+            continue;
+        };
+        let guess = demoted.allowed(&guess, int_failed, failed);
+        if guess != XeType::Unknown {
+            seeds.returns.insert(function.clone(), guess);
         }
     }
 
@@ -1023,7 +1083,8 @@ impl SemanticAnalyzer {
 
         match self.find_variable(name) {
             Some((location, info)) if info.declared => {
-                let checked = value.ty.is_dynamic() && info.ty.is_scalar();
+                let checked = (value.ty.is_dynamic() && info.ty.is_scalar())
+                    || (info.ty == XeType::Int && value.ty == XeType::Number);
                 let coerced = self.coerce(value, &info.ty).map_err(|got| {
                     XeError::new(
                         XeErrorKind::TypeMismatch {
@@ -1048,6 +1109,7 @@ impl SemanticAnalyzer {
             }
             Some((VarLocation::Global, _)) => {
                 // First assignment of a known module-level variable.
+                let value = self.widen_int(value);
                 let global = self.globals.get_mut(name).expect("found above");
                 global.ty = value.ty.clone();
                 global.declared = true;
@@ -1059,6 +1121,7 @@ impl SemanticAnalyzer {
             }
             Some((VarLocation::Local(_), _)) => unreachable!("locals are always declared"),
             None => {
+                let value = self.widen_int(value);
                 let info = SymbolInfo {
                     ty: value.ty.clone(),
                     defined_at: span.clone(),
@@ -1097,7 +1160,13 @@ impl SemanticAnalyzer {
     fn analyze_expression(&mut self, expr: &Expression) -> XeResult<TypedExpression> {
         let span = expr.span.clone();
         let (kind, ty) = match &expr.kind {
-            ExpressionKind::Number(n) => (TypedExpressionKind::Number(*n), XeType::Number),
+            ExpressionKind::Number(n) => {
+                let ty = match n {
+                    NumberLiteral::Int(_) => XeType::Int,
+                    NumberLiteral::Float(_) => XeType::Number,
+                };
+                (TypedExpressionKind::Number(*n), ty)
+            }
             ExpressionKind::String(s) => (TypedExpressionKind::String(s.clone()), XeType::Text),
             ExpressionKind::Boolean(b) => (TypedExpressionKind::Boolean(*b), XeType::Boolean),
             ExpressionKind::None => (TypedExpressionKind::None, XeType::Unknown),
@@ -1151,15 +1220,16 @@ impl SemanticAnalyzer {
                 let o = self.analyze_expression(operand)?;
                 match op {
                     UnaryOperator::Negate => {
+                        let ty = if o.ty == XeType::Int { XeType::Int } else { XeType::Number };
                         let o = self
-                            .coerce(o, &XeType::Number)
+                            .coerce(o, &ty)
                             .map_err(|got| type_mismatch("number", got, &span))?;
                         (
                             TypedExpressionKind::UnaryOp {
                                 op: *op,
                                 operand: Box::new(o),
                             },
-                            XeType::Number,
+                            ty,
                         )
                     }
                     UnaryOperator::Not => (
@@ -1488,7 +1558,7 @@ impl SemanticAnalyzer {
         r: TypedExpression,
         span: &Span,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
-        use XeType::{Boolean, List, Number, Text, Unknown};
+        use XeType::{Boolean, Int, List, Number, Text, Unknown};
         let mismatch = |l: &XeType, r: &XeType| {
             Err(XeError::new(
                 XeErrorKind::InvalidOperation(format!(
@@ -1508,7 +1578,14 @@ impl SemanticAnalyzer {
 
         Ok(match op {
             BinaryOperator::Add => match (&l.ty, &r.ty) {
-                (Number, Number) => (node(l, r), Number),
+                (Int, Int) => (node(l, r), Int),
+                (Number | Int, Number | Int) => (
+                    node(
+                        self.coerce(l, &Number).unwrap_or_else(|_| unreachable!()),
+                        self.coerce(r, &Number).unwrap_or_else(|_| unreachable!()),
+                    ),
+                    Number,
+                ),
                 (Text, Text) => (node(l, r), Text),
                 // Text joined with any other value converts that value to text.
                 (Text, _) | (_, Text) => (
@@ -1516,12 +1593,28 @@ impl SemanticAnalyzer {
                     Text,
                 ),
                 (List, List) => (node(l, r), List),
-                (Unknown, Number | List | Unknown) | (Number | List, Unknown) => (
+                (Unknown, Number | Int | List | Unknown) | (Number | Int | List, Unknown) => (
                     node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)),
                     Unknown,
                 ),
                 (lt, rt) => return mismatch(lt, rt),
             },
+            BinaryOperator::Multiply
+                if matches!(
+                    (&l.ty, &r.ty),
+                    (List | Text, Number | Int | Unknown)
+                        | (Number | Int | Unknown, List | Text)
+                        | (Unknown, Number | Int | Unknown)
+                        | (Number | Int, Unknown)
+                ) =>
+            {
+                let ty = match (&l.ty, &r.ty) {
+                    (List, _) | (_, List) => List,
+                    (Text, _) | (_, Text) => Text,
+                    _ => Unknown,
+                };
+                (node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)), ty)
+            }
             BinaryOperator::Subtract
             | BinaryOperator::Multiply
             | BinaryOperator::Divide
@@ -1531,25 +1624,40 @@ impl SemanticAnalyzer {
                 if !l.ty.is_compatible(&Number) || !r.ty.is_compatible(&Number) {
                     return mismatch(&l.ty, &r.ty);
                 }
-                let l = self.coerce(l, &Number).unwrap_or_else(|_| unreachable!());
-                let r = self.coerce(r, &Number).unwrap_or_else(|_| unreachable!());
-                (node(l, r), Number)
+                // `/` and `**` can turn integers into floats, so only they leave `Int`.
+                let stays_int = !matches!(op, BinaryOperator::Divide | BinaryOperator::Power);
+                if stays_int && l.ty == Int && r.ty == Int {
+                    (node(l, r), Int)
+                } else {
+                    let l = self.coerce(l, &Number).unwrap_or_else(|_| unreachable!());
+                    let r = self.coerce(r, &Number).unwrap_or_else(|_| unreachable!());
+                    (node(l, r), Number)
+                }
             }
             BinaryOperator::Less
             | BinaryOperator::Greater
             | BinaryOperator::LessEqual
             | BinaryOperator::GreaterEqual => {
                 let target = match (&l.ty, &r.ty) {
-                    (Number, Number | Unknown) | (Unknown, Number) => Number,
+                    (Int, Int) => Int,
+                    (Number | Int, Number | Int | Unknown) | (Unknown, Number | Int) => Number,
                     (Text, Text | Unknown) | (Unknown, Text) => Text,
-                    (Unknown, Unknown) => Unknown,
+                    (Unknown | List, Unknown | List) => Unknown,
                     (lt, rt) => return mismatch(lt, rt),
                 };
                 let l = self.coerce(l, &target).unwrap_or_else(|_| unreachable!());
                 let r = self.coerce(r, &target).unwrap_or_else(|_| unreachable!());
                 (node(l, r), Boolean)
             }
-            BinaryOperator::Equal | BinaryOperator::NotEqual => (node(l, r), Boolean),
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                if l.ty.is_number() && r.ty.is_number() && l.ty != r.ty {
+                    let l = self.coerce(l, &Number).unwrap_or_else(|_| unreachable!());
+                    let r = self.coerce(r, &Number).unwrap_or_else(|_| unreachable!());
+                    (node(l, r), Boolean)
+                } else {
+                    (node(l, r), Boolean)
+                }
+            }
             BinaryOperator::In | BinaryOperator::NotIn => {
                 if !matches!(r.ty, List | Text | XeType::Map | XeType::Struct(_) | Unknown) {
                     return mismatch(&l.ty, &r.ty);
@@ -1709,12 +1817,23 @@ impl SemanticAnalyzer {
         args: &[Expression],
         span: &Span,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
-        let (positional, keywords) = split_arguments(args);
+        let (positional, mut keywords) = split_arguments(args);
+        let sort_key = match keywords.first() {
+            Some((keyword, value, _)) if builtin.takes_key() && keyword.as_str() == "key" => {
+                let value = *value;
+                keywords.remove(0);
+                Some(value)
+            }
+            _ => None,
+        };
         if let Some((keyword, _, keyword_span)) = keywords.first() {
+            let message = if builtin.takes_key() {
+                format!("{name}() accepts only one keyword argument, 'key' (got '{keyword}')")
+            } else {
+                format!("built-in function '{name}' does not accept keyword arguments (got '{keyword}')")
+            };
             return Err(XeError::new(
-                XeErrorKind::InvalidOperation(format!(
-                    "built-in function '{name}' does not accept keyword arguments (got '{keyword}')"
-                )),
+                XeErrorKind::InvalidOperation(message),
                 Some((*keyword_span).clone()),
             ));
         }
@@ -1757,6 +1876,18 @@ impl SemanticAnalyzer {
             };
             typed_args.push(typed);
         }
+        if let Some(key) = sort_key {
+            let typed = self.analyze_expression(key)?;
+            if !typed.ty.is_compatible(&XeType::Function) {
+                return Err(type_mismatch(&XeType::Function.name(), typed.ty, &key.span));
+            }
+            typed_args.push(self.coerce_to_dynamic(typed));
+        }
+        let builtin = match (builtin, sort_key) {
+            (Builtin::Min, Some(_)) => Builtin::MinBy,
+            (Builtin::Max, Some(_)) => Builtin::MaxBy,
+            _ => builtin,
+        };
 
         let return_type = match builtin {
             Builtin::Convert => {
@@ -1779,7 +1910,7 @@ impl SemanticAnalyzer {
                 }
             }
             Builtin::Min | Builtin::Max
-                if original_types.len() >= 2 && original_types.iter().all(|t| *t == XeType::Number) =>
+                if original_types.len() >= 2 && original_types.iter().all(XeType::is_number) =>
             {
                 XeType::Number
             }
@@ -1885,6 +2016,15 @@ impl SemanticAnalyzer {
         }
     }
 
+    /// Variables holding an integer are typed `Number`, so they can later hold any number.
+    fn widen_int(&self, value: TypedExpression) -> TypedExpression {
+        if value.ty == XeType::Int {
+            self.unwrap_to(value, XeType::Number)
+        } else {
+            value
+        }
+    }
+
     fn coerce_to_dynamic(&self, value: TypedExpression) -> TypedExpression {
         if value.ty.is_dynamic() {
             value
@@ -1969,11 +2109,13 @@ fn infer_return_type(info: &ReturnInfo, always_returns: bool) -> XeType {
     let Some(first) = info.value_types.first() else {
         return XeType::Void;
     };
-    let all_same = info.value_types.iter().all(|ty| ty == first);
-    if info.has_bare_return || !always_returns || !all_same {
-        XeType::Unknown
-    } else {
-        first.clone()
+    let joined = info
+        .value_types
+        .iter()
+        .try_fold(first.clone(), |joined, ty| joined.join(ty));
+    match joined {
+        Some(ty) if !info.has_bare_return && always_returns => ty,
+        _ => XeType::Unknown,
     }
 }
 
@@ -1984,8 +2126,9 @@ fn optimistic_return_type(info: &ReturnInfo, always_returns: bool) -> Option<XeT
         return None;
     }
     let mut native = info.value_types.iter().filter(|ty| **ty != XeType::Unknown);
-    let first = native.next()?;
-    (first.is_scalar() && native.all(|ty| ty == first)).then(|| first.clone())
+    let first = native.next()?.clone();
+    let joined = native.try_fold(first, |joined, ty| joined.join(ty))?;
+    joined.is_scalar().then_some(joined)
 }
 
 fn check_unique_names(names: &[String], span: &Span) -> XeResult<()> {

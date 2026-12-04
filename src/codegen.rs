@@ -336,6 +336,8 @@ impl CodeGenerator {
                     Builtin::Min => "xe_builtin_min(__xe_args)",
                     Builtin::Max => "xe_builtin_max(__xe_args)",
                     Builtin::Zip => "xe_builtin_zip(__xe_args)",
+                    Builtin::Gcd => "XeValue::from(xe_builtin_gcd(__xe_args))",
+                    Builtin::Lcm => "XeValue::from(xe_builtin_lcm(__xe_args))",
                     _ => "",
                 };
                 if call.is_empty() {
@@ -728,8 +730,8 @@ impl CodeGenerator {
                     .map(|arg| self.expr_as(arg, &XeType::Number))
                     .collect::<Vec<_>>();
                 let (start, stop, step) = match args.as_slice() {
-                    [stop] => ("0.0".to_string(), stop.clone(), "1.0".to_string()),
-                    [start, stop] => (start.clone(), stop.clone(), "1.0".to_string()),
+                    [stop] => ("XeNum::Int(0)".to_string(), stop.clone(), "XeNum::Int(1)".to_string()),
+                    [start, stop] => (start.clone(), stop.clone(), "XeNum::Int(1)".to_string()),
                     [start, stop, step] => (start.clone(), stop.clone(), step.clone()),
                     _ => unreachable!("range() takes 1 to 3 arguments"),
                 };
@@ -841,7 +843,7 @@ impl CodeGenerator {
             let code = self.assign_code(name, &message);
             self.scopes.pop();
             // `l___xe_message` is the local-name form of the message binding.
-            self.line(&format!("    let {} = __xe_message;", local_name("__xe_message")));
+            self.line(&format!("    let {} = XeStr::from(__xe_message);", local_name("__xe_message")));
             self.line(&format!("    {code}"));
         }
         self.generate_block(handler);
@@ -884,8 +886,9 @@ impl CodeGenerator {
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
         match &expr.kind {
-            TypedExpressionKind::Number(n) => format!("{n:?}f64"),
-            TypedExpressionKind::String(s) => format!("{s:?}.to_string()"),
+            TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("{n}i64"),
+            TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
+            TypedExpressionKind::String(s) => format!("XeStr::from({s:?})"),
             TypedExpressionKind::Boolean(b) => b.to_string(),
             TypedExpressionKind::None => "XeValue::None".to_string(),
             TypedExpressionKind::List(elements) => {
@@ -927,6 +930,9 @@ impl CodeGenerator {
             }
             TypedExpressionKind::BinaryOp { left, op, right } => self.binary_op(expr, left, *op, right),
             TypedExpressionKind::UnaryOp { op, operand } => match op {
+                UnaryOperator::Negate if operand.ty == XeType::Int => {
+                    format!("xe_int_neg({})", self.expr(operand))
+                }
                 UnaryOperator::Negate => format!("(-{})", self.expr_as(operand, &XeType::Number)),
                 UnaryOperator::Not => format!("(!{})", self.expr_as(operand, &XeType::Boolean)),
             },
@@ -1066,7 +1072,8 @@ impl CodeGenerator {
                 let code = self.expr(inner);
                 match &inner.ty {
                     XeType::Boolean => code,
-                    XeType::Number => format!("({code} != 0.0)"),
+                    XeType::Number => format!("({code}).truthy()"),
+                    XeType::Int => format!("({code} != 0)"),
                     XeType::Void => format!("{{ {code}; false }}"),
                     _ => format!("xe_truthy(&{code})"),
                 }
@@ -1181,6 +1188,24 @@ impl CodeGenerator {
         use XeType::{Boolean, Number, Text, Unknown};
         let both = |ty: &XeType| left.ty == *ty && right.ty == *ty;
         let symbol = op.symbol();
+        let logical = matches!(
+            op,
+            BinaryOperator::In | BinaryOperator::NotIn | BinaryOperator::And | BinaryOperator::Or
+        );
+        if both(&XeType::Int) && !logical {
+            let l = self.expr(left);
+            let r = self.expr(right);
+            return match op {
+                BinaryOperator::Add => format!("xe_int_add({l}, {r})"),
+                BinaryOperator::Subtract => format!("xe_int_sub({l}, {r})"),
+                BinaryOperator::Multiply => format!("xe_int_mul({l}, {r})"),
+                BinaryOperator::FloorDivide => format!("xe_int_floor_div({l}, {r})"),
+                BinaryOperator::Modulo => format!("xe_int_mod({l}, {r})"),
+                BinaryOperator::Divide => format!("xe_div(XeNum::Int({l}), XeNum::Int({r}))"),
+                BinaryOperator::Power => format!("xe_pow(XeNum::Int({l}), XeNum::Int({r}))"),
+                _ => format!("({l} {symbol} {r})"),
+            };
+        }
         match op {
             BinaryOperator::Add if both(&Text) => self.with_operands(
                 &[(left, Text, Pass::Owned), (right, Text, Pass::RefOrStr)],
@@ -1190,6 +1215,13 @@ impl CodeGenerator {
                 let code = self.with_operands(
                     &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
                     |_, r| format!("xe_add({}, {})", r[0], r[1]),
+                );
+                convert(&code, &Unknown, &expr.ty)
+            }
+            BinaryOperator::Multiply if !both(&Number) => {
+                let code = self.with_operands(
+                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
+                    |_, r| format!("xe_mul({}, {})", r[0], r[1]),
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
@@ -1270,7 +1302,14 @@ impl CodeGenerator {
         let generic = builtin.module().is_some();
         let by_reference = |i: usize| match builtin {
             _ if generic => signature.max_args.is_some() && !signature.param_type(i).is_scalar_copy(),
-            Builtin::Print | Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Exit => false,
+            Builtin::Print
+            | Builtin::Min
+            | Builtin::Max
+            | Builtin::Zip
+            | Builtin::Gcd
+            | Builtin::Lcm
+            | Builtin::Exit => false,
+            Builtin::MinBy | Builtin::MaxBy => i + 1 == args.len(),
             Builtin::Append | Builtin::Insert | Builtin::Pop | Builtin::Enumerate => i == 0,
             Builtin::Range
             | Builtin::Abs
@@ -1290,18 +1329,33 @@ impl CodeGenerator {
                 (arg, arg.ty.clone(), pass)
             })
             .collect();
+        let returns_text = builtin_result_type(builtin, &signature.return_type) == XeType::Text;
         self.with_operands(&operands, |_, a| {
             let optional = |i: usize| match a.get(i) {
                 Some(code) => format!("Some({code})"),
                 None => "None".to_string(),
             };
             let name = builtin.name();
-            match builtin {
+            let call = match builtin {
                 Builtin::Print => format!("xe_builtin_print(vec![{}])", a.join(", ")),
-                Builtin::Min | Builtin::Max | Builtin::Zip => {
+                Builtin::Min | Builtin::Max | Builtin::Zip | Builtin::Gcd | Builtin::Lcm => {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
+                Builtin::Get => match a.get(2) {
+                    Some(default) => format!("xe_builtin_get(&{}, &{}, Some(&{default}))", a[0], a[1]),
+                    None => format!("xe_builtin_get(&{}, &{}, None)", a[0], a[1]),
+                },
+                Builtin::Sort if a.len() == 2 => format!("xe_builtin_sort_by(&{}, &{})", a[0], a[1]),
+                Builtin::Sorted if a.len() == 2 => format!("xe_builtin_sorted_by(&{}, &{})", a[0], a[1]),
+                Builtin::MinBy | Builtin::MaxBy => {
+                    let (key, items) = a.split_last().expect("min/max with a key has a key");
+                    format!("xe_builtin_{}(vec![{}], &{})", name, items.join(", "), key)
+                }
+                Builtin::Set => match a.first() {
+                    Some(items) => format!("xe_builtin_set(Some(&{items}))"),
+                    None => "xe_builtin_set(None)".to_string(),
+                },
                 Builtin::Enumerate => format!("xe_builtin_enumerate(&{}, {})", a[0], optional(1)),
                 Builtin::Input => match a.first() {
                     Some(prompt) => format!("xe_builtin_input(&{prompt})"),
@@ -1313,8 +1367,12 @@ impl CodeGenerator {
                 | Builtin::Values
                 | Builtin::Sum
                 | Builtin::Sort
+                | Builtin::Sorted
+                | Builtin::HeapPop
                 | Builtin::Reverse
                 | Builtin::Copy
+                | Builtin::Any
+                | Builtin::All
                 | Builtin::Upper
                 | Builtin::Lower
                 | Builtin::Trim
@@ -1329,6 +1387,11 @@ impl CodeGenerator {
                 | Builtin::StartsWith
                 | Builtin::EndsWith
                 | Builtin::Find
+                | Builtin::Add
+                | Builtin::HeapPush
+                | Builtin::Union
+                | Builtin::Intersection
+                | Builtin::Difference
                 | Builtin::WriteFile
                 | Builtin::AppendFile => format!("xe_builtin_{}(&{}, &{})", name, a[0], a[1]),
                 Builtin::Replace => format!("xe_builtin_replace(&{}, &{}, &{})", a[0], a[1], a[2]),
@@ -1342,8 +1405,8 @@ impl CodeGenerator {
                     None => format!("xe_builtin_split(&{}, None)", a[0]),
                 },
                 Builtin::Range => match a {
-                    [stop] => format!("xe_builtin_range(0.0, {stop}, 1.0)"),
-                    [start, stop] => format!("xe_builtin_range({start}, {stop}, 1.0)"),
+                    [stop] => format!("xe_builtin_range(XeNum::Int(0), {stop}, XeNum::Int(1))"),
+                    [start, stop] => format!("xe_builtin_range({start}, {stop}, XeNum::Int(1))"),
                     [start, stop, step] => format!("xe_builtin_range({start}, {stop}, {step})"),
                     _ => unreachable!("range() takes 1 to 3 arguments"),
                 },
@@ -1378,7 +1441,8 @@ impl CodeGenerator {
                         .collect();
                     format!("xe_builtin_{}({})", name, passed.join(", "))
                 }
-            }
+            };
+            if returns_text { format!("XeStr::from({call})") } else { call }
         })
     }
 
@@ -1492,12 +1556,17 @@ fn convert(code: &str, from: &XeType, to: &XeType) -> String {
         (true, true) => code.to_string(),
         (false, true) => format!("XeValue::from({code})"),
         (true, false) => match to {
-            XeType::Number => format!("({code}).as_f64()"),
+            XeType::Number => format!("({code}).as_num()"),
+            XeType::Int => format!("({code}).as_int()"),
             XeType::Boolean => format!("({code}).as_bool()"),
             XeType::Text => format!("({code}).as_string()"),
             _ => unreachable!("only scalars are native"),
         },
-        (false, false) => convert(&format!("XeValue::from({code})"), &XeType::Unknown, to),
+        (false, false) => match (from, to) {
+            (XeType::Int, XeType::Number) => format!("XeNum::Int({code})"),
+            (XeType::Number, XeType::Int) => format!("xe_num_to_int({code})"),
+            _ => convert(&format!("XeValue::from({code})"), &XeType::Unknown, to),
+        },
     }
 }
 
@@ -1510,9 +1579,10 @@ fn cached_function_value(name: &str, value: &str) -> String {
 
 fn default_value(ty: &XeType) -> &'static str {
     match ty {
-        XeType::Number => "0.0",
+        XeType::Number => "XeNum::Int(0)",
+        XeType::Int => "0i64",
         XeType::Boolean => "false",
-        XeType::Text => "String::new()",
+        XeType::Text => "XeStr::default()",
         XeType::Void => "()",
         _ => "XeValue::None",
     }

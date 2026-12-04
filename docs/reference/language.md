@@ -6,18 +6,39 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 
 | Type | Example | Notes |
 | --- | --- | --- |
-| `number` | `42`, `3.14` | 64-bit floating point |
+| `number` | `42`, `0xFF`, `3.14`, `1e5` | A 64-bit integer or a 64-bit float; see [Numbers](#numbers) |
 | `text` | `"hello"` | Immutable text; indexing and `length` count characters |
 | `boolean` | `true`, `false` | |
 | `none` | `none` | The absence of a value |
 | `list` | `[1, 2, 3]` | Ordered, mutable, zero-based; negative indexes count from the end |
-| `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text or booleans; keeps insertion order |
+| `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text, booleans or lists of these; keeps insertion order |
+| `set` | `set([1, 2])` | Each item once, keeps insertion order; items follow the map key rules |
 | `struct` | `Point(1, 2)` | User-defined records with named fields |
 | `function` | `double`, `lambda x: x * 2` | Functions are values |
 
+### Numbers
+
+A number is either a 64-bit integer or a 64-bit float, and `type()` calls both
+`"number"`.
+
+- A literal without `.` or an exponent is an integer: `42`, `-7`, `1_000_000`, `0xFF`,
+  `0o17`, `0b101`. A literal with one is a float: `3.14`, `2.0`, `1e5`, `2.5e-3`.
+  Underscores may separate digits.
+- Integer math is exact: `2 ** 53 + 1` is `9007199254740993`. A result that does not
+  fit in 64 bits is a runtime error, and an integer literal that does not fit is a
+  compile error.
+  Use a float for approximate math with huge numbers: `2.0 ** 100`.
+- `+`, `-`, `*`, `//`, `%` and `**` on integers give integers (a negative exponent gives
+  a float). `/` gives an integer when the division is exact (`10 / 5` is `2`) and a float
+  otherwise (`7 / 2` is `3.5`). Anything involving a float gives a float.
+- `length`, `count`, `find`, `ord`, `parse_int`, `range`, `floor`, `ceil` and `round(x)`
+  give integers; `round(x, digits)`, `sqrt`, `time`, `clock` and `random` give floats.
+- A whole float and the equal integer are the same map key: `m[3]` and `m[3.0]` are one
+  entry.
+
 ### Shared values
 
-Lists, maps, structs and functions are **shared references**, as in Python. Assigning
+Lists, maps, sets, structs and functions are **shared references**, as in Python. Assigning
 one or passing it to a function does not copy it:
 
 ```xe
@@ -35,7 +56,7 @@ Use `copy(value)` for a shallow copy.
 ### Types and performance
 
 XE infers types. Numbers, text and booleans whose types are known are compiled to
-native Rust values (`f64`, `String`, `bool`), including function parameters and return
+native Rust values (`i64` for integers, `String`, `bool`), including function parameters and return
 values when every call agrees on the type. Values whose type can vary are stored
 dynamically and checked at runtime.
 
@@ -60,10 +81,11 @@ assigned.
 As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
 - `+` adds numbers, joins text, and concatenates lists. Text joined with any other value converts that value to text.
-- `/` is floating-point division; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
-- `<`, `>`, `<=`, `>=` compare two numbers or two texts (alphabetically).
-- `==` compares values deeply; numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
-- `in` checks list membership, substrings in text, and keys in maps and structs.
+- `*` multiplies numbers, and repeats a list or text: `[0] * 3` is `[0, 0, 0]` and `"ab" * 2` is `"abab"`. The count must be a whole number from 0 up. A repeated list holds the same items, so `[[0] * w] * h` makes `h` references to one row; build a grid with `[[0] * w for y in range(h)]`.
+- `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
+- `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
+- `==` compares values deeply. Integers compare exactly; when a float is involved, numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
+- `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
 - `a if condition else b` evaluates `condition` and then only one of `a` and `b`.
 
@@ -131,7 +153,7 @@ access outside it is a runtime error.
 
 - `if` / `elif` / `else`
 - `while condition:`
-- `for name in iterable:` over lists, text (characters), maps (keys) and structs (field names)
+- `for name in iterable:` over lists, text (characters), maps (keys), sets and structs (field names)
 - `for a, b in iterable:` unpacks each item, e.g. `for key, value in items(m):`
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
@@ -298,17 +320,24 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | --- | --- |
 | `print(...)` | Print values separated by spaces |
 | `input(prompt)` | Read a line of text (surrounding whitespace removed) |
-| `length(value)` | Characters in text, items in a list, entries in a map |
+| `length(value)` | Characters in text, items in a list or set, entries in a map |
 | `type(value)` | Type name as text: `"number"`, `"list"`, ... |
 | `convert(value, "number" \| "text" \| "boolean")` | Convert between types |
 | `range(stop)`, `range(start, stop, step)` | List of numbers |
 | `append(list, item)` | Add to the end; returns the list |
 | `insert(list, index, item)` | Insert before `index` |
-| `pop(list)`, `pop(list, index)` | Remove and return an item |
-| `remove(map, key)` / `remove(list, value)` | Remove a key, or the first matching value |
-| `sort(list)`, `reverse(list)` | Sort or reverse in place; return the list |
-| `copy(value)` | Shallow copy of a list, map or struct |
+| `pop(list)`, `pop(list, index)` | Remove and return an item; removing from either end takes constant time |
+| `remove(map, key)` / `remove(set, item)` / `remove(list, value)` | Remove a key or item, or the first matching value |
+| `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
+| `sorted(items)`, `sorted(items, key = f)` | A new sorted list of the items of a list, set, text or map (its keys) |
+| `reverse(list)` | Reverse in place; return the list |
+| `heap_push(list, item)`, `heap_pop(list)` | Use a list as a min-heap: add an item, or remove and return the smallest |
+| `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
+| `get(map, key)`, `get(map, key, default)` | The value for `key`, or `default` (`none` if not given) when it is missing |
+| `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set |
+| `add(set, item)` | Add an item; `true` when it was not already there |
+| `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | A new set from two sets, lists or texts |
 | `items(map)` | `[key, value]` pairs of a map or struct |
 | `enumerate(items)`, `enumerate(items, start)` | `[index, item]` pairs |
 | `zip(a, b, ...)` | Lists of items at the same position, up to the shortest input |
@@ -317,7 +346,9 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `upper`, `lower`, `trim`, `replace(text, old, new)` | Text transforms |
 | `starts_with`, `ends_with`, `find(text, part)` | Text search (`find` returns -1 if absent) |
 | `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)` | Math (`round` rounds halves away from zero) |
-| `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values or one list |
+| `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values, or one list, set, text or map; `key = f` compares by `f(item)` and returns the first best item |
+| `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
+| `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
 | `random()` | Pseudo-random number in [0, 1) |
 | `args()` | Command-line arguments as a list of text |
 | `exit()`, `exit(code)` | Stop the program |

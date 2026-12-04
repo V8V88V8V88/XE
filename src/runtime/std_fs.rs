@@ -20,12 +20,14 @@ fn xe_fs_bytes(name: &str, value: &XeValue) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         match item {
-            XeValue::Number(n) if n.fract() == 0.0 && *n >= 0.0 && *n <= 255.0 => bytes.push(*n as u8),
+            XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
+                bytes.push(n.as_whole().unwrap() as u8)
+            }
             XeValue::Number(n) => xe_runtime_error(&format!(
                 "{}() needs whole numbers from 0 to 255, but item {} is {}",
                 name,
                 index,
-                xe_format_number(*n)
+                n
             )),
             other => xe_runtime_error(&format!(
                 "{}() needs whole numbers from 0 to 255, but item {} is {} ({})",
@@ -45,12 +47,12 @@ fn xe_fs_metadata(action: &str, path: &str) -> std::fs::Metadata {
 
 fn xe_builtin_read_lines(path: &str) -> XeValue {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| xe_fs_fail("read file", path, e));
-    xe_list(text.lines().map(|line| XeValue::Text(line.to_string())).collect())
+    xe_list(text.lines().map(|line| XeValue::from(line.to_string())).collect())
 }
 
 fn xe_builtin_read_bytes(path: &str) -> XeValue {
     let bytes = std::fs::read(path).unwrap_or_else(|e| xe_fs_fail("read file", path, e));
-    xe_list(bytes.into_iter().map(|b| XeValue::Number(b as f64)).collect())
+    xe_list(bytes.into_iter().map(|b| XeValue::Number(XeNum::from(b))).collect())
 }
 
 fn xe_builtin_write_bytes(path: &str, bytes: &XeValue) {
@@ -82,7 +84,7 @@ fn xe_builtin_list_dir(path: &str) -> XeValue {
         }
     }
     names.sort();
-    xe_list(names.into_iter().map(XeValue::Text).collect())
+    xe_list(names.into_iter().map(XeValue::from).collect())
 }
 
 fn xe_builtin_make_dir(path: &str) {
@@ -128,17 +130,17 @@ fn xe_builtin_is_dir(path: &str) -> bool {
     std::path::Path::new(path).is_dir()
 }
 
-fn xe_builtin_file_size(path: &str) -> f64 {
-    xe_fs_metadata("get the size of", path).len() as f64
+fn xe_builtin_file_size(path: &str) -> XeNum {
+    XeNum::Int(i64::try_from(xe_fs_metadata("get the size of", path).len()).unwrap_or(i64::MAX))
 }
 
-fn xe_builtin_file_modified(path: &str) -> f64 {
+fn xe_builtin_file_modified(path: &str) -> XeNum {
     let action = "get the modification time of";
     let time = xe_fs_metadata(action, path).modified().unwrap_or_else(|e| xe_fs_fail(action, path, e));
-    match time.duration_since(std::time::UNIX_EPOCH) {
+    XeNum::Float(match time.duration_since(std::time::UNIX_EPOCH) {
         Ok(after) => after.as_secs_f64(),
         Err(before) => -before.duration().as_secs_f64(),
-    }
+    })
 }
 
 fn xe_builtin_path_join(parts: Vec<XeValue>) -> String {

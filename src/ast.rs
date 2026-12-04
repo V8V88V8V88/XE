@@ -2,9 +2,20 @@ use std::fmt;
 use crate::builtins::Builtin;
 use crate::error::Span;
 
+/// A number literal: whole numbers without `.` or an exponent are 64-bit integers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NumberLiteral {
+    Int(i64),
+    Float(f64),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum XeType {
+    /// Any number: an integer or a float (`XeNum` at runtime).
     Number,
+    /// A number known to be an integer, compiled to a native `i64`. Shown to users as
+    /// "number"; it is a refinement of `Number`.
+    Int,
     Text,
     Boolean,
     /// Lists, maps, structs and functions are shared references to dynamic values.
@@ -20,7 +31,24 @@ impl XeType {
     pub fn is_compatible(&self, other: &XeType) -> bool {
         match (self, other) {
             (XeType::Unknown, _) | (_, XeType::Unknown) => true,
+            (XeType::Int, XeType::Number) | (XeType::Number, XeType::Int) => true,
             _ => self == other,
+        }
+    }
+
+    pub fn is_number(&self) -> bool {
+        matches!(self, XeType::Number | XeType::Int)
+    }
+
+    /// The type of a value that may come from either of two places: `Int` and `Number`
+    /// join to `Number`; other different types have no join.
+    pub fn join(&self, other: &XeType) -> Option<XeType> {
+        if self == other {
+            Some(self.clone())
+        } else if self.is_number() && other.is_number() {
+            Some(XeType::Number)
+        } else {
+            None
         }
     }
 
@@ -34,12 +62,12 @@ impl XeType {
 
     /// Numbers and booleans are passed to the runtime by value.
     pub fn is_scalar_copy(&self) -> bool {
-        matches!(self, XeType::Number | XeType::Boolean)
+        matches!(self, XeType::Number | XeType::Int | XeType::Boolean)
     }
 
     /// Number, text and boolean have native (unboxed) Rust representations.
     pub fn is_scalar(&self) -> bool {
-        matches!(self, XeType::Number | XeType::Text | XeType::Boolean)
+        matches!(self, XeType::Number | XeType::Int | XeType::Text | XeType::Boolean)
     }
 
     pub fn name(&self) -> String {
@@ -48,8 +76,9 @@ impl XeType {
 
     pub fn to_rust_type(&self) -> String {
         match self {
-            XeType::Number => "f64".to_string(),
-            XeType::Text => "String".to_string(),
+            XeType::Number => "XeNum".to_string(),
+            XeType::Int => "i64".to_string(),
+            XeType::Text => "XeStr".to_string(),
             XeType::Boolean => "bool".to_string(),
             XeType::Void => "()".to_string(),
             _ => "XeValue".to_string(),
@@ -60,7 +89,7 @@ impl XeType {
 impl fmt::Display for XeType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            XeType::Number => write!(f, "number"),
+            XeType::Number | XeType::Int => write!(f, "number"),
             XeType::Text => write!(f, "text"),
             XeType::Boolean => write!(f, "boolean"),
             XeType::List => write!(f, "list"),
@@ -184,7 +213,7 @@ pub struct Expression {
 #[derive(Debug, Clone)]
 pub enum ExpressionKind {
     // Literals
-    Number(f64),
+    Number(NumberLiteral),
     String(String),
     Boolean(bool),
     None,
@@ -459,7 +488,7 @@ pub struct TypedExpression {
 #[derive(Debug, Clone)]
 pub enum TypedExpressionKind {
     // Literals
-    Number(f64),
+    Number(NumberLiteral),
     String(String),
     Boolean(bool),
     None,

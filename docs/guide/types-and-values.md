@@ -1,12 +1,12 @@
 # Types and Values
 
-XE infers types. Numbers, text and booleans whose types are known are compiled to native Rust values (`f64`, `String`, `bool`); values whose type can vary are stored dynamically and checked at runtime.
+XE infers types. Numbers, text and booleans whose types are known are compiled to native Rust values (`i64` for integers, `String`, `bool`); values whose type can vary are stored dynamically and checked at runtime.
 
 ## Value kinds
 
 | Type | Example | Notes |
 | --- | --- | --- |
-| `number` | `42`, `3.14` | 64-bit floating point |
+| `number` | `42`, `3.14` | A 64-bit integer or a 64-bit float |
 | `text` | `"hello"` | Double-quoted; immutable |
 | `boolean` | `true`, `false` | |
 | `none` | `none` | The absence of a value |
@@ -24,6 +24,19 @@ print(type([1, 2, 3]))
 print(type({"a": 1}))
 print(type(none))
 ```
+
+## Numbers
+
+Whole numbers are exact 64-bit integers, and numbers with a decimal point or an exponent are floats:
+
+```xe
+print(2 ** 53 + 1)              # 9007199254740993, exactly
+print(7 // 2, -7 // 2, -7 % 3)  # 3 -4 2
+print(10 / 5, 7 / 2)            # 2 3.5
+print(1_000_000, 0xFF, 0b101, 1e3, 2.5e-3)
+```
+
+Integer math that goes past 64 bits stops with an error instead of losing digits. For approximate math with huge numbers, use a float: `2.0 ** 100`.
 
 ## Variables
 
@@ -47,7 +60,7 @@ print(-7 // 2, -7 % 3)               # -4 2
 
 Division and modulo by zero raise runtime errors instead of silently returning fallback values.
 
-Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `random()`.
+Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `random()`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`.
 
 ## Text
 
@@ -76,6 +89,8 @@ print(f"{name} scored {score + 1} points")
 ```
 
 Use <code v-pre>{{</code> and <code v-pre>}}</code> for literal braces.
+
+`*` repeats text: `"ab" * 3` is `"ababab"`.
 
 Text functions: `upper`, `lower`, `trim`, `replace(text, old, new)`, `split(text)`, `split(text, separator)`, `join(list, separator)`, `starts_with`, `ends_with`, `find(text, part)`. Text cannot be changed in place; these return new text.
 
@@ -117,7 +132,61 @@ print(99 in items)         # true
 print(items.sort())        # sorts in place: [5, 10, 30, 99]
 ```
 
+`sort()` also sorts lists of lists, item by item, and takes a `key` function to sort by:
+
+```xe
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sort(pairs))                          # [["a", 9], ["b", 3], ["c", 1]]
+print(sort(pairs, key = lambda p: p[1]))    # [["c", 1], ["b", 3], ["a", 9]]
+```
+
+`sorted()` returns a new sorted list and leaves the original alone. `min` and `max` also take a `key`:
+
+```xe
+words = ["pear", "fig", "banana"]
+print(sorted(words), words)                 # ["banana", "fig", "pear"] ["pear", "fig", "banana"]
+print(max(words, key = length))             # banana
+print(min(pairs, key = lambda p: p[1]))     # ["c", 1]
+```
+
+`*` repeats a list, which is handy for making a grid:
+
+```xe
+row = [0] * 4                             # [0, 0, 0, 0]
+grid = [[0] * 4 for y in range(3)]        # 3 separate rows
+```
+
+`[[0] * 4] * 3` would hold the same row three times, so changing one row would change them all.
+
+`any(list)` is `true` when some item is truthy, and `all(list)` when every item is (`all([])` is `true`):
+
+```xe
+print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))   # true false
+```
+
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
+
+### Queues and heaps
+
+A list works as a queue: `pop(list, 0)` and `insert(list, 0, item)` take constant time, so breadth-first search needs no special type:
+
+```xe
+queue = [start]
+while queue:
+    node = pop(queue, 0)
+    ...
+```
+
+`heap_push(list, item)` and `heap_pop(list)` use a list as a min-heap (priority queue), like Python's `heapq`. `heap_pop` removes and returns the smallest item, and `list[0]` is the smallest without removing it. Items are compared like `sort()` compares them, so `[distance, node]` pairs come out by distance:
+
+```xe
+queue = [[0, "start"]]
+heap_push(queue, [5, "b"])
+heap_push(queue, [2, "a"])
+print(heap_pop(queue), heap_pop(queue))   # [0, "start"] [2, "a"]
+```
+
+A sorted list is already a valid heap.
 
 ### Lists are shared
 
@@ -137,7 +206,7 @@ Use `copy(list)` when you need an independent copy. The same applies to maps and
 
 ## Maps
 
-Map keys can be numbers, text or booleans; `1` and `"1"` are different keys. Maps keep insertion order.
+Map keys can be numbers, text, booleans, or lists of these; `1` and `"1"` are different keys. Maps keep insertion order.
 
 ```xe
 user = {
@@ -156,6 +225,40 @@ remove(user, "admin")
 for key in user:
     print(key, user[key])
 ```
+
+`get(map, key, default)` reads a key, or gives `default` when the key is missing (`none` without a default). It makes counting short:
+
+```xe
+counts = {}
+for word in split("a b a"):
+    counts[word] = get(counts, word, 0) + 1
+print(counts)   # {"a": 2, "b": 1}
+```
+
+A list key is copied when it is stored, so changing the list afterwards does not change the key. This makes lists useful as positions on a grid:
+
+```xe
+grid = {}
+grid[[2, 3]] = "#"
+print(grid[[2, 3]], has_key(grid, [0, 0]))   # # false
+```
+
+## Sets
+
+A set holds each item once and keeps insertion order. Items follow the same rules as map keys.
+
+```xe
+seen = set()
+print(add(seen, [0, 0]))   # true: it was new
+print(add(seen, [0, 0]))   # false: it was already there
+print([0, 0] in seen, length(seen))
+
+letters = set("hello")     # {"h", "e", "l", "o"}
+remove(letters, "h")
+print(union(letters, ["x"]), intersection(letters, "low"), difference(letters, "l"))
+```
+
+`set()` also takes a list, a map (its keys) or another set. Loop over a set with `for item in seen`.
 
 ## Structs
 

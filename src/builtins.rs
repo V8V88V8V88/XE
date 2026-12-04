@@ -39,6 +39,11 @@ pub enum Builtin {
     Sort,
     Reverse,
     Copy,
+    Set,
+    Add,
+    Union,
+    Intersection,
+    Difference,
     Random,
     Args,
     Exit,
@@ -119,6 +124,16 @@ pub enum Builtin {
     RegexFindAll,
     RegexReplace,
     RegexSplit,
+    Get,
+    Any,
+    All,
+    Gcd,
+    Lcm,
+    Sorted,
+    HeapPush,
+    HeapPop,
+    MinBy,
+    MaxBy,
 }
 
 /// Optional parts of the runtime. A module's source is added to a compiled program only
@@ -219,6 +234,11 @@ impl Builtin {
         Builtin::Sort,
         Builtin::Reverse,
         Builtin::Copy,
+        Builtin::Set,
+        Builtin::Add,
+        Builtin::Union,
+        Builtin::Intersection,
+        Builtin::Difference,
         Builtin::Random,
         Builtin::Args,
         Builtin::Exit,
@@ -299,10 +319,22 @@ impl Builtin {
         Builtin::RegexFindAll,
         Builtin::RegexReplace,
         Builtin::RegexSplit,
+        Builtin::Get,
+        Builtin::Any,
+        Builtin::All,
+        Builtin::Gcd,
+        Builtin::Lcm,
+        Builtin::Sorted,
+        Builtin::HeapPush,
+        Builtin::HeapPop,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
         Self::ALL.iter().copied().find(|builtin| builtin.name() == name)
+    }
+
+    pub fn takes_key(self) -> bool {
+        matches!(self, Builtin::Sort | Builtin::Sorted | Builtin::Min | Builtin::Max)
     }
 
     pub fn is_builtin(name: &str) -> bool {
@@ -345,6 +377,11 @@ impl Builtin {
             Builtin::Sort => "sort",
             Builtin::Reverse => "reverse",
             Builtin::Copy => "copy",
+            Builtin::Set => "set",
+            Builtin::Add => "add",
+            Builtin::Union => "union",
+            Builtin::Intersection => "intersection",
+            Builtin::Difference => "difference",
             Builtin::Random => "random",
             Builtin::Args => "args",
             Builtin::Exit => "exit",
@@ -425,6 +462,16 @@ impl Builtin {
             Builtin::RegexFindAll => "regex_find_all",
             Builtin::RegexReplace => "regex_replace",
             Builtin::RegexSplit => "regex_split",
+            Builtin::Get => "get",
+            Builtin::Any => "any",
+            Builtin::All => "all",
+            Builtin::Gcd => "gcd",
+            Builtin::Lcm => "lcm",
+            Builtin::Sorted => "sorted",
+            Builtin::HeapPush => "heap_push",
+            Builtin::HeapPop => "heap_pop",
+            Builtin::MinBy => "min_by",
+            Builtin::MaxBy => "max_by",
         }
     }
 
@@ -543,6 +590,11 @@ impl Builtin {
             Builtin::Sum => sig(1, Some(1), vec![List], Number),
             Builtin::Sort | Builtin::Reverse => sig(1, Some(1), vec![List], List),
             Builtin::Copy => sig(1, Some(1), vec![Unknown], Unknown),
+            Builtin::Set => sig(0, Some(1), vec![Unknown], Unknown),
+            Builtin::Add => sig(2, Some(2), vec![Unknown, Unknown], Boolean),
+            Builtin::Union | Builtin::Intersection | Builtin::Difference => {
+                sig(2, Some(2), vec![Unknown, Unknown], Unknown)
+            }
             Builtin::Random => sig(0, Some(0), vec![], Number),
             Builtin::Args => sig(0, Some(0), vec![], List),
             Builtin::Exit => sig(0, Some(1), vec![Number], Void),
@@ -622,6 +674,13 @@ impl Builtin {
             Builtin::RegexFindAll => sig(2, Some(2), vec![Text, Text], List),
             Builtin::RegexReplace => sig(3, Some(3), vec![Text, Text, Text], Text),
             Builtin::RegexSplit => sig(2, Some(2), vec![Text, Text], List),
+            Builtin::Get => sig(2, Some(3), vec![Unknown, Unknown, Unknown], Unknown),
+            Builtin::Any | Builtin::All => sig(1, Some(1), vec![Unknown], Boolean),
+            Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
+            Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
+            Builtin::HeapPush => sig(2, Some(2), vec![List, Unknown], Void),
+            Builtin::HeapPop => sig(1, Some(1), vec![List], Unknown),
+            Builtin::MinBy | Builtin::MaxBy => sig(1, None, vec![Unknown], Unknown),
         }
     }
 }

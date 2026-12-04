@@ -19,7 +19,7 @@ fn xe_builtin_read_line() -> XeValue {
         Ok(0) => XeValue::None,
         Ok(_) => {
             line.truncate(line.trim_end_matches(['\n', '\r']).len());
-            XeValue::Text(line)
+            XeValue::from(line)
         }
         Err(e) => xe_runtime_error(&format!("cannot read from standard input: {}", e)),
     }
