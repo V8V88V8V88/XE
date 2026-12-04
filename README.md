@@ -257,12 +257,13 @@ npm run docs:dev
 - [x] Sets, and lists as map keys
 - [x] 64-bit integers: exact whole numbers, and fast `%` and `//`
 - [x] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
+- [x] Repeating lists and text: `[0] * n`, `"ab" * 3`
 - [ ] Fast text indexing (`s[i]` in constant time)
 - [ ] Heap (priority queue) and deque
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
 - [ ] Top-level code as fast as code in functions
-- [ ] Standard library: `gcd`/`lcm`, trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`, `get` with a default, list repetition (`[0] * n`)
+- [ ] Standard library: `gcd`/`lcm`, trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`, `get` with a default
 - [ ] `assert`, `xe test` and `xe fmt`
 - [ ] Package manager
 - [ ] Concurrency (threads or tasks)

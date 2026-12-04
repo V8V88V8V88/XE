@@ -2716,7 +2716,7 @@ print(v.dot(v))
 "#;
     let rust_code = compile_xe(source).unwrap();
     let program = rust_code.split("// Program").nth(1).unwrap();
-    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> XeNum"), "{}", program);
+    assert!(program.contains("V_dot(mut l_self: XeValue, mut l_o: XeValue) -> XeValue"), "{}", program);
     assert!(!program.contains("xe_call_method("), "{}", program);
     assert_eq!(run_xe(source).unwrap().trim(), "5");
 }
@@ -2880,4 +2880,49 @@ print(t.run(), m.format(3), m.count(), id(m).format(4))
 print(Job("x").run(), id(Job("y")).run(), {"a": 1}.to_json(), id("7").pad_left(3, "0"))
 "#;
     assert_eq!(run_xe(source).unwrap(), "42 6 7 8\nmethod x method y {\"a\":1} 007\n");
+}
+
+#[test]
+fn test_repeat_lists_and_text() {
+    let source = r#"
+print([0] * 3, 3 * [1, 2], "ab" * 3, 2 * "x", [] * 5, length("q" * 0))
+grid = [[0] * 3 for y in range(2)]
+grid[0][1] = 5
+print(grid)
+shared = [[0] * 2] * 2
+shared[0][0] = 9
+print(shared)
+s = "ab"
+s *= 2
+xs = [1]
+xs *= 3
+print(s, xs)
+fun twice(v):
+    return v * 2
+print(twice(4), twice(2.5), twice("hi"), twice([7]))
+items = [[1, 2], 3]
+items[1] *= 4
+items[0] *= 2
+print(items)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[0, 0, 0] [1, 2, 1, 2, 1, 2] ababab xx [] 0\n[[0, 5, 0], [0, 0, 0]]\n[[9, 0], [9, 0]]\nabab [1, 1, 1]\n8 5 hihi [7, 7]\n[[1, 2, 1, 2], 12]\n"
+    );
+}
+
+#[test]
+fn test_repeat_errors() {
+    let cases = [
+        ("x = [1] * -1", "repeat count must not be negative, got -1"),
+        ("x = \"a\" * 1.5", "repeat count must be a whole number, got 1.5"),
+        ("x = [1] * \"a\"", "operator '*' is not defined for list and text"),
+        ("x = [1] * [2]", "operator '*' is not defined for list and list"),
+        ("x = [0] * 9000000000000000000", "out of memory while repeating a list"),
+        ("fun f(a, b):\n    return a * b\nprint(f(\"a\", \"b\"))", "operator '*' is not defined for text and text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
 }

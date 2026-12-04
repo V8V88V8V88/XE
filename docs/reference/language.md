@@ -81,6 +81,7 @@ assigned.
 As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
 - `+` adds numbers, joins text, and concatenates lists. Text joined with any other value converts that value to text.
+- `*` multiplies numbers, and repeats a list or text: `[0] * 3` is `[0, 0, 0]` and `"ab" * 2` is `"abab"`. The count must be a whole number from 0 up. A repeated list holds the same items, so `[[0] * w] * h` makes `h` references to one row; build a grid with `[[0] * w for y in range(h)]`.
 - `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
 - `==` compares values deeply. Integers compare exactly; when a float is involved, numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.

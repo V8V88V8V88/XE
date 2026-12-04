@@ -1216,6 +1216,13 @@ impl CodeGenerator {
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
+            BinaryOperator::Multiply if !both(&Number) => {
+                let code = self.with_operands(
+                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
+                    |_, r| format!("xe_mul({}, {})", r[0], r[1]),
+                );
+                convert(&code, &Unknown, &expr.ty)
+            }
             BinaryOperator::Less
             | BinaryOperator::Greater
             | BinaryOperator::LessEqual

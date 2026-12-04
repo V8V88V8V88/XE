@@ -1212,10 +1212,64 @@ fn xe_add(left: XeValue, right: XeValue) -> XeValue {
     }
 }
 
+fn xe_repeat_len(len: usize, times: usize) -> usize {
+    len.checked_mul(times)
+        .unwrap_or_else(|| xe_runtime_error(&format!("cannot repeat {len} items {times} times: too large")))
+}
+
+fn xe_repeat_list(items: &Rc<RefCell<Vec<XeValue>>>, times: XeNum) -> XeValue {
+    let times = times.count("repeat count");
+    let items = items.borrow();
+    let mut repeated = Vec::new();
+    if repeated.try_reserve_exact(xe_repeat_len(items.len(), times)).is_err() {
+        xe_runtime_error("out of memory while repeating a list");
+    }
+    for _ in 0..times {
+        repeated.extend(items.iter().cloned());
+    }
+    xe_list(repeated)
+}
+
+fn xe_repeat_text(text: &str, times: XeNum) -> String {
+    let times = times.count("repeat count");
+    let mut repeated = String::new();
+    if repeated.try_reserve_exact(xe_repeat_len(text.len(), times)).is_err() {
+        xe_runtime_error("out of memory while repeating text");
+    }
+    for _ in 0..times {
+        repeated.push_str(text);
+    }
+    repeated
+}
+
+#[inline]
+fn xe_mul(left: XeValue, right: XeValue) -> XeValue {
+    match (&left, &right) {
+        (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a * *b),
+        _ => xe_repeat(left, right),
+    }
+}
+
+#[inline(never)]
+fn xe_repeat(left: XeValue, right: XeValue) -> XeValue {
+    match (&left, &right) {
+        (XeValue::List(items), XeValue::Number(n)) | (XeValue::Number(n), XeValue::List(items)) => {
+            xe_repeat_list(items, *n)
+        }
+        (XeValue::Text(text), XeValue::Number(n)) | (XeValue::Number(n), XeValue::Text(text)) => {
+            XeValue::Text(xe_repeat_text(text, *n))
+        }
+        _ => xe_operator_error("*", &left, &right),
+    }
+}
+
 /// A binary arithmetic operator on dynamic values, used by `x[i] op= v` and `x.f op= v`.
 fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     if op == "+" {
         return xe_add(left, right);
+    }
+    if op == "*" {
+        return xe_mul(left, right);
     }
     let (a, b) = match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => (*a, *b),

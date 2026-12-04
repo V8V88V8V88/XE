@@ -1599,6 +1599,22 @@ impl SemanticAnalyzer {
                 ),
                 (lt, rt) => return mismatch(lt, rt),
             },
+            BinaryOperator::Multiply
+                if matches!(
+                    (&l.ty, &r.ty),
+                    (List | Text, Number | Int | Unknown)
+                        | (Number | Int | Unknown, List | Text)
+                        | (Unknown, Number | Int | Unknown)
+                        | (Number | Int, Unknown)
+                ) =>
+            {
+                let ty = match (&l.ty, &r.ty) {
+                    (List, _) | (_, List) => List,
+                    (Text, _) | (_, Text) => Text,
+                    _ => Unknown,
+                };
+                (node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)), ty)
+            }
             BinaryOperator::Subtract
             | BinaryOperator::Multiply
             | BinaryOperator::Divide

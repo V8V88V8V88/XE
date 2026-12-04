@@ -90,6 +90,8 @@ print(f"{name} scored {score + 1} points")
 
 Use <code v-pre>{{</code> and <code v-pre>}}</code> for literal braces.
 
+`*` repeats text: `"ab" * 3` is `"ababab"`.
+
 Text functions: `upper`, `lower`, `trim`, `replace(text, old, new)`, `split(text)`, `split(text, separator)`, `join(list, separator)`, `starts_with`, `ends_with`, `find(text, part)`. Text cannot be changed in place; these return new text.
 
 ## Booleans and truthiness
@@ -137,6 +139,15 @@ pairs = [["b", 3], ["a", 9], ["c", 1]]
 print(sort(pairs))                          # [["a", 9], ["b", 3], ["c", 1]]
 print(sort(pairs, key = lambda p: p[1]))    # [["c", 1], ["b", 3], ["a", 9]]
 ```
+
+`*` repeats a list, which is handy for making a grid:
+
+```xe
+row = [0] * 4                             # [0, 0, 0, 0]
+grid = [[0] * 4 for y in range(3)]        # 3 separate rows
+```
+
+`[[0] * 4] * 3` would hold the same row three times, so changing one row would change them all.
 
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
 

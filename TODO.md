@@ -26,7 +26,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [x] Map and set hashing: a fast hash with a random seed per run, and a switch to randomly keyed SipHash for any map whose keys collide on purpose.
 - [ ] Add a heap (priority queue) for Dijkstra and other shortest paths, like Python's `heapq`, Go's `container/heap` and Rust's `BinaryHeap`.
 - [ ] Add a deque for BFS. `pop(list, 0)` shifts the whole list every time. Python has `deque`, and Rust has `VecDeque`.
-- [ ] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.
+- [x] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.
 - [ ] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
 - [ ] `sorted(list)`, which returns a new list instead of sorting in place.
 - [ ] `min` and `max` with `key`, like `sort`.
