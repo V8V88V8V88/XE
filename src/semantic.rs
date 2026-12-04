@@ -1819,7 +1819,7 @@ impl SemanticAnalyzer {
     ) -> XeResult<(TypedExpressionKind, XeType)> {
         let (positional, mut keywords) = split_arguments(args);
         let sort_key = match keywords.first() {
-            Some((keyword, value, _)) if builtin == Builtin::Sort && keyword.as_str() == "key" => {
+            Some((keyword, value, _)) if builtin.takes_key() && keyword.as_str() == "key" => {
                 let value = *value;
                 keywords.remove(0);
                 Some(value)
@@ -1827,8 +1827,8 @@ impl SemanticAnalyzer {
             _ => None,
         };
         if let Some((keyword, _, keyword_span)) = keywords.first() {
-            let message = if builtin == Builtin::Sort {
-                format!("sort() accepts only one keyword argument, 'key' (got '{keyword}')")
+            let message = if builtin.takes_key() {
+                format!("{name}() accepts only one keyword argument, 'key' (got '{keyword}')")
             } else {
                 format!("built-in function '{name}' does not accept keyword arguments (got '{keyword}')")
             };
@@ -1883,6 +1883,11 @@ impl SemanticAnalyzer {
             }
             typed_args.push(self.coerce_to_dynamic(typed));
         }
+        let builtin = match (builtin, sort_key) {
+            (Builtin::Min, Some(_)) => Builtin::MinBy,
+            (Builtin::Max, Some(_)) => Builtin::MaxBy,
+            _ => builtin,
+        };
 
         let return_type = match builtin {
             Builtin::Convert => {

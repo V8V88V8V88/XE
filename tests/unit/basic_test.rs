@@ -2969,3 +2969,34 @@ print(f(3, 5))
         assert!(err.contains(expected), "{source}: {err}");
     }
 }
+
+#[test]
+fn test_sorted_and_min_max_with_key() {
+    let source = r#"
+xs = [3, 1, 2]
+ys = sorted(xs)
+print(xs, ys, sorted("cab"), sorted(set([5, 4])), sorted({"b": 1, "a": 2}))
+pairs = [["b", 3], ["a", 9], ["c", 1]]
+print(sorted(pairs, key = lambda p: p[1]), pairs)
+print(max("abc"), min("bca"), max(set([2, 9, 4])), max({"x": 1, "z": 2}))
+print(min(pairs, key = lambda p: p[1]), max(pairs, key = lambda p: p[1]))
+print(max("apple", "fig", "kiwi", key = length), min(["bb", "a", "cc"], key = length))
+print(max([[1, "a"], [1, "b"]], key = lambda p: p[0]))
+print(pairs.sorted(key = lambda p: p[0]), xs.max(), min(4, 2.5))
+f = sorted
+print(f([2, 1]))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[3, 1, 2] [1, 2, 3] [\"a\", \"b\", \"c\"] [4, 5] [\"a\", \"b\"]\n[[\"c\", 1], [\"b\", 3], [\"a\", 9]] [[\"b\", 3], [\"a\", 9], [\"c\", 1]]\nc a 9 z\n[\"c\", 1] [\"a\", 9]\napple a\n[1, \"a\"]\n[[\"a\", 9], [\"b\", 3], [\"c\", 1]] 3 2.5\n[1, 2]\n"
+    );
+    let cases = [
+        ("print(min([], key = length))", "min() of an empty list"),
+        ("print(sorted([1], reverse = true))", "sorted() accepts only one keyword argument, 'key' (got 'reverse')"),
+        ("print(max([1], key = 3))", "expected function, got number"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}

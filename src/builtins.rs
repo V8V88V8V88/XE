@@ -129,6 +129,9 @@ pub enum Builtin {
     All,
     Gcd,
     Lcm,
+    Sorted,
+    MinBy,
+    MaxBy,
 }
 
 /// Optional parts of the runtime. A module's source is added to a compiled program only
@@ -319,10 +322,15 @@ impl Builtin {
         Builtin::All,
         Builtin::Gcd,
         Builtin::Lcm,
+        Builtin::Sorted,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
         Self::ALL.iter().copied().find(|builtin| builtin.name() == name)
+    }
+
+    pub fn takes_key(self) -> bool {
+        matches!(self, Builtin::Sort | Builtin::Sorted | Builtin::Min | Builtin::Max)
     }
 
     pub fn is_builtin(name: &str) -> bool {
@@ -455,6 +463,9 @@ impl Builtin {
             Builtin::All => "all",
             Builtin::Gcd => "gcd",
             Builtin::Lcm => "lcm",
+            Builtin::Sorted => "sorted",
+            Builtin::MinBy => "min_by",
+            Builtin::MaxBy => "max_by",
         }
     }
 
@@ -660,6 +671,8 @@ impl Builtin {
             Builtin::Get => sig(2, Some(3), vec![Unknown, Unknown, Unknown], Unknown),
             Builtin::Any | Builtin::All => sig(1, Some(1), vec![Unknown], Boolean),
             Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
+            Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
+            Builtin::MinBy | Builtin::MaxBy => sig(1, None, vec![Unknown], Unknown),
         }
     }
 }

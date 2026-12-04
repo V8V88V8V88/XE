@@ -329,6 +329,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `pop(list)`, `pop(list, index)` | Remove and return an item |
 | `remove(map, key)` / `remove(set, item)` / `remove(list, value)` | Remove a key or item, or the first matching value |
 | `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
+| `sorted(items)`, `sorted(items, key = f)` | A new sorted list of the items of a list, set, text or map (its keys) |
 | `reverse(list)` | Reverse in place; return the list |
 | `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
@@ -344,7 +345,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `upper`, `lower`, `trim`, `replace(text, old, new)` | Text transforms |
 | `starts_with`, `ends_with`, `find(text, part)` | Text search (`find` returns -1 if absent) |
 | `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)` | Math (`round` rounds halves away from zero) |
-| `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values or one list |
+| `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values, or one list, set, text or map; `key = f` compares by `f(item)` and returns the first best item |
 | `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
 | `random()` | Pseudo-random number in [0, 1) |

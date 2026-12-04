@@ -259,6 +259,7 @@ npm run docs:dev
 - [x] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
 - [x] Repeating lists and text: `[0] * n`, `"ab" * 3`
 - [x] `get` with a default, `any`/`all`, `gcd`/`lcm`
+- [x] `sorted`, and `min`/`max` with a key
 - [ ] Fast text indexing (`s[i]` in constant time)
 - [ ] Heap (priority queue) and deque
 - [ ] Type annotations, `enum` and `match`

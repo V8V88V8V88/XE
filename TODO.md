@@ -28,15 +28,15 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [ ] Add a deque for BFS. `pop(list, 0)` shifts the whole list every time. Python has `deque`, and Rust has `VecDeque`.
 - [x] Repeat lists and text: `[0] * n` and `"ab" * 3` are errors, so a grid cannot be made with `[[0] * w for y in range(h)]`.
 - [x] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
-- [ ] `sorted(list)`, which returns a new list instead of sorting in place.
-- [ ] `min` and `max` with `key`, like `sort`.
+- [x] `sorted(list)`, which returns a new list instead of sorting in place.
+- [x] `min` and `max` with `key`, like `sort`.
 - [ ] `index_of(list, item)` (`any` and `all` are done), `list("abc")`, and slices with a step, such as `items[::-1]`.
 - [ ] `permutations`, `combinations` and `product`, like Python's `itertools`.
 
 ## Text
 
 - [ ] Make `s[i]` fast. Each `s[i]` scans the whole text, so looping over a 200,000-character text by index takes 0.58 s, against 0.02 s in Python, and 5.2 s when the text has one non-ASCII character. `length(s)` also counts every character each time.
-- [ ] `max("abc")` returns `"abc"`; Python returns `"c"`.
+- [x] `max("abc")` returns `"abc"`; Python returns `"c"`.
 - [ ] `regex_find_all(pattern, text)` with the arguments swapped returns `[]` without an error. The order is the reverse of Python's `re.findall`.
 - [ ] Hashing and encoding: `md5`, `sha256`, `base64`. Some AoC puzzles need `md5`. Python has `hashlib`, and Go has `crypto/md5`.
 

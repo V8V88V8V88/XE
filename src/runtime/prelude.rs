@@ -1930,7 +1930,7 @@ fn xe_builtin_round(n: XeNum, digits: Option<XeNum>) -> XeNum {
 /// Arguments for min() and max(): several values, or a single list.
 fn xe_extremum_items(args: Vec<XeValue>, name: &str) -> Vec<XeValue> {
     let items = match args.as_slice() {
-        [XeValue::List(items)] => items.borrow().clone(),
+        [single @ (XeValue::List(_) | XeValue::Text(_) | XeValue::Set(_) | XeValue::Map(_))] => xe_iter(single),
         _ => args,
     };
     if items.is_empty() {
@@ -1959,6 +1959,28 @@ fn xe_builtin_max(args: Vec<XeValue>) -> XeValue {
         }
     }
     best
+}
+
+fn xe_extremum_by(args: Vec<XeValue>, key: &XeValue, name: &str, op: &str) -> XeValue {
+    let items = xe_extremum_items(args, name);
+    let mut best = items[0].clone();
+    let mut best_key = xe_call(key, vec![best.clone()]);
+    for item in &items[1..] {
+        let item_key = xe_call(key, vec![item.clone()]);
+        if xe_compare(&item_key, &best_key, op) {
+            best = item.clone();
+            best_key = item_key;
+        }
+    }
+    best
+}
+
+fn xe_builtin_min_by(args: Vec<XeValue>, key: &XeValue) -> XeValue {
+    xe_extremum_by(args, key, "min", "<")
+}
+
+fn xe_builtin_max_by(args: Vec<XeValue>, key: &XeValue) -> XeValue {
+    xe_extremum_by(args, key, "max", ">")
 }
 
 fn xe_builtin_get(target: &XeValue, key: &XeValue, default: Option<&XeValue>) -> XeValue {
@@ -2066,6 +2088,14 @@ fn xe_builtin_sort_by(list: &XeValue, key: &XeValue) -> XeValue {
     xe_sort_check(failed);
     *items.borrow_mut() = keyed.into_iter().map(|(_, item)| item).collect();
     list.clone()
+}
+
+fn xe_builtin_sorted(items: &XeValue) -> XeValue {
+    xe_builtin_sort(&xe_list(xe_iter(items)))
+}
+
+fn xe_builtin_sorted_by(items: &XeValue, key: &XeValue) -> XeValue {
+    xe_builtin_sort_by(&xe_list(xe_iter(items)), key)
 }
 
 fn xe_sort_cmp(

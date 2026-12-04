@@ -1309,6 +1309,7 @@ impl CodeGenerator {
             | Builtin::Gcd
             | Builtin::Lcm
             | Builtin::Exit => false,
+            Builtin::MinBy | Builtin::MaxBy => i + 1 == args.len(),
             Builtin::Append | Builtin::Insert | Builtin::Pop | Builtin::Enumerate => i == 0,
             Builtin::Range
             | Builtin::Abs
@@ -1345,6 +1346,11 @@ impl CodeGenerator {
                     None => format!("xe_builtin_get(&{}, &{}, None)", a[0], a[1]),
                 },
                 Builtin::Sort if a.len() == 2 => format!("xe_builtin_sort_by(&{}, &{})", a[0], a[1]),
+                Builtin::Sorted if a.len() == 2 => format!("xe_builtin_sorted_by(&{}, &{})", a[0], a[1]),
+                Builtin::MinBy | Builtin::MaxBy => {
+                    let (key, items) = a.split_last().expect("min/max with a key has a key");
+                    format!("xe_builtin_{}(vec![{}], &{})", name, items.join(", "), key)
+                }
                 Builtin::Set => match a.first() {
                     Some(items) => format!("xe_builtin_set(Some(&{items}))"),
                     None => "xe_builtin_set(None)".to_string(),
@@ -1360,6 +1366,7 @@ impl CodeGenerator {
                 | Builtin::Values
                 | Builtin::Sum
                 | Builtin::Sort
+                | Builtin::Sorted
                 | Builtin::Reverse
                 | Builtin::Copy
                 | Builtin::Any

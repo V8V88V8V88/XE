@@ -140,6 +140,15 @@ print(sort(pairs))                          # [["a", 9], ["b", 3], ["c", 1]]
 print(sort(pairs, key = lambda p: p[1]))    # [["c", 1], ["b", 3], ["a", 9]]
 ```
 
+`sorted()` returns a new sorted list and leaves the original alone. `min` and `max` also take a `key`:
+
+```xe
+words = ["pear", "fig", "banana"]
+print(sorted(words), words)                 # ["banana", "fig", "pear"] ["pear", "fig", "banana"]
+print(max(words, key = length))             # banana
+print(min(pairs, key = lambda p: p[1]))     # ["c", 1]
+```
+
 `*` repeats a list, which is handy for making a grid:
 
 ```xe
