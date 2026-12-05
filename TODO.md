@@ -60,3 +60,14 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 - [x] Let `sort()` compare lists, item by item, so `sort([[2, 5], [1, 7]])` works. Today it fails with `sort() cannot compare list and list`.
 - [x] Let `sort()` take a key, such as `sort(items, key = lambda x: x[1])`. Today built-in functions reject keyword arguments. Rust has `sort_by_key`, and Go has `slices.SortFunc`.
+
+## Language design (from the security review, 2026-12-05)
+
+These overlap with items above; the review ranked them by how much they protect users from silent mistakes.
+
+- [ ] Floats: fix `==` and map keys first (see Numbers). Silent wrong answers are worse than errors.
+- [ ] Type annotations (see Types), so mistakes are caught before the program runs.
+- [ ] `sha256`, `sha384` and `base64` (see Text). Without them people call `shell("sha256sum ...")`, which invites command injection.
+- [ ] A secure random builtin, such as `secure_random()` and `random_bytes(n)`, read from the operating system. `random()` stays a fast generator that is not for passwords or tokens.
+- [ ] Decide the concurrency model before the runtime grows further (see Tooling): `Rc` and `thread_local` rule out threads without a redesign.
+- [ ] `assert` and `xe test` (see Tooling), so security fixes get regression tests.
