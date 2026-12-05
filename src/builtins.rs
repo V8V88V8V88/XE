@@ -134,6 +134,11 @@ pub enum Builtin {
     HeapPop,
     MinBy,
     MaxBy,
+    Sha256,
+    Sha384,
+    Md5,
+    Base64Encode,
+    Base64Decode,
 }
 
 /// Optional parts of the runtime. A module's source is added to a compiled program only
@@ -147,6 +152,7 @@ pub enum StdModule {
     Json,
     Net,
     Regex,
+    Crypto,
 }
 
 impl StdModule {
@@ -159,6 +165,7 @@ impl StdModule {
             StdModule::Json => include_str!("runtime/std_json.rs"),
             StdModule::Net => include_str!("runtime/std_net.rs"),
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
+            StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
         }
     }
 }
@@ -327,6 +334,11 @@ impl Builtin {
         Builtin::Sorted,
         Builtin::HeapPush,
         Builtin::HeapPop,
+        Builtin::Sha256,
+        Builtin::Sha384,
+        Builtin::Md5,
+        Builtin::Base64Encode,
+        Builtin::Base64Decode,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -472,6 +484,11 @@ impl Builtin {
             Builtin::HeapPop => "heap_pop",
             Builtin::MinBy => "min_by",
             Builtin::MaxBy => "max_by",
+            Builtin::Sha256 => "sha256",
+            Builtin::Sha384 => "sha384",
+            Builtin::Md5 => "md5",
+            Builtin::Base64Encode => "base64_encode",
+            Builtin::Base64Decode => "base64_decode",
         }
     }
 
@@ -547,6 +564,11 @@ impl Builtin {
             | Builtin::RegexFindAll
             | Builtin::RegexReplace
             | Builtin::RegexSplit => Some(StdModule::Regex),
+            Builtin::Sha256
+            | Builtin::Sha384
+            | Builtin::Md5
+            | Builtin::Base64Encode
+            | Builtin::Base64Decode => Some(StdModule::Crypto),
             _ => None,
         }
     }
@@ -681,6 +703,10 @@ impl Builtin {
             Builtin::HeapPush => sig(2, Some(2), vec![List, Unknown], Void),
             Builtin::HeapPop => sig(1, Some(1), vec![List], Unknown),
             Builtin::MinBy | Builtin::MaxBy => sig(1, None, vec![Unknown], Unknown),
+            Builtin::Sha256 | Builtin::Sha384 | Builtin::Md5 | Builtin::Base64Encode => {
+                sig(1, Some(1), vec![Unknown], Text)
+            }
+            Builtin::Base64Decode => sig(1, Some(1), vec![Text], Text),
         }
     }
 }

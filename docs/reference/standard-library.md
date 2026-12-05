@@ -170,6 +170,26 @@ config["runs"] = config["runs"] + 1
 write_file("config.json", to_json(config, 2))
 ```
 
+## Hashing and base64
+
+| Function | Purpose |
+| --- | --- |
+| `sha256(data)`, `sha384(data)` | SHA-2 digest as lowercase hex |
+| `md5(data)` | MD5 digest as lowercase hex |
+| `base64_encode(data)` | Standard base64 with `=` padding |
+| `base64_decode(text)` | Decode base64 into text; padding and whitespace are optional |
+
+`data` is text (hashed as UTF-8) or a list of bytes from `0` to `255`, such as the result
+of `to_bytes`. `md5` is broken for security: use it only for puzzles and old formats, and
+`sha256` or `sha384` for anything that must not be forged. A hash is not a password store:
+plain `sha256(password)` can be brute-forced quickly.
+
+```xe
+print(sha256("abc"))                   # ba7816bf...f20015ad
+print(md5("abcdef609043"))             # 000001db...
+print(base64_encode("hi"), base64_decode("aGk="))   # aGk= hi
+```
+
 ## HTTP
 
 | Function | Purpose |
