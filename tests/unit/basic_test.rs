@@ -2533,7 +2533,7 @@ print(total, [i for i in range(9007199254740990, 9007199254740993)])
                     2 2.5 0.3333333333333333 number\n\
                     0.5 1 -1 1 1267650600228229400000000000000\n\
                     1000 0.0025 31 255 15 5 1000000 10.5\n\
-                    true false true true\n\
+                    true false false true\n\
                     {3: \"c\"} true\n\
                     3 -3 -3 3 9223372036854775807 9223372036854775807\n\
                     9 3 -9223372036854775808 9223372036854775807\n\
@@ -3099,4 +3099,27 @@ print(length(big), big[100], big[99], big[50:52])
         run_xe(source).unwrap(),
         "17 é 語 ✓ éllo 日本語 true\n200 a é ✓ é ✓ é é\naé✓aé✓aé✓a 10 aé✓aé\ntrue\n23 w v fgh\n日本語日本語日本x 9 x 語日\nabc ab\n101 é x xx\n"
     );
+}
+
+#[test]
+fn test_float_equality_matches_map_keys() {
+    let source = r##"
+x = 0.1 + 0.2
+print(x == 0.3, x != 0.3, has_key({0.3: 1}, x), 0.3 in [x], 0.3 in set([x]))
+print(1000000000000000.0 == 1000000000000000.1, [0.1 + 0.2] == [0.3], {"a": x} == {"a": 0.3})
+print(-0.0 == 0.0, 2.0 == 2, has_key({2: 1}, 2.0), 0.5 + 0.25 == 0.75)
+nan = convert("nan", "number")
+print(nan == nan, nan != nan)
+m = {}
+m[x] = "sum"
+m[0.3] = "literal"
+print(length(m), abs(x - 0.3) < 1e-9)
+"##;
+    let expected = "false true false false false\n\
+                    false false false\n\
+                    true true true true\n\
+                    false true\n\
+                    2 true\n";
+    assert_eq!(run_xe(source).unwrap(), expected);
+    assert_eq!(compile_and_run_binary(source).unwrap(), expected);
 }

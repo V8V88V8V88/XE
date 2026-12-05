@@ -6,6 +6,8 @@ BINARY_NAME="xe"
 INSTALL_DIR="${XE_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${XE_VERSION:-latest}"
 TMP_DIR=""
+RELEASE_PUBLIC_KEY="RWScf3TYmTGsFhvLm1c1xxovD8Hr3AU7cv1D9wFMxoKWk/Yo1LQvr6Vv"
+SUMS_NAME="sha256sums.txt"
 
 log() {
   printf '%s\n' "$1"
@@ -113,17 +115,86 @@ asset_name_for() {
   esac
 }
 
-download() {
+try_download() {
   local url="$1"
   local output="$2"
 
   if need_cmd curl; then
-    curl -fsSL "$url" -o "$output" || fail "failed to download ${url}. Check that the requested XE release exists and is publicly accessible."
+    curl -fsSL "$url" -o "$output"
   elif need_cmd wget; then
-    wget -qO "$output" "$url" || fail "failed to download ${url}. Check that the requested XE release exists and is publicly accessible."
+    wget -nv --timeout=10 --tries=3 -O "$output" "$url" 2>/dev/null
   else
     fail "curl or wget is required to download XE."
   fi
+}
+
+download() {
+  try_download "$1" "$2" || fail "failed to download ${1}. Check that the requested XE release exists and is publicly accessible."
+}
+
+sha256_of() {
+  if need_cmd sha256sum; then
+    sha256sum "$1" | awk '{ print $1 }'
+  elif need_cmd shasum; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  elif need_cmd sha256; then
+    sha256 -q "$1"
+  else
+    fail "sha256sum, shasum or sha256 is required to check the download."
+  fi
+}
+
+verify_download() {
+  local archive="$1"
+  local asset="$2"
+  local sums="$3"
+  local expected
+  local actual
+
+  if need_cmd minisign && [ -f "${sums}.minisig" ]; then
+    local signed_for
+    signed_for="$(minisign -V -Q -P "$RELEASE_PUBLIC_KEY" -m "$sums" -x "${sums}.minisig")" \
+      || fail "${SUMS_NAME} is not signed with XE's release key. Do not use this download."
+    [ "$signed_for" = "xe ${VERSION}" ] \
+      || fail "the signature is for \"${signed_for}\", not \"xe ${VERSION}\". Do not use this download."
+    log "Signature verified for ${signed_for}."
+  elif need_cmd minisign; then
+    log "This release is not signed, so only the checksum was checked."
+  else
+    log "minisign is not installed, so only the checksum was checked. Install minisign to check the signature too."
+  fi
+
+  expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }' "$sums")"
+  [ -n "$expected" ] || fail "${SUMS_NAME} has no entry for ${asset}."
+  actual="$(sha256_of "$archive")"
+  [ "$expected" = "$actual" ] || fail "the checksum of ${asset} does not match ${SUMS_NAME}. Do not use this download."
+  log "Checksum verified."
+}
+
+resolve_latest_tag() {
+  local url
+  local body
+  local tag
+  local api="https://api.github.com/repos/${REPO}/releases/latest"
+
+  if need_cmd curl; then
+    url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null)" || url=""
+    case "$url" in
+      */releases/tag/v*)
+        printf '%s' "${url##*/releases/tag/}"
+        return 0
+        ;;
+    esac
+    body="$(curl -fsSL "$api" 2>/dev/null)" || return 1
+  elif need_cmd wget; then
+    body="$(wget -nv --timeout=10 --tries=3 -O- "$api" 2>/dev/null)" || return 1
+  else
+    return 1
+  fi
+
+  tag="$(printf '%s\n' "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\(v[^"]*\)".*/\1/p' | head -n 1)"
+  [ -n "$tag" ] || return 1
+  printf '%s' "$tag"
 }
 
 main() {
@@ -140,17 +211,24 @@ main() {
   asset="$(asset_name_for "$os" "$arch")"
 
   if [ "$VERSION" = "latest" ]; then
-    base_url="https://github.com/${REPO}/releases/latest/download"
-  else
-    base_url="https://github.com/${REPO}/releases/download/${VERSION}"
+    VERSION="$(resolve_latest_tag)" \
+      || fail "cannot find the latest XE release. Set XE_VERSION to a release tag, such as XE_VERSION=v0.3.2."
   fi
+  base_url="https://github.com/${REPO}/releases/download/${VERSION}"
 
   TMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
   archive_path="${TMP_DIR}/${asset}"
 
-  log "Downloading ${asset}..."
+  log "Downloading ${asset} (${VERSION})..."
   download "${base_url}/${asset}" "$archive_path"
+  download "${base_url}/${SUMS_NAME}" "${TMP_DIR}/${SUMS_NAME}"
+  if need_cmd minisign && ! try_download "${base_url}/${SUMS_NAME}.minisig" "${TMP_DIR}/${SUMS_NAME}.minisig" 2>/dev/null; then
+    rm -f "${TMP_DIR}/${SUMS_NAME}.minisig"
+    [ "${XE_ALLOW_UNSIGNED:-}" = "1" ] \
+      || fail "this XE release has no signature, so it cannot be verified. Set XE_ALLOW_UNSIGNED=1 to install it with only the checksum check."
+  fi
+  verify_download "$archive_path" "$asset" "${TMP_DIR}/${SUMS_NAME}"
 
   mkdir -p "$INSTALL_DIR"
   tar -xzf "$archive_path" -C "$TMP_DIR"

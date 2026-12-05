@@ -1,0 +1,19 @@
+message = "hello, XE"
+print("sha256:", sha256(message))
+print("sha384:", sha384(message))
+print("md5:   ", md5(message))
+
+encoded = base64_encode(message)
+print("base64:", encoded, "->", base64_decode(encoded))
+
+bytes = to_bytes("Hi")
+print("bytes", bytes, "as base64:", base64_encode(bytes))
+
+saved = sha256("file contents v1")
+print("unchanged?", sha256("file contents v1") == saved)
+print("changed?", sha256("file contents v2") != saved)
+
+token = base64_encode(random_bytes(24))
+print("new token has", length(token), "characters")
+pin = floor(secure_random() * 9000) + 1000
+print("pin is 4 digits?", pin >= 1000 and pin <= 9999)

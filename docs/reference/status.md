@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.3.1). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.2). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -14,6 +14,15 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Standard Control Flow**: `if/elif/else`, `while`, `for` (over lists, text, maps and `range`), `repeat N times`, and `try/catch` error handling.
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
+
+## New in v0.3.2
+
+*   **Breaking: exact float equality**: `==` and `!=` compare numbers exactly, the same way map keys and sets do, so `0.1 + 0.2 == 0.3` is now `false` (as in Python, Go and Rust) and different large floats are no longer called equal. Compare float results with `abs(a - b) < 1e-9`.
+*   **Tests**: `xe test` runs every `*_test.xe` file, and `assert` and `assert_equal` stop a program with a clear message when a check fails.
+*   **Hashing and Encoding**: `sha256`, `sha384`, `md5`, `base64_encode` and `base64_decode`, for text or lists of bytes.
+*   **Secure Random**: `secure_random()` and `random_bytes(n)` read the operating system's secure random source. `random()` stays a fast generator for games and simulations, and is now seeded from the operating system too.
+*   **Signed Releases**: Releases are signed with minisign. `xe update` installs only a release whose signature and checksum match, and the install script checks the checksum, and the signature when minisign is installed.
+*   **Safer Builds and Requests**: Build and run directories and the build cache are private to the current user, `https` requests through `curl` need TLS 1.2 or newer, and the docs warn about command injection with `shell()`.
 
 ## New in v0.3.1
 
@@ -81,5 +90,5 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 The following areas are currently under development or not yet implemented:
 
 *   **Nested Definitions**: Functions and structs must be defined at the top level; use `lambda` for inline functions. Lambdas copy the variables they use when they are created.
-*   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite, compression or cryptography yet.
+*   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.
 *   **Concurrency**: There is currently no support for threads or asynchronous execution.

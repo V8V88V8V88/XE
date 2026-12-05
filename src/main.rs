@@ -27,6 +27,7 @@ fn print_usage() {
         "  xe install [--to <dir>]        Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
+    eprintln!("  xe test [path]                 Run every *_test.xe file under path (default: .)");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -42,6 +43,35 @@ fn print_compile_error(error: &CompilationFailure) {
 
 fn clean_temp_dir(path: &std::path::Path) {
     let _ = fs::remove_dir_all(path);
+}
+
+fn private_dir_builder(recursive: bool) -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let base = env::temp_dir();
+    let mut last = None;
+    for attempt in 0..100u32 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = base.join(format!("{prefix}_{}_{}_{}", std::process::id(), stamp, attempt));
+        match private_dir_builder(false).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => {
+                last = Some(e);
+                break;
+            }
+        }
+    }
+    let reason = last.map_or(String::new(), |e| e.to_string());
+    Err(format!("Error creating temporary directory: {reason}"))
 }
 
 #[cfg(unix)]
@@ -76,32 +106,94 @@ fn command_available(program: &Path) -> bool {
         .unwrap_or(false)
 }
 
+const RELEASE_PUBLIC_KEY: &str = "RWScf3TYmTGsFhvLm1c1xxovD8Hr3AU7cv1D9wFMxoKWk/Yo1LQvr6Vv";
+const RELEASE_SUMS: &str = "sha256sums.txt";
+
 fn update_xe() {
     let current_version = env!("CARGO_PKG_VERSION");
     println!("Checking for updates...");
+    if let Err(e) = run_update(current_version) {
+        eprintln!("Failed to update XE: {e}");
+        std::process::exit(1);
+    }
+}
 
-    let status = self_update::backends::github::Update::configure()
+fn run_update(current_version: &str) -> Result<(), String> {
+    let mut builder = self_update::backends::github::Update::configure();
+    builder
         .repo_owner("V8V88V8V88")
         .repo_name("XE")
         .bin_name("xe")
         .show_download_progress(true)
-        .current_version(current_version)
-        .build()
-        .and_then(|update| update.update());
+        .current_version(current_version);
 
-    match status {
-        Ok(status) => {
-            if status.is_updated() {
-                println!("Successfully updated to version {}!", status.version());
-            } else {
-                println!("XE is already up to date (version {}).", status.version());
-            }
-        }
-        Err(e) => {
-            eprintln!("Failed to update XE: {e}");
-            std::process::exit(1);
-        }
+    let releases = builder
+        .build()
+        .and_then(|update| update.get_latest_release())
+        .map_err(|e| e.to_string())?;
+    let release = releases.latest().ok_or("no XE release was found")?;
+    if !self_update::version::bump_is_greater(current_version, release.version())
+        .map_err(|e| e.to_string())?
+    {
+        println!("XE is already up to date (version {current_version}).");
+        return Ok(());
     }
+
+    let tag = format!("v{}", release.version());
+    let target = self_update::get_target();
+    let asset = release
+        .asset_for(target, None)
+        .ok_or_else(|| format!("release {tag} has no download for {target}"))?;
+    let sums = download_release_file(&tag, RELEASE_SUMS)?;
+    let signature = download_release_file(&tag, &format!("{RELEASE_SUMS}.minisig"))?;
+    verify_release_signature(RELEASE_PUBLIC_KEY, &sums, &signature, &tag)?;
+    let sums = std::str::from_utf8(&sums).map_err(|_| format!("{RELEASE_SUMS} for {tag} is not text"))?;
+    let checksum =
+        self_update::Checksum::from_sums_file(sums, asset.name()).map_err(|e| e.to_string())?;
+
+    let status = builder
+        .release_tag(&tag)
+        .verify_checksum(checksum)
+        .build()
+        .and_then(|update| update.update())
+        .map_err(|e| e.to_string())?;
+    println!("Successfully updated to version {}!", status.version());
+    Ok(())
+}
+
+fn download_release_file(tag: &str, name: &str) -> Result<Vec<u8>, String> {
+    let url = format!("https://github.com/V8V88V8V88/XE/releases/download/{tag}/{name}");
+    let mut body = Vec::new();
+    self_update::Download::from_url(url)
+        .max_download_size(1024 * 1024)
+        .download_to(&mut body)
+        .map_err(|e| format!("cannot download {name} for {tag}: {e}"))?;
+    Ok(body)
+}
+
+fn verify_release_signature(
+    public_key: &str,
+    sums: &[u8],
+    signature: &[u8],
+    tag: &str,
+) -> Result<(), String> {
+    let key = minisign_verify::PublicKey::from_base64(public_key)
+        .map_err(|e| format!("the release key built into XE is invalid: {e}"))?;
+    let signature = std::str::from_utf8(signature)
+        .ok()
+        .and_then(|text| minisign_verify::Signature::decode(text).ok())
+        .ok_or_else(|| format!("the signature for {tag} cannot be read"))?;
+    key.verify(sums, &signature, false)
+        .map_err(|_| format!("{RELEASE_SUMS} for {tag} is not signed with XE's release key"))?;
+    let expected = format!("xe {tag}");
+    if signature.trusted_comment() != expected {
+        return Err(format!(
+            "the signature is for {:?}, not {:?}",
+            signature.trusted_comment(),
+            expected
+        ));
+    }
+    Ok(())
 }
 
 fn rustc_executable_name() -> &'static str {
@@ -584,15 +676,18 @@ fn install_binary(args: &[String]) {
     }
 }
 
-fn compile_or_exit(input_file: &Path) -> String {
+fn compile_in_thread(input_file: &Path) -> Result<String, Box<CompilationFailure>> {
     let path = input_file.to_path_buf();
-    let result = std::thread::Builder::new()
+    std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(move || compile_path(&path))
         .expect("failed to start the compiler thread")
         .join()
-        .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-    match result {
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
+fn compile_or_exit(input_file: &Path) -> String {
+    match compile_in_thread(input_file) {
         Ok(code) => code,
         Err(e) => {
             print_compile_error(&e);
@@ -605,12 +700,7 @@ fn compile_or_exit(input_file: &Path) -> String {
 /// rustc runs in a private directory because it writes intermediate files next to its
 /// output, which would collide between concurrent builds.
 fn build_binary(rustc: &Path, rust_code: &str, output: &Path) -> Result<(), String> {
-    let unique_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp_dir = env::temp_dir().join(format!("xe_build_{}_{}", std::process::id(), unique_id));
-    fs::create_dir_all(&temp_dir).map_err(|e| format!("Error creating build directory: {e}"))?;
+    let temp_dir = create_private_temp_dir("xe_build")?;
     let source = temp_dir.join("main.rs");
     let executable = temp_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
 
@@ -723,7 +813,7 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
         }
     };
 
-    if let Some(dir) = cache_dir().filter(|dir| fs::create_dir_all(dir).is_ok()) {
+    if let Some(dir) = cache_dir().filter(|dir| private_dir_builder(true).create(dir).is_ok()) {
         let key = cache_key(rustc, rust_code);
         let cached = dir.join(executable_name(&key));
         if cached.is_file() {
@@ -739,12 +829,7 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
     }
 
     // No usable cache directory: build into a temporary directory.
-    let unique_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = env::temp_dir().join(format!("xe_run_{}_{}", std::process::id(), unique_id));
-    fs::create_dir_all(&dir).map_err(|e| format!("Error creating temporary directory: {e}"))?;
+    let dir = create_private_temp_dir("xe_run")?;
     let path = dir.join(executable_name("main"));
     let program = ProgramBinary::Temporary { dir, path };
     build_binary(rustc, rust_code, program.path())?;
@@ -776,6 +861,103 @@ fn prune_cache(dir: &Path) {
 fn is_cached_binary_name(name: &str) -> bool {
     let stem = name.strip_suffix(".exe").unwrap_or(name);
     stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let file_type = entry.file_type().map_err(unreadable)?;
+        if file_type.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                collect_test_files(&path, files)?;
+            }
+        } else if name.ends_with("_test.xe") && path.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn run_tests(root: PathBuf) -> i32 {
+    let mut files = Vec::new();
+    if root.is_file() {
+        files.push(root.clone());
+    } else if root.is_dir() {
+        if let Err(message) = collect_test_files(&root, &mut files) {
+            eprintln!("Error: {message}");
+            return 1;
+        }
+    } else {
+        eprintln!("Error: '{}' does not exist", root.display());
+        return 1;
+    }
+    files.sort();
+    if files.is_empty() {
+        println!("No test files found under '{}'. Test files end in _test.xe.", root.display());
+        return 0;
+    }
+
+    let rustc = ensure_rustc_available();
+    let mut failed = Vec::new();
+    for file in &files {
+        print!("test {} ... ", file.display());
+        let _ = io::stdout().flush();
+        let started = std::time::Instant::now();
+        let outcome = compile_in_thread(file)
+            .map_err(|e| {
+                println!("FAILED");
+                print_compile_error(&e);
+            })
+            .and_then(|code| {
+                cached_binary(&rustc, &code).map_err(|message| {
+                    println!("FAILED");
+                    eprintln!("{message}");
+                })
+            })
+            .and_then(|program| {
+                let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.clone());
+                let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+                let executable = std::path::absolute(program.path())
+                    .unwrap_or_else(|_| program.path().to_path_buf());
+                Command::new(executable)
+                    .current_dir(dir)
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| {
+                        println!("FAILED");
+                        eprintln!("Failed to run test: {e}");
+                    })
+            });
+        match outcome {
+            Ok(output) if output.status.success() => {
+                println!("ok ({:.2}s)", started.elapsed().as_secs_f64());
+            }
+            Ok(output) => {
+                println!("FAILED");
+                io::stdout().write_all(&output.stdout).ok();
+                io::stderr().write_all(&output.stderr).ok();
+                failed.push(file);
+            }
+            Err(()) => failed.push(file),
+        }
+    }
+
+    let passed = files.len() - failed.len();
+    println!();
+    if failed.is_empty() {
+        println!("test result: ok. {passed} passed; 0 failed");
+        0
+    } else {
+        println!("failures:");
+        for file in &failed {
+            println!("    {}", file.display());
+        }
+        println!("test result: FAILED. {passed} passed; {} failed", failed.len());
+        1
+    }
 }
 
 fn main() {
@@ -824,6 +1006,9 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        "test" => {
+            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));
+        }
         "run" => {
             if args.len() < 3 {
                 eprintln!("Error: No input file specified");
@@ -863,5 +1048,51 @@ fn main() {
             print_usage();
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_release_signature;
+
+    const KEY: &str = "RWRvzb3yqc419eDcThP7ciYXXyJWgiZZr3/Btfs4UcKLcm3ksi0vR6oX";
+    const SUMS: &str = "aaaa  xe-x86_64-unknown-linux-gnu.tar.gz\n";
+    const SIGNATURE: &str = "untrusted comment: signature from rsign secret key
+RURvzb3yqc419XiPYzUn7dYGou5+9V9O8MEcPw1vln0vbxYAbbY1VWckuX3PWf0JGSL85GBN+dAyu/RLbSR5Fi1cogLW/rewqwE=
+trusted comment: xe v9.9.9
+o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAnWXBaCQ==
+";
+
+    #[test]
+    fn accepts_a_signed_sums_file() {
+        assert!(verify_release_signature(KEY, SUMS.as_bytes(), SIGNATURE.as_bytes(), "v9.9.9").is_ok());
+    }
+
+    #[test]
+    fn rejects_changed_sums() {
+        let changed = SUMS.replace("aaaa", "bbbb");
+        assert!(verify_release_signature(KEY, changed.as_bytes(), SIGNATURE.as_bytes(), "v9.9.9").is_err());
+    }
+
+    #[test]
+    fn rejects_a_signature_for_another_release() {
+        assert!(verify_release_signature(KEY, SUMS.as_bytes(), SIGNATURE.as_bytes(), "v9.9.8").is_err());
+    }
+
+    #[test]
+    fn rejects_another_key() {
+        let other = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        assert!(verify_release_signature(other, SUMS.as_bytes(), SIGNATURE.as_bytes(), "v9.9.9").is_err());
+    }
+
+    #[test]
+    fn rejects_a_missing_or_broken_signature() {
+        assert!(verify_release_signature(KEY, SUMS.as_bytes(), b"", "v9.9.9").is_err());
+        assert!(verify_release_signature(KEY, SUMS.as_bytes(), b"Not Found", "v9.9.9").is_err());
+    }
+
+    #[test]
+    fn the_built_in_key_rejects_test_signatures() {
+        assert!(verify_release_signature(super::RELEASE_PUBLIC_KEY, SUMS.as_bytes(), SIGNATURE.as_bytes(), "v9.9.9").is_err());
     }
 }

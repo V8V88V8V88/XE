@@ -1563,16 +1563,8 @@ fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     })
 }
 
-/// Integers compare exactly; when a float is involved, numbers within a tiny relative
-/// tolerance compare equal, so `0.1 + 0.2 == 0.3`.
 fn xe_num_eq(a: XeNum, b: XeNum) -> bool {
-    match (a, b) {
-        (XeNum::Int(a), XeNum::Int(b)) => a == b,
-        _ => {
-            let (a, b) = (a.f(), b.f());
-            a == b || (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs()).max(1.0)
-        }
-    }
+    a == b
 }
 
 thread_local! {
@@ -2576,7 +2568,8 @@ thread_local! {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
-        (nanos ^ (std::process::id() as u64).rotate_left(32)) | 1
+        let keyed = std::collections::hash_map::RandomState::new();
+        std::hash::BuildHasher::hash_one(&keyed, (nanos, std::process::id())) | 1
     });
 }
 
@@ -2667,4 +2660,23 @@ fn xe_builtin_zip(args: Vec<XeValue>) -> XeValue {
 
 fn xe_builtin_error(message: &XeValue) {
     xe_runtime_error(&message.to_string());
+}
+
+fn xe_builtin_assert(condition: &XeValue, message: Option<&XeValue>) {
+    if !xe_truthy(condition) {
+        match message {
+            Some(message) => xe_runtime_error(&format!("assertion failed: {}", message)),
+            None => xe_runtime_error("assertion failed"),
+        }
+    }
+}
+
+fn xe_builtin_assert_equal(actual: &XeValue, expected: &XeValue, message: Option<&XeValue>) {
+    if !xe_eq(actual, expected) {
+        let detail = format!("expected {}, got {}", XeItem(expected), XeItem(actual));
+        match message {
+            Some(message) => xe_runtime_error(&format!("assertion failed: {}: {}", message, detail)),
+            None => xe_runtime_error(&format!("assertion failed: {}", detail)),
+        }
+    }
 }
