@@ -1,0 +1,10 @@
+total = 0.1 + 0.2
+print("0.1 + 0.2 =", total)
+print("exactly 0.3?", total == 0.3)
+print("close to 0.3?", abs(total - 0.3) < 1e-9)
+
+prices = {0.3: "thirty cents"}
+print("found as a key?", has_key(prices, total))
+print("rounded key found?", has_key(prices, round(total * 100) / 100))
+
+print("3 == 3.0?", 3 == 3.0)

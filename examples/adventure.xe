@@ -15,9 +15,13 @@ while playing:
     print("3. Check your pockets")
     print("4. Give up and go home")
     
-    choice = input("> ")
+    write("> ")
+    choice = read_line()
     
-    if choice == "1":
+    if choice == none:
+        print("")
+        playing = false
+    elif choice == "1":
         print("A giant spider blocks your path!")
         if has_coin:
             print("You throw your shiny coin at it. The spider is confused.")

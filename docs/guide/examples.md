@@ -151,6 +151,83 @@ Run it:
 xe run examples/modules/main.xe
 ```
 
+`math_utils_test.xe` tests the two modules. `xe test` finds every file ending in `_test.xe`:
+
+```xe
+from math_utils import double
+from strings import shout
+
+assert_equal(double(21), 42)
+assert_equal(double(-3), -6)
+assert_equal(double(0.5), 1.0, "double works on floats")
+assert_equal(shout("hi"), "hi!")
+assert(double(2) > 2, "double grows positive numbers")
+```
+
+```bash
+xe test examples
+```
+
+## Float equality
+
+Source: `examples/floats.xe`
+
+Numbers compare exactly, the same way map keys and sets do. Compare float results with a
+tolerance instead of `==`.
+
+```xe
+total = 0.1 + 0.2
+print("0.1 + 0.2 =", total)
+print("exactly 0.3?", total == 0.3)
+print("close to 0.3?", abs(total - 0.3) < 1e-9)
+
+prices = {0.3: "thirty cents"}
+print("found as a key?", has_key(prices, total))
+print("rounded key found?", has_key(prices, round(total * 100) / 100))
+
+print("3 == 3.0?", 3 == 3.0)
+```
+
+Output:
+
+```text
+0.1 + 0.2 = 0.30000000000000004
+exactly 0.3? false
+close to 0.3? true
+found as a key? false
+rounded key found? true
+3 == 3.0? true
+```
+
+## Hashing and secure tokens
+
+Source: `examples/hashing.xe`
+
+```xe
+message = "hello, XE"
+print("sha256:", sha256(message))
+print("md5:   ", md5(message))
+
+encoded = base64_encode(message)
+print("base64:", encoded, "->", base64_decode(encoded))
+
+saved = sha256("file contents v1")
+print("changed?", sha256("file contents v2") != saved)
+
+token = base64_encode(random_bytes(24))
+print("new token has", length(token), "characters")
+```
+
+Output (the token is different on every run):
+
+```text
+sha256: 5672a5eebbe5cd6bde754f8dc2f3826c788c62b3a8f8e45021e4229844b92226
+md5:    27859ef31c4e578e8ba8b87f5b2c3689
+base64: aGVsbG8sIFhF -> hello, XE
+changed? true
+new token has 32 characters
+```
+
 ## More practice examples
 
 ### Factorial
@@ -238,6 +315,7 @@ while running:
 Source: `examples/adventure.xe`
 
 A choice-based mini-game showing how to use flags and nested conditionals for game logic.
+`read_line()` returns `none` at the end of input, so the game also stops when input runs out.
 
 ```xe
 print("Welcome to the Dark Forest!")
@@ -254,9 +332,13 @@ while playing:
     print("3. Check your pockets")
     print("4. Give up and go home")
     
-    choice = input("> ")
+    write("> ")
+    choice = read_line()
     
-    if choice == "1":
+    if choice == none:
+        print("")
+        playing = false
+    elif choice == "1":
         print("A giant spider blocks your path!")
         if has_coin:
             print("You throw your shiny coin at it. The spider is confused.")
@@ -302,9 +384,13 @@ while running:
     print("2. Kilometers to Miles")
     print("3. Quit")
     
-    choice = input("Select a conversion: ")
+    write("Select a conversion: ")
+    choice = read_line()
     
-    if choice == "1":
+    if choice == none:
+        print("")
+        running = false
+    elif choice == "1":
         c_text = input("Enter temperature in Celsius: ")
         c = convert(c_text, "number")
         f = (c * 9 / 5) + 32

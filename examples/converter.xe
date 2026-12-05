@@ -10,9 +10,13 @@ while running:
     print("2. Kilometers to Miles")
     print("3. Quit")
     
-    choice = input("Select a conversion: ")
+    write("Select a conversion: ")
+    choice = read_line()
     
-    if choice == "1":
+    if choice == none:
+        print("")
+        running = false
+    elif choice == "1":
         c_text = input("Enter temperature in Celsius: ")
         c = convert(c_text, "number")
         f = (c * 9 / 5) + 32

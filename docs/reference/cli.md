@@ -35,8 +35,9 @@ xe help
 - Output of passing files is hidden; a failing file's output and error are shown
 - Exits with code 1 if any file fails
 
+For example, `math_test.xe`:
+
 ```xe
-# math_test.xe
 assert_equal(gcd(12, 18), 6)
 assert(sorted([3, 1, 2]) == [1, 2, 3], "sorted() orders numbers")
 ```

@@ -1,0 +1,8 @@
+from math_utils import double
+from strings import shout
+
+assert_equal(double(21), 42)
+assert_equal(double(-3), -6)
+assert_equal(double(0.5), 1.0, "double works on floats")
+assert_equal(shout("hi"), "hi!")
+assert(double(2) > 2, "double grows positive numbers")
