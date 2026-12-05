@@ -44,6 +44,37 @@ fn clean_temp_dir(path: &std::path::Path) {
     let _ = fs::remove_dir_all(path);
 }
 
+/// Creates directories that only the current user can open.
+fn private_dir_builder(recursive: bool) -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+/// Creates a new private directory under the system temporary directory.
+fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let base = env::temp_dir();
+    let mut last = None;
+    for attempt in 0..100u32 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = base.join(format!("{prefix}_{}_{}_{}", std::process::id(), stamp, attempt));
+        match private_dir_builder(false).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => {
+                last = Some(e);
+                break;
+            }
+        }
+    }
+    let reason = last.map_or(String::new(), |e| e.to_string());
+    Err(format!("Error creating temporary directory: {reason}"))
+}
+
 #[cfg(unix)]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
@@ -605,12 +636,7 @@ fn compile_or_exit(input_file: &Path) -> String {
 /// rustc runs in a private directory because it writes intermediate files next to its
 /// output, which would collide between concurrent builds.
 fn build_binary(rustc: &Path, rust_code: &str, output: &Path) -> Result<(), String> {
-    let unique_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp_dir = env::temp_dir().join(format!("xe_build_{}_{}", std::process::id(), unique_id));
-    fs::create_dir_all(&temp_dir).map_err(|e| format!("Error creating build directory: {e}"))?;
+    let temp_dir = create_private_temp_dir("xe_build")?;
     let source = temp_dir.join("main.rs");
     let executable = temp_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
 
@@ -723,7 +749,7 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
         }
     };
 
-    if let Some(dir) = cache_dir().filter(|dir| fs::create_dir_all(dir).is_ok()) {
+    if let Some(dir) = cache_dir().filter(|dir| private_dir_builder(true).create(dir).is_ok()) {
         let key = cache_key(rustc, rust_code);
         let cached = dir.join(executable_name(&key));
         if cached.is_file() {
@@ -739,12 +765,7 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
     }
 
     // No usable cache directory: build into a temporary directory.
-    let unique_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = env::temp_dir().join(format!("xe_run_{}_{}", std::process::id(), unique_id));
-    fs::create_dir_all(&dir).map_err(|e| format!("Error creating temporary directory: {e}"))?;
+    let dir = create_private_temp_dir("xe_run")?;
     let path = dir.join(executable_name("main"));
     let program = ProgramBinary::Temporary { dir, path };
     build_binary(rustc, rust_code, program.path())?;

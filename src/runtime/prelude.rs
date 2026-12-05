@@ -2576,7 +2576,8 @@ thread_local! {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
-        (nanos ^ (std::process::id() as u64).rotate_left(32)) | 1
+        let keyed = std::collections::hash_map::RandomState::new();
+        std::hash::BuildHasher::hash_one(&keyed, (nanos, std::process::id())) | 1
     });
 }
 

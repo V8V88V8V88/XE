@@ -872,7 +872,7 @@ fn xe_net_http_curl(
     let head_file = dir.0.join("response-headers");
     let field_file = dir.0.join("request-headers");
     command
-        .args(["-q", "-sS", "-g", "--max-time", "30", "-D"])
+        .args(["-q", "-sS", "-g", "--proto", "=https", "--tlsv1.2", "--max-time", "30", "-D"])
         .arg(&head_file);
     if method == "HEAD" {
         command.arg("-I");

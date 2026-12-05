@@ -47,6 +47,16 @@ When `input` is given it is sent to the program's standard input. Otherwise the 
 shares XE's standard input, so read it either in XE or in the program, not both: input
 that `read_line` or `input` has already buffered is not passed on.
 
+Prefer `run` whenever any part of the command comes from outside the program, such as user
+input, a file or a web response. `shell` hands the whole text to the shell, so a value like
+`"x; rm -rf ~"` runs as a second command. `run` passes each argument as it is.
+
+```xe
+name = input()
+run("grep", [name, "notes.txt"])       # safe: name is one argument
+shell(f"grep {name} notes.txt")        # unsafe: the shell reads name as code
+```
+
 ```xe
 result = run("git", ["status", "--short"])
 if result["code"] != 0:
