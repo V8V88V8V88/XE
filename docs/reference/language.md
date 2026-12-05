@@ -84,7 +84,7 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 - `*` multiplies numbers, and repeats a list or text: `[0] * 3` is `[0, 0, 0]` and `"ab" * 2` is `"abab"`. The count must be a whole number from 0 up. A repeated list holds the same items, so `[[0] * w] * h` makes `h` references to one row; build a grid with `[[0] * w for y in range(h)]`.
 - `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
-- `==` compares values deeply. Integers compare exactly; when a float is involved, numbers within a tiny relative tolerance are equal, so `0.1 + 0.2 == 0.3`.
+- `==` compares values deeply. Numbers compare exactly, the same way map keys and sets do, so `3 == 3.0` is `true` but `0.1 + 0.2 == 0.3` is `false`, as in Python, Go and Rust. To compare results of float arithmetic, check the difference: `abs(a - b) < 1e-9`.
 - `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
 - `a if condition else b` evaluates `condition` and then only one of `a` and `b`.

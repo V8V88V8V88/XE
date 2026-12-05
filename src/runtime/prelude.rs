@@ -1563,16 +1563,9 @@ fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     })
 }
 
-/// Integers compare exactly; when a float is involved, numbers within a tiny relative
-/// tolerance compare equal, so `0.1 + 0.2 == 0.3`.
+/// Numbers compare exactly, as map keys do, so `0.1 + 0.2 == 0.3` is false.
 fn xe_num_eq(a: XeNum, b: XeNum) -> bool {
-    match (a, b) {
-        (XeNum::Int(a), XeNum::Int(b)) => a == b,
-        _ => {
-            let (a, b) = (a.f(), b.f());
-            a == b || (a - b).abs() <= f64::EPSILON * a.abs().max(b.abs()).max(1.0)
-        }
-    }
+    a == b
 }
 
 thread_local! {
