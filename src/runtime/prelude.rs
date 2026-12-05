@@ -1563,7 +1563,6 @@ fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     })
 }
 
-/// Numbers compare exactly, as map keys do, so `0.1 + 0.2 == 0.3` is false.
 fn xe_num_eq(a: XeNum, b: XeNum) -> bool {
     a == b
 }

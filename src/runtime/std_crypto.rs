@@ -1,5 +1,3 @@
-// XE runtime module: hashing, base64 and secure random numbers. Added to a program only when it uses one of these builtins.
-
 fn xe_hash_input(name: &str, data: &XeValue) -> Vec<u8> {
     match data {
         XeValue::Text(text) => text.as_str().as_bytes().to_vec(),

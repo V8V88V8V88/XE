@@ -45,7 +45,6 @@ fn clean_temp_dir(path: &std::path::Path) {
     let _ = fs::remove_dir_all(path);
 }
 
-/// Creates directories that only the current user can open.
 fn private_dir_builder(recursive: bool) -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(recursive);
@@ -54,7 +53,6 @@ fn private_dir_builder(recursive: bool) -> fs::DirBuilder {
     builder
 }
 
-/// Creates a new private directory under the system temporary directory.
 fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
     let base = env::temp_dir();
     let mut last = None;
@@ -120,7 +118,6 @@ fn update_xe() {
     }
 }
 
-/// Updates only to a release whose sums file carries XE's signature and whose archive matches it.
 fn run_update(current_version: &str) -> Result<(), String> {
     let mut builder = self_update::backends::github::Update::configure();
     builder
@@ -883,7 +880,6 @@ fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Runs each test file as its own program, from the file's directory, and reports the results.
 fn run_tests(root: PathBuf) -> i32 {
     let mut files = Vec::new();
     if root.is_file() {
