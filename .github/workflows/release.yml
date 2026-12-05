@@ -161,6 +161,35 @@ jobs:
           cd dist
           sha256sum * > sha256sums.txt
 
+      - name: Sign checksums
+        shell: bash
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::The MINISIGN_SECRET_KEY secret is not set. Refusing to publish an unsigned release."
+            exit 1
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q minisign
+          key="$RUNNER_TEMP/xe-release.key"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          minisign -S -s "$key" -m dist/sha256sums.txt -t "xe $TAG"
+          rm -f "$key"
+          algorithm=$(sed -n 2p dist/sha256sums.txt.minisig | base64 -d | head -c 2)
+          if [ "$algorithm" != "ED" ]; then
+            echo "::error::The signature is not prehashed (ED), so xe update would reject it."
+            exit 1
+          fi
+          for file in src/main.rs docs/public/install.sh; do
+            public=$(sed -nE 's/^(const )?RELEASE_PUBLIC_KEY(: &str)? ?= ?"([^"]*)";?$/\3/p' "$file")
+            minisign -V -q -P "$public" -m dist/sha256sums.txt || {
+              echo "::error::RELEASE_PUBLIC_KEY in $file does not match the signing key."
+              exit 1
+            }
+          done
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
