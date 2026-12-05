@@ -463,3 +463,47 @@ fn xe_test_runs_every_test_file() {
     assert!(String::from_utf8_lossy(&single.stdout).contains("1 passed"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn xe_test_skips_symlink_loops_and_reports_unreadable_dirs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch_dir();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/a_test.xe"), "assert(true)\n").unwrap();
+    std::os::unix::fs::symlink("..", dir.join("sub/back")).unwrap();
+    let run = |cwd: &std::path::Path, cache: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+            .env("XE_CACHE_DIR", cache)
+            .current_dir(cwd)
+            .arg("test")
+            .output()
+            .expect("run xe test")
+    };
+    let cache = std::env::temp_dir().join("xe_test_cache");
+
+    let looped = run(&dir, &cache);
+    let stdout = String::from_utf8_lossy(&looped.stdout);
+    assert!(looped.status.success(), "{stdout}");
+    assert_eq!(stdout.matches("a_test.xe ... ok").count(), 1, "{stdout}");
+
+    let locked = dir.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("x_test.xe"), "assert(false)\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_err() {
+        let blocked = run(&dir, &cache);
+        assert_eq!(blocked.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&blocked.stderr).contains("cannot read"));
+    }
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&locked).unwrap();
+
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("tests/m_test.xe"), "assert_equal(1 + 1, 2)\n").unwrap();
+    let relative = run(&dir, std::path::Path::new(".xe-cache"));
+    let stdout = String::from_utf8_lossy(&relative.stdout);
+    assert!(relative.status.success(), "{stdout}{}", String::from_utf8_lossy(&relative.stderr));
+    assert!(stdout.contains("m_test.xe ... ok"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

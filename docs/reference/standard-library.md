@@ -49,12 +49,21 @@ that `read_line` or `input` has already buffered is not passed on.
 
 Prefer `run` whenever any part of the command comes from outside the program, such as user
 input, a file or a web response. `shell` hands the whole text to the shell, so a value like
-`"x; rm -rf ~"` runs as a second command. `run` passes each argument as it is.
+`"x; rm -rf ~"` runs as a second command. `run` passes each argument as it is. Put `"--"`
+before a value from outside the program too, so a value like `"--help"` is not read as an
+option.
+
+Safe, because `name` stays one argument:
 
 ```xe
 name = input()
-run("grep", [name, "notes.txt"])       # safe: name is one argument
-shell(f"grep {name} notes.txt")        # unsafe: the shell reads name as code
+run("grep", ["--", name, "notes.txt"])
+```
+
+Unsafe, because the shell reads `name` as code:
+
+```xe
+shell(f"grep {name} notes.txt")
 ```
 
 ```xe
@@ -182,9 +191,11 @@ write_file("config.json", to_json(config, 2))
 | `random_bytes(n)` | List of `n` secure random bytes (up to 1048576) |
 
 `data` is text (hashed as UTF-8) or a list of bytes from `0` to `255`, such as the result
-of `to_bytes`. `md5` is broken for security: use it only for puzzles and old formats, and
-`sha256` or `sha384` for anything that must not be forged. A hash is not a password store:
-plain `sha256(password)` can be brute-forced quickly.
+of `to_bytes`. `md5` is broken for security: use it only for puzzles and old formats.
+`sha256` and `sha384` detect a change only when you compare against a digest from a source
+you trust. A plain digest does not prove who wrote a message, because anyone who can replace
+the message can compute a matching digest. XE has no MAC or signature function yet. A hash
+is not a password store either: plain `sha256(password)` can be brute-forced quickly.
 
 Use `secure_random` and `random_bytes` for passwords, tokens and keys. `random()` is faster
 but predictable, so keep it for games, simulations and shuffling test data.

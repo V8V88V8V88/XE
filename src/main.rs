@@ -863,21 +863,22 @@ fn is_cached_binary_name(name: &str) -> bool {
     stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.filter_map(std::result::Result::ok) {
+fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if path.is_dir() {
+        let file_type = entry.file_type().map_err(unreadable)?;
+        if file_type.is_dir() {
             if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                collect_test_files(&path, files);
+                collect_test_files(&path, files)?;
             }
-        } else if name.ends_with("_test.xe") {
+        } else if name.ends_with("_test.xe") && path.is_file() {
             files.push(path);
         }
     }
+    Ok(())
 }
 
 fn run_tests(root: PathBuf) -> i32 {
@@ -885,7 +886,10 @@ fn run_tests(root: PathBuf) -> i32 {
     if root.is_file() {
         files.push(root.clone());
     } else if root.is_dir() {
-        collect_test_files(&root, &mut files);
+        if let Err(message) = collect_test_files(&root, &mut files) {
+            eprintln!("Error: {message}");
+            return 1;
+        }
     } else {
         eprintln!("Error: '{}' does not exist", root.display());
         return 1;
@@ -916,7 +920,9 @@ fn run_tests(root: PathBuf) -> i32 {
             .and_then(|program| {
                 let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.clone());
                 let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-                Command::new(program.path())
+                let executable = std::path::absolute(program.path())
+                    .unwrap_or_else(|_| program.path().to_path_buf());
+                Command::new(executable)
                     .current_dir(dir)
                     .stdin(Stdio::null())
                     .output()

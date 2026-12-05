@@ -89,7 +89,8 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 
 The script checks the download against the release's `sha256sums.txt`. If
 [minisign](https://jedisct1.github.io/minisign/) is installed, it also checks that file's
-signature, so a tampered release is refused. Releases before signing began need
+signature and that it was made for the version being installed, so a tampered or swapped
+release is refused. Releases before signing began need
 `XE_ALLOW_UNSIGNED=1` when minisign is installed.
 
 ### 2. Windows Installation
