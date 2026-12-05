@@ -2662,3 +2662,22 @@ fn xe_builtin_zip(args: Vec<XeValue>) -> XeValue {
 fn xe_builtin_error(message: &XeValue) {
     xe_runtime_error(&message.to_string());
 }
+
+fn xe_builtin_assert(condition: &XeValue, message: Option<&XeValue>) {
+    if !xe_truthy(condition) {
+        match message {
+            Some(message) => xe_runtime_error(&format!("assertion failed: {}", message)),
+            None => xe_runtime_error("assertion failed"),
+        }
+    }
+}
+
+fn xe_builtin_assert_equal(actual: &XeValue, expected: &XeValue, message: Option<&XeValue>) {
+    if !xe_eq(actual, expected) {
+        let detail = format!("expected {}, got {}", XeItem(expected), XeItem(actual));
+        match message {
+            Some(message) => xe_runtime_error(&format!("assertion failed: {}: {}", message, detail)),
+            None => xe_runtime_error(&format!("assertion failed: {}", detail)),
+        }
+    }
+}

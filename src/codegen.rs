@@ -1416,6 +1416,14 @@ impl CodeGenerator {
                 Builtin::Round => format!("xe_builtin_round({}, {})", a[0], optional(1)),
                 Builtin::Random | Builtin::Args => format!("xe_builtin_{name}()"),
                 Builtin::Exit => format!("xe_builtin_exit({})", optional(0)),
+                Builtin::Assert => match a.get(1) {
+                    Some(message) => format!("xe_builtin_assert(&{}, Some(&{message}))", a[0]),
+                    None => format!("xe_builtin_assert(&{}, None)", a[0]),
+                },
+                Builtin::AssertEqual => match a.get(2) {
+                    Some(message) => format!("xe_builtin_assert_equal(&{}, &{}, Some(&{message}))", a[0], a[1]),
+                    None => format!("xe_builtin_assert_equal(&{}, &{}, None)", a[0], a[1]),
+                },
                 _ if signature.max_args.is_none() => {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }

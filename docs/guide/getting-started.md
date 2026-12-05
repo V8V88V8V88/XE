@@ -81,11 +81,16 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > **Custom directory or specific version:**
 > ```bash
 > # Install to a custom directory (e.g. ~/bin)
-> XE_INSTALL_DIR="$HOME/bin" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_INSTALL_DIR="$HOME/bin" bash
 >
 > # Install a specific release version
-> XE_VERSION="v0.3.1" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.1" bash
 > ```
+
+The script checks the download against the release's `sha256sums.txt`. If
+[minisign](https://jedisct1.github.io/minisign/) is installed, it also checks that file's
+signature, so a tampered release is refused. Releases before signing began need
+`XE_ALLOW_UNSIGNED=1` when minisign is installed.
 
 ### 2. Windows Installation
 

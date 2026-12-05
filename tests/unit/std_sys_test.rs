@@ -409,3 +409,57 @@ fn timestamp_works_as_a_method_and_value() {
     let source = "y = 2000\nprint(y.timestamp(2, 29))\nf = timestamp\nprint(f(2000, 2, 29, 1), f(1970, 1, 2, 0, 0, 0.25))\nd = date(timestamp(999999, 12, 31, 23, 59, 59))\nprint(d[\"year\"], d[\"yearday\"])\nd = date(timestamp(-999999, 1, 1))\nprint(d[\"year\"], d[\"month\"], d[\"day\"])\n";
     assert_eq!(output_of(source), "951782400\n951786000 86400.25\n999999 365\n-999999 1 1\n");
 }
+
+#[test]
+fn assert_and_assert_equal() {
+    assert_eq!(
+        output_of("assert(1 + 1 == 2)\nassert_equal([1, \"a\"], [1, \"a\"])\ntry:\n    assert(false, \"boom\")\ncatch e:\n    print(e)\nf = assert\nf(true)\nprint(\"done\")\n"),
+        "assertion failed: boom\ndone\n"
+    );
+    assert!(error_of("assert(0)\n").contains("at line 1: assertion failed"));
+    assert!(error_of("assert(length([]) > 0, \"list is empty\")\n").contains("assertion failed: list is empty"));
+    assert!(error_of("assert_equal(0.1 + 0.2, 0.3)\n").contains("assertion failed: expected 0.3, got 0.30000000000000004"));
+    assert!(error_of("assert_equal(\"a\", \"b\", \"names\")\n").contains("assertion failed: names: expected \"b\", got \"a\""));
+}
+
+#[test]
+fn xe_test_runs_every_test_file() {
+    let dir = scratch_dir();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+    std::fs::write(dir.join("math_test.xe"), "assert_equal(1 + 1, 2)\nprint(\"quiet\")\n").unwrap();
+    std::fs::write(dir.join("lib/data.txt"), "hi").unwrap();
+    std::fs::write(dir.join("lib/text_test.xe"), "assert(read_file(\"data.txt\") == \"hi\")\n").unwrap();
+    std::fs::write(dir.join(".hidden/skip_test.xe"), "assert(false)\n").unwrap();
+    std::fs::write(dir.join("helper.xe"), "assert(false)\n").unwrap();
+    let run = |path: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+            .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+            .arg("test")
+            .arg(path)
+            .output()
+            .expect("run xe test")
+    };
+
+    let passing = run(&dir);
+    let stdout = String::from_utf8_lossy(&passing.stdout);
+    assert!(passing.status.success(), "{stdout}");
+    assert!(stdout.contains("math_test.xe ... ok"), "{stdout}");
+    assert!(stdout.contains("text_test.xe ... ok"), "{stdout}");
+    assert!(!stdout.contains("skip_test") && !stdout.contains("helper") && !stdout.contains("quiet"), "{stdout}");
+    assert!(stdout.contains("test result: ok. 2 passed; 0 failed"), "{stdout}");
+
+    std::fs::write(dir.join("lib/fail_test.xe"), "assert_equal(2 * 2, 5, \"math\")\n").unwrap();
+    let failing = run(&dir);
+    let stdout = String::from_utf8_lossy(&failing.stdout);
+    let stderr = String::from_utf8_lossy(&failing.stderr);
+    assert_eq!(failing.status.code(), Some(1));
+    assert!(stdout.contains("fail_test.xe ... FAILED"), "{stdout}");
+    assert!(stderr.contains("assertion failed: math: expected 5, got 4"), "{stderr}");
+    assert!(stdout.contains("test result: FAILED. 2 passed; 1 failed"), "{stdout}");
+
+    let single = run(&dir.join("math_test.xe"));
+    assert!(single.status.success());
+    assert!(String::from_utf8_lossy(&single.stdout).contains("1 passed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

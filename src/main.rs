@@ -27,6 +27,7 @@ fn print_usage() {
         "  xe install [--to <dir>]        Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
+    eprintln!("  xe test [path]                 Run every *_test.xe file under path (default: .)");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -678,15 +679,18 @@ fn install_binary(args: &[String]) {
     }
 }
 
-fn compile_or_exit(input_file: &Path) -> String {
+fn compile_in_thread(input_file: &Path) -> Result<String, Box<CompilationFailure>> {
     let path = input_file.to_path_buf();
-    let result = std::thread::Builder::new()
+    std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(move || compile_path(&path))
         .expect("failed to start the compiler thread")
         .join()
-        .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-    match result {
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
+fn compile_or_exit(input_file: &Path) -> String {
+    match compile_in_thread(input_file) {
         Ok(code) => code,
         Err(e) => {
             print_compile_error(&e);
@@ -862,6 +866,98 @@ fn is_cached_binary_name(name: &str) -> bool {
     stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(std::result::Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                collect_test_files(&path, files);
+            }
+        } else if name.ends_with("_test.xe") {
+            files.push(path);
+        }
+    }
+}
+
+/// Runs each test file as its own program, from the file's directory, and reports the results.
+fn run_tests(root: PathBuf) -> i32 {
+    let mut files = Vec::new();
+    if root.is_file() {
+        files.push(root.clone());
+    } else if root.is_dir() {
+        collect_test_files(&root, &mut files);
+    } else {
+        eprintln!("Error: '{}' does not exist", root.display());
+        return 1;
+    }
+    files.sort();
+    if files.is_empty() {
+        println!("No test files found under '{}'. Test files end in _test.xe.", root.display());
+        return 0;
+    }
+
+    let rustc = ensure_rustc_available();
+    let mut failed = Vec::new();
+    for file in &files {
+        print!("test {} ... ", file.display());
+        let _ = io::stdout().flush();
+        let started = std::time::Instant::now();
+        let outcome = compile_in_thread(file)
+            .map_err(|e| {
+                println!("FAILED");
+                print_compile_error(&e);
+            })
+            .and_then(|code| {
+                cached_binary(&rustc, &code).map_err(|message| {
+                    println!("FAILED");
+                    eprintln!("{message}");
+                })
+            })
+            .and_then(|program| {
+                let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.clone());
+                let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+                Command::new(program.path())
+                    .current_dir(dir)
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| {
+                        println!("FAILED");
+                        eprintln!("Failed to run test: {e}");
+                    })
+            });
+        match outcome {
+            Ok(output) if output.status.success() => {
+                println!("ok ({:.2}s)", started.elapsed().as_secs_f64());
+            }
+            Ok(output) => {
+                println!("FAILED");
+                io::stdout().write_all(&output.stdout).ok();
+                io::stderr().write_all(&output.stderr).ok();
+                failed.push(file);
+            }
+            Err(()) => failed.push(file),
+        }
+    }
+
+    let passed = files.len() - failed.len();
+    println!();
+    if failed.is_empty() {
+        println!("test result: ok. {passed} passed; 0 failed");
+        0
+    } else {
+        println!("failures:");
+        for file in &failed {
+            println!("    {}", file.display());
+        }
+        println!("test result: FAILED. {passed} passed; {} failed", failed.len());
+        1
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -907,6 +1003,9 @@ fn main() {
                 eprintln!("Usage: xe compile <file.xe> [-o <output>]");
                 std::process::exit(1);
             }
+        }
+        "test" => {
+            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));
         }
         "run" => {
             if args.len() < 3 {

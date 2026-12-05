@@ -141,6 +141,8 @@ pub enum Builtin {
     Base64Decode,
     SecureRandom,
     RandomBytes,
+    Assert,
+    AssertEqual,
 }
 
 /// Optional parts of the runtime. A module's source is added to a compiled program only
@@ -343,6 +345,8 @@ impl Builtin {
         Builtin::Base64Decode,
         Builtin::SecureRandom,
         Builtin::RandomBytes,
+        Builtin::Assert,
+        Builtin::AssertEqual,
     ];
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -495,6 +499,8 @@ impl Builtin {
             Builtin::Base64Decode => "base64_decode",
             Builtin::SecureRandom => "secure_random",
             Builtin::RandomBytes => "random_bytes",
+            Builtin::Assert => "assert",
+            Builtin::AssertEqual => "assert_equal",
         }
     }
 
@@ -717,6 +723,8 @@ impl Builtin {
             Builtin::Base64Decode => sig(1, Some(1), vec![Text], Text),
             Builtin::SecureRandom => sig(0, Some(0), vec![], Number),
             Builtin::RandomBytes => sig(1, Some(1), vec![Number], List),
+            Builtin::Assert => sig(1, Some(2), vec![Unknown, Unknown], Void),
+            Builtin::AssertEqual => sig(2, Some(3), vec![Unknown, Unknown, Unknown], Void),
         }
     }
 }

@@ -354,6 +354,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `exit()`, `exit(code)` | Stop the program |
 | `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)` | Files |
 | `error(message)` | Raise a runtime error |
+| `assert(condition)`, `assert(condition, message)` | Raise a runtime error unless `condition` is truthy |
+| `assert_equal(actual, expected)`, `assert_equal(actual, expected, message)` | Raise a runtime error showing both values unless they are equal |
 
 ## Errors
 
