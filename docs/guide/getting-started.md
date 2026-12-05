@@ -91,7 +91,8 @@ The script checks the download against the release's `sha256sums.txt`. If
 [minisign](https://jedisct1.github.io/minisign/) is installed, it also checks that file's
 signature and that it was made for the version being installed, so a tampered or swapped
 release is refused. Releases before signing began need
-`XE_ALLOW_UNSIGNED=1` when minisign is installed.
+`XE_ALLOW_UNSIGNED=1` when minisign is installed. The script first looks up the tag of the
+latest release with `curl` or `wget`; if it cannot, it stops and asks you to set `XE_VERSION`.
 
 ### 2. Windows Installation
 

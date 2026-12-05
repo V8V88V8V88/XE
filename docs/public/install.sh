@@ -122,7 +122,7 @@ try_download() {
   if need_cmd curl; then
     curl -fsSL "$url" -o "$output"
   elif need_cmd wget; then
-    wget -qO "$output" "$url"
+    wget -nv --timeout=10 --tries=3 -O "$output" "$url" 2>/dev/null
   else
     fail "curl or wget is required to download XE."
   fi
@@ -155,18 +155,8 @@ verify_download() {
     local signed_for
     signed_for="$(minisign -V -Q -P "$RELEASE_PUBLIC_KEY" -m "$sums" -x "${sums}.minisig")" \
       || fail "${SUMS_NAME} is not signed with XE's release key. Do not use this download."
-    case "$VERSION" in
-      latest)
-        case "$signed_for" in
-          "xe v"*) ;;
-          *) fail "the signature is for \"${signed_for}\", not an XE release. Do not use this download." ;;
-        esac
-        ;;
-      *)
-        [ "$signed_for" = "xe ${VERSION}" ] \
-          || fail "the signature is for \"${signed_for}\", not \"xe ${VERSION}\". Do not use this download."
-        ;;
-    esac
+    [ "$signed_for" = "xe ${VERSION}" ] \
+      || fail "the signature is for \"${signed_for}\", not \"xe ${VERSION}\". Do not use this download."
     log "Signature verified for ${signed_for}."
   elif need_cmd minisign; then
     log "This release is not signed, so only the checksum was checked."
@@ -183,12 +173,28 @@ verify_download() {
 
 resolve_latest_tag() {
   local url
-  need_cmd curl || return 1
-  url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")" || return 1
-  case "$url" in
-    */releases/tag/v*) printf '%s' "${url##*/releases/tag/}" ;;
-    *) return 1 ;;
-  esac
+  local body
+  local tag
+  local api="https://api.github.com/repos/${REPO}/releases/latest"
+
+  if need_cmd curl; then
+    url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null)" || url=""
+    case "$url" in
+      */releases/tag/v*)
+        printf '%s' "${url##*/releases/tag/}"
+        return 0
+        ;;
+    esac
+    body="$(curl -fsSL "$api" 2>/dev/null)" || return 1
+  elif need_cmd wget; then
+    body="$(wget -nv --timeout=10 --tries=3 -O- "$api" 2>/dev/null)" || return 1
+  else
+    return 1
+  fi
+
+  tag="$(printf '%s\n' "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\(v[^"]*\)".*/\1/p' | head -n 1)"
+  [ -n "$tag" ] || return 1
+  printf '%s' "$tag"
 }
 
 main() {
@@ -205,17 +211,10 @@ main() {
   asset="$(asset_name_for "$os" "$arch")"
 
   if [ "$VERSION" = "latest" ]; then
-    local tag
-    if tag="$(resolve_latest_tag)"; then
-      VERSION="$tag"
-    fi
+    VERSION="$(resolve_latest_tag)" \
+      || fail "cannot find the latest XE release. Set XE_VERSION to a release tag, such as XE_VERSION=v0.3.2."
   fi
-
-  if [ "$VERSION" = "latest" ]; then
-    base_url="https://github.com/${REPO}/releases/latest/download"
-  else
-    base_url="https://github.com/${REPO}/releases/download/${VERSION}"
-  fi
+  base_url="https://github.com/${REPO}/releases/download/${VERSION}"
 
   TMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
