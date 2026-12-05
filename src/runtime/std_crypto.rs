@@ -1,4 +1,4 @@
-// XE runtime module: hashing and base64. Added to a program only when it uses one of these builtins.
+// XE runtime module: hashing, base64 and secure random numbers. Added to a program only when it uses one of these builtins.
 
 fn xe_hash_input(name: &str, data: &XeValue) -> Vec<u8> {
     match data {
@@ -267,3 +267,43 @@ fn xe_builtin_base64_decode(text: &str) -> String {
         .unwrap_or_else(|_| xe_runtime_error("base64_decode() decoded data that is not UTF-8 text"))
 }
 
+#[cfg(unix)]
+fn xe_os_random(buffer: &mut [u8]) {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(buffer))
+        .unwrap_or_else(|e| xe_runtime_error(&format!("cannot read secure random bytes: {}", e)));
+}
+
+#[cfg(windows)]
+fn xe_os_random(buffer: &mut [u8]) {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(algorithm: *mut u8, data: *mut u8, length: u32, flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
+    for chunk in buffer.chunks_mut(u32::MAX as usize) {
+        let status = unsafe {
+            BCryptGenRandom(std::ptr::null_mut(), chunk.as_mut_ptr(), chunk.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        };
+        if status != 0 {
+            xe_runtime_error("cannot read secure random bytes");
+        }
+    }
+}
+
+fn xe_builtin_secure_random() -> XeNum {
+    let mut bytes = [0u8; 8];
+    xe_os_random(&mut bytes);
+    XeNum::Float((u64::from_le_bytes(bytes) >> 11) as f64 / (1u64 << 53) as f64)
+}
+
+fn xe_builtin_random_bytes(count: XeNum) -> XeValue {
+    let count = xe_whole_number(count, "random_bytes() count");
+    if !(0..=1 << 20).contains(&count) {
+        xe_runtime_error(&format!("random_bytes() count must be from 0 to 1048576, got {}", count));
+    }
+    let mut bytes = vec![0u8; count as usize];
+    xe_os_random(&mut bytes);
+    xe_list(bytes.into_iter().map(|byte| XeValue::Number(XeNum::from(byte))).collect())
+}

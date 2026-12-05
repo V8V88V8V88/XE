@@ -40,3 +40,13 @@ fn hash_and_base64_errors() {
     assert!(error_of("print(base64_decode(\"YQ===\"))\n").contains("not valid base64"));
     assert!(error_of("print(base64_decode(\"/w==\"))\n").contains("decoded data that is not UTF-8 text"));
 }
+
+#[test]
+fn secure_random_numbers_and_bytes() {
+    assert_eq!(
+        output_of("x = secure_random()\nprint(x >= 0 and x < 1, type(x), secure_random() != secure_random())\nb = random_bytes(32)\nprint(length(b), all([v >= 0 and v <= 255 and v == floor(v) for v in b]), b != random_bytes(32), random_bytes(0))\n"),
+        "true number true\n32 true true []\n"
+    );
+    assert!(error_of("print(random_bytes(-1))\n").contains("random_bytes() count must be from 0 to 1048576, got -1"));
+    assert!(error_of("print(random_bytes(1.5))\n").contains("random_bytes() count must be a whole number, got 1.5"));
+}

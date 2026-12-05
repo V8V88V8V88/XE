@@ -170,7 +170,7 @@ config["runs"] = config["runs"] + 1
 write_file("config.json", to_json(config, 2))
 ```
 
-## Hashing and base64
+## Hashing, base64 and secure random
 
 | Function | Purpose |
 | --- | --- |
@@ -178,16 +178,22 @@ write_file("config.json", to_json(config, 2))
 | `md5(data)` | MD5 digest as lowercase hex |
 | `base64_encode(data)` | Standard base64 with `=` padding |
 | `base64_decode(text)` | Decode base64 into text; padding and whitespace are optional |
+| `secure_random()` | Number in [0, 1) from the operating system's secure random source |
+| `random_bytes(n)` | List of `n` secure random bytes (up to 1048576) |
 
 `data` is text (hashed as UTF-8) or a list of bytes from `0` to `255`, such as the result
 of `to_bytes`. `md5` is broken for security: use it only for puzzles and old formats, and
 `sha256` or `sha384` for anything that must not be forged. A hash is not a password store:
 plain `sha256(password)` can be brute-forced quickly.
 
+Use `secure_random` and `random_bytes` for passwords, tokens and keys. `random()` is faster
+but predictable, so keep it for games, simulations and shuffling test data.
+
 ```xe
 print(sha256("abc"))                   # ba7816bf...f20015ad
 print(md5("abcdef609043"))             # 000001db...
 print(base64_encode("hi"), base64_decode("aGk="))   # aGk= hi
+token = base64_encode(random_bytes(24))             # for session ids, reset links, keys
 ```
 
 ## HTTP

@@ -349,7 +349,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values, or one list, set, text or map; `key = f` compares by `f(item)` and returns the first best item |
 | `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
-| `random()` | Pseudo-random number in [0, 1); not for passwords, tokens or keys |
+| `random()` | Pseudo-random number in [0, 1); for passwords, tokens or keys use `secure_random()` |
 | `args()` | Command-line arguments as a list of text |
 | `exit()`, `exit(code)` | Stop the program |
 | `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)` | Files |
