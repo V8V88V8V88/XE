@@ -42,7 +42,8 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 ## Speed
 
-- [ ] Top-level code is 10 times slower than the same code in a function (0.10 s vs 0.01 s for 30 million loops), because top-level variables live in `thread_local` + `RefCell` + `Option`. Most AoC scripts are top-level code.
+- [x] Top-level code is 10 times slower than the same code in a function (0.10 s vs 0.01 s for 30 million loops), because top-level variables live in `thread_local` + `RefCell` + `Option`. Most AoC scripts are top-level code.
+  - Done in v0.3.3 for variables that only top-level code uses: 0.17 s to 0.05 s. A top-level variable that a function reads or assigns still uses the slow storage.
 - [ ] `for x in list` copies the whole list first. (`for ch in text` no longer allocates: short text is stored inline.)
 
 ## Functions
@@ -93,9 +94,9 @@ Found while reading the docs and release notes to see what XE is good for today.
 
 - [ ] Pick one description of XE and use it everywhere. The README says "Python readability with native speed for developers", the home page says "pre-alpha, built for learning and experimentation", the FAQ says "learning and rapid prototyping", and this file says "the power of Rust or Go". The work so far points to "Python-style scripts for algorithms and small tools, compiled to one binary, with no silent wrong answers".
 - [x] Update the README roadmap: `assert`/`xe test` and `md5`/`sha256`/`base64` shipped in v0.3.2 but are still unchecked. Split the trigonometry and logarithm item, which is still open, from the hashing item.
-- [ ] Fix the FAQ: "tiny standalone binaries" and "exhaustive static analysis" promise more than XE does.
+- [x] Fix the FAQ: "tiny standalone binaries" and "exhaustive static analysis" promise more than XE does.
 - [ ] Say in the README which programs get native speed: scalar code in functions runs about 18 times faster than CPython, but list and map work is only about 1.3 times faster, and struct fields run at Python's speed.
-- [ ] Delete the stray `v1.2.2` tag from April 2026. It is not a release, but it sorts above `v0.3.2`.
+- [x] Delete the stray `v1.2.2` tag from April 2026. It is not a release, but it sorts above `v0.3.2`.
 
 ### Building and distribution
 

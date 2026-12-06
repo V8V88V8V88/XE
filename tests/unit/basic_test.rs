@@ -2971,6 +2971,57 @@ print(f(3, 5))
 }
 
 #[test]
+fn test_top_level_variables_keep_their_meaning() {
+    let source = r#"
+count = 0
+fun bump():
+    global count
+    count += 1
+limit = 3
+fun reads():
+    return limit * 2
+bump()
+bump()
+limit = 10
+k = 2
+f = lambda v: v * k
+k = 5
+total = 0
+for i in range(5):
+    total += i
+words = []
+n = 0
+while true:
+    n += 1
+    if n > 2:
+        break
+    append(words, f"w{n}")
+a, b = 1, 2
+a, b = b, a
+if total > 3:
+    q = "big"
+else:
+    q = "small"
+try:
+    t = 1
+    error("boom")
+catch e:
+    t = 2
+print(count, reads(), f(3), total, words, n, a, b, q, t, e)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "2 20 15 10 [\"w1\", \"w2\"] 3 2 1 big 2 boom\n");
+    for source in [
+        "print(x)\nx = 1\n",
+        "if length(args()) > 5:\n    y = 2\nprint(y)\n",
+        "while false:\n    w = 1\nprint(w)\n",
+        "try:\n    error(\"x\")\n    c = 3\ncatch e:\n    pass\nprint(c)\n",
+    ] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("was used before it was assigned"), "{source}: {err}");
+    }
+}
+
+#[test]
 fn test_slices_with_a_step() {
     let source = r#"
 xs = [0, 1, 2, 3, 4, 5, 6]

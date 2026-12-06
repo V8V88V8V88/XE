@@ -268,9 +268,9 @@ npm run docs:dev
 - [x] `assert` and `xe test`
 - [x] `main()` as the entry point, and `test "name":` blocks
 - [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
+- [x] Top-level code as fast as code in functions
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
-- [ ] Top-level code as fast as code in functions
 - [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`
 - [ ] `xe fmt`
 - [ ] Package manager

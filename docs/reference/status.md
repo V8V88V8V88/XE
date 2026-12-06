@@ -20,6 +20,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **`main()` Entry Point**: When the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the file's top-level code. Importing a file never calls its `main()`, so a solution can be imported by its tests without reading its input or printing its answers. A file that already calls `main()` itself runs it only once.
 *   **Test Blocks**: `test "name":` followed by an indented block is a test, so code and its tests can live in one file. `xe test` finds test blocks in every `.xe` file and runs each block on its own, so one failure does not hide the others; `xe run` and `xe compile` leave them out. `test` stays an ordinary name everywhere else.
 *   **Slices with a Step**: `items[::2]`, `items[::-1]` and `"hello"[::-1]`, with Python's rules for negative steps.
+*   **Faster Top-Level Code**: A top-level variable that no function uses is now a native local, so a loop at the top level of a script runs as fast as the same loop in a function. Adding `i % 7` to a total 30 million times went from 0.17 s to 0.05 s. Variables that functions read or assign are stored as before.
 *   **List Built-ins**: `list(items)` makes a list from a list, set, text or map, and `index_of(list, item)` returns the position of an item, or -1.
 
 ## New in v0.3.2

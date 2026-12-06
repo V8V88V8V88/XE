@@ -332,7 +332,6 @@ fun main():
 - A file that calls `main()` itself, anywhere in its top-level code, runs it only that once.
 - `main` cannot have parameters without default values; use `args()` for command-line arguments.
 - Keep side effects such as `print` and `read_file` in `main()`, and constants at the top level.
-  Code in `main()` is function code, which runs faster than top-level code.
 
 `test "name":` followed by an indented block is a test. `xe test` runs each test on its own
 after the file's top-level code (see [`xe test`](/reference/cli#test)); `xe run` and
