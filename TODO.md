@@ -30,7 +30,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [x] `get(map, key, default)`, so counting does not need `has_key` and an `if`.
 - [x] `sorted(list)`, which returns a new list instead of sorting in place.
 - [x] `min` and `max` with `key`, like `sort`.
-- [ ] `index_of(list, item)` (`any` and `all` are done), `list("abc")`, and slices with a step, such as `items[::-1]`.
+- [x] `index_of(list, item)` (`any` and `all` are done), `list("abc")`, and slices with a step, such as `items[::-1]`.
 - [ ] `permutations`, `combinations` and `product`, like Python's `itertools`.
 
 ## Text
@@ -72,15 +72,15 @@ These overlap with items above; the review ranked them by how much they protect 
 - [ ] Decide the concurrency model before the runtime grows further (see Tooling): `Rc` and `thread_local` rule out threads without a redesign.
 - [x] `assert` and `xe test` (see Tooling), so security fixes get regression tests.
 
-## Entry point and tests (planned for v0.3.3)
+## Entry point and tests (done in v0.3.3)
 
 Today importing a module runs its top-level code, so a test that imports `day6.xe` also reads `input.txt` and prints the answers. The workaround is a separate `_lib.xe` file. These two features let a solution, its library code and its tests live in one file, as in Go, Rust and Zig.
 
-- [ ] `fun main()` as the entry point. `xe run file.xe` calls `main()` after the file's top-level code; importing the file never calls it.
+- [x] `fun main()` as the entry point. `xe run file.xe` calls `main()` after the file's top-level code; importing the file never calls it.
   - A file that already calls `main()` at the top level, like the README example, must not run it twice: skip the automatic call when the file calls `main()` itself.
   - Top-level code still runs on import, because constants such as `pins = {...}` live there. Keep side effects such as `print` and `read_file` in `main()`. Restricting the top level to declarations, as Go does, would break existing scripts.
   - Code inside `main()` is function code, so it gets the fast path. Top-level variables and scripts without `main()` stay slow until the top-level speed item under Speed is fixed.
-- [ ] Inline test blocks: `test "name":` followed by an indented block, like Zig's `test "name" {}` and Rust's `#[test]`.
+- [x] Inline test blocks: `test "name":` followed by an indented block, like Zig's `test "name" {}` and Rust's `#[test]`.
   - `test` is a keyword only when a text literal follows it, so variables and functions named `test` keep working.
   - `xe test` runs each block on its own and reports each by name, so one failing block does not hide the others. Blocks in imported modules do not run.
   - `xe run` and `xe compile` leave test blocks out of the binary.
@@ -92,7 +92,7 @@ Found while reading the docs and release notes to see what XE is good for today.
 ### Positioning and docs
 
 - [ ] Pick one description of XE and use it everywhere. The README says "Python readability with native speed for developers", the home page says "pre-alpha, built for learning and experimentation", the FAQ says "learning and rapid prototyping", and this file says "the power of Rust or Go". The work so far points to "Python-style scripts for algorithms and small tools, compiled to one binary, with no silent wrong answers".
-- [ ] Update the README roadmap: `assert`/`xe test` and `md5`/`sha256`/`base64` shipped in v0.3.2 but are still unchecked. Split the trigonometry and logarithm item, which is still open, from the hashing item.
+- [x] Update the README roadmap: `assert`/`xe test` and `md5`/`sha256`/`base64` shipped in v0.3.2 but are still unchecked. Split the trigonometry and logarithm item, which is still open, from the hashing item.
 - [ ] Fix the FAQ: "tiny standalone binaries" and "exhaustive static analysis" promise more than XE does.
 - [ ] Say in the README which programs get native speed: scalar code in functions runs about 18 times faster than CPython, but list and map work is only about 1.3 times faster, and struct fields run at Python's speed.
 - [ ] Delete the stray `v1.2.2` tag from April 2026. It is not a release, but it sorts above `v0.3.2`.
