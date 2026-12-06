@@ -55,6 +55,7 @@ main()
 - **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `i64`, `String` and `bool`.
 - **Multi-File Modules**: Namespaced imports (`import geometry`, `geometry.area(...)`) and `from helpers import format_name`.
 - **Batteries Included**: Built-ins for text and formatting, lists, maps, sets, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
+- **Built-in Tests**: `test "name":` blocks live next to the code they test, and `xe test` runs each on its own. `fun main()` is the entry point, so importing a file never runs its program.
 - **Rich Diagnostics**: Compiler and runtime errors show the file, line and source line.
 - **Built-in CLI**: One tool for running (with a build cache), compiling, installing and self-updating.
 
@@ -95,6 +96,7 @@ cargo build --release
 | `xe run <file.xe>` | Compile and execute an XE program immediately |
 | `xe compile <file.xe> -o <binary>` | Build an optimized standalone native binary |
 | `xe compile <file.xe>` | Emit generated Rust source code to `stdout` |
+| `xe test [path]` | Run the `test "name":` blocks and `*_test.xe` files under a path |
 | `xe update` | Check for and install the latest compiler release |
 | `xe --version` | Display compiler version |
 
@@ -262,11 +264,15 @@ npm run docs:dev
 - [x] `sorted`, and `min`/`max` with a key
 - [x] Heap (priority queue), and lists that pop from the front in constant time
 - [x] Fast text: `s[i]` and `length(s)` in constant time, short text stored without allocation
+- [x] `md5`, `sha256` and `base64`, and secure random numbers
+- [x] `assert` and `xe test`
+- [x] `main()` as the entry point, and `test "name":` blocks
+- [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
 - [ ] Type annotations, `enum` and `match`
 - [ ] Native layouts for structs and typed lists
 - [ ] Top-level code as fast as code in functions
-- [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`, `md5`/`sha256`/`base64`
-- [ ] `assert`, `xe test` and `xe fmt`
+- [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`
+- [ ] `xe fmt`
 - [ ] Package manager
 - [ ] Concurrency (threads or tasks)
 - [ ] Language Server Protocol (LSP) and VS Code Extension

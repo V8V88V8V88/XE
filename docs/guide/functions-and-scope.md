@@ -228,6 +228,19 @@ items.append(0)
 print(items.sort(), "hi".upper())
 ```
 
+## The `main` function
+
+When the file you run defines `main()`, XE calls it after the file's top-level code:
+
+```xe
+greeting = "Hello"
+
+fun main():
+    print(greeting, "from main")
+```
+
+Importing a file never calls its `main()`, so another file, or a test, can use its functions without running the program. If the file already calls `main()` itself, it runs only once.
+
 ## No contracts or constants yet
 
 Two features that often come up in language discussions are not in XE right now:

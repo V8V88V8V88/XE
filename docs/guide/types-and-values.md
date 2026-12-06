@@ -121,6 +121,8 @@ print(result == none) # true
 items = [10, 20, 30]
 print(items[0], items[-1]) # 10 30
 print(items[1:])           # [20, 30]
+print(items[::-1])         # [30, 20, 10]
+print(index_of(items, 20)) # 1 (-1 if absent)
 print(length(items))
 
 items[1] = 99
@@ -162,6 +164,13 @@ grid = [[0] * 4 for y in range(3)]        # 3 separate rows
 
 ```xe
 print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))   # true false
+```
+
+`list()` makes a new list from the items of anything you can loop over:
+
+```xe
+print(list("abc"))          # ["a", "b", "c"]
+print(list(set([2, 1])))    # the set's items as a list
 ```
 
 Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.

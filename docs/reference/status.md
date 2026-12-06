@@ -15,6 +15,13 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.3
+
+*   **`main()` Entry Point**: When the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the file's top-level code. Importing a file never calls its `main()`, so a solution can be imported by its tests without reading its input or printing its answers. A file that already calls `main()` itself runs it only once.
+*   **Test Blocks**: `test "name":` followed by an indented block is a test, so code and its tests can live in one file. `xe test` finds test blocks in every `.xe` file and runs each block on its own, so one failure does not hide the others; `xe run` and `xe compile` leave them out. `test` stays an ordinary name everywhere else.
+*   **Slices with a Step**: `items[::2]`, `items[::-1]` and `"hello"[::-1]`, with Python's rules for negative steps.
+*   **List Built-ins**: `list(items)` makes a list from a list, set, text or map, and `index_of(list, item)` returns the position of an item, or -1.
+
 ## New in v0.3.2
 
 *   **Breaking: exact float equality**: `==` and `!=` compare numbers exactly, the same way map keys and sets do, so `0.1 + 0.2 == 0.3` is now `false` (as in Python, Go and Rust) and different large floats are no longer called equal. Compare float results with `abs(a - b) < 1e-9`.

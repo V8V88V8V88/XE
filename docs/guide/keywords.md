@@ -82,6 +82,17 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 - **`from`**: Pulls specific functions, structs or variables out of a module into the current namespace.
 - **`as`**: Gives an imported module or name a different local name.
 
+## Test Blocks
+
+`test` followed by a text literal starts a test block:
+
+```xe
+test "two plus two":
+    assert_equal(2 + 2, 4)
+```
+
+`test` is not reserved: anywhere else it is an ordinary name, so `test = 5` still works. See [Entry point and tests](/reference/language#entry-point-and-tests).
+
 ## Reserved Word Rule
 
 If you try to use a keyword as a name, XE will report a syntax error during the parsing phase.

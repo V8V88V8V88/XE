@@ -28,19 +28,40 @@ xe help
 
 ## `test`
 
-- Runs every file whose name ends in `_test.xe` under `path` (default: the current directory), or a single test file
-- Skips hidden directories, `target` and `node_modules`
-- Each file runs as its own program from its own directory, so it can read fixtures next to it with relative paths
-- A file passes when it exits with code 0. Use `assert(condition, message)` and `assert_equal(actual, expected)`, which stop the file with a runtime error on failure
-- Output of passing files is hidden; a failing file's output and error are shown
-- Exits with code 1 if any file fails
+- Runs the `test "name":` blocks of every `.xe` file under `path` (default: the current directory), and every file whose name ends in `_test.xe`; `path` can also be a single file
+- Skips hidden directories, `target` and `node_modules`. Files with neither test blocks nor a `_test.xe` name are never run
+- Each test block runs on its own, after the file's top-level code, so one failing block does not hide the others. `main()` is not called, and test blocks in imported modules do not run
+- A `_test.xe` file without test blocks runs as one program and passes when it exits with code 0
+- Each file is compiled once and runs from its own directory, so it can read fixtures next to it with relative paths
+- Use `assert(condition, message)` and `assert_equal(actual, expected)`, which stop the test with a runtime error on failure
+- Output of passing tests is hidden; a failing test's output and error are shown
+- Exits with code 1 if any test fails
 
-For example, `math_test.xe`:
+For example, `day6.xe` keeps its solution, its library code and its tests in one file:
 
 ```xe
-assert_equal(gcd(12, 18), 6)
-assert(sorted([3, 1, 2]) == [1, 2, 3], "sorted() orders numbers")
+fun total(text):
+    return sum(parse_int(x) for x in split(text, ","))
+
+fun main():
+    print(total(read_file("input.txt")))
+
+test "total adds the numbers":
+    assert_equal(total("1,2,3"), 6)
+
+test "total of one number":
+    assert(total("7") == 7, "a single number is its own total")
 ```
+
+```text
+$ xe test day6.xe
+test day6.xe: total adds the numbers ... ok (0.00s)
+test day6.xe: total of one number ... ok (0.00s)
+
+test result: ok. 2 passed; 0 failed
+```
+
+`xe run day6.xe` calls `main()` and leaves the test blocks out.
 
 ## Rust toolchain
 

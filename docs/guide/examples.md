@@ -228,6 +228,55 @@ changed? true
 new token has 32 characters
 ```
 
+## A program with its tests
+
+Source: `examples/receipt.xe`
+
+```xe
+prices = {"apple": 3, "bread": 5, "milk": 2}
+
+fun parse_order(line):
+    parts = split(trim(line))
+    return [parts[0], parse_int(parts[1])]
+
+fun total(orders):
+    return sum(prices[name] * count for name, count in orders)
+
+fun main():
+    orders = [parse_order(line) for line in ["apple 4", "milk 2", "bread 1"]]
+    for name, count in orders:
+        print(f"{name:<6} x{count}  {prices[name] * count}")
+    print("total", total(orders))
+
+test "parse_order reads a name and a count":
+    assert_equal(parse_order(" milk 3 "), ["milk", 3])
+
+test "total multiplies by the price":
+    assert_equal(total([["apple", 2], ["milk", 1]]), 8)
+
+test "an empty order costs nothing":
+    assert_equal(total([]), 0)
+```
+
+`xe run examples/receipt.xe` calls `main()`:
+
+```text
+apple  x4  12
+milk   x2  4
+bread  x1  5
+total 21
+```
+
+`xe test examples/receipt.xe` runs each test block on its own instead:
+
+```text
+test examples/receipt.xe: parse_order reads a name and a count ... ok (0.00s)
+test examples/receipt.xe: total multiplies by the price ... ok (0.00s)
+test examples/receipt.xe: an empty order costs nothing ... ok (0.00s)
+
+test result: ok. 3 passed; 0 failed
+```
+
 ## More practice examples
 
 ### Factorial

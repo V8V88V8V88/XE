@@ -144,10 +144,14 @@ items = [10, 20, 30, 40]
 print(items[0], items[-1])   # 10 40
 print(items[1:3], items[:2]) # [20, 30] [10, 20]
 print("hello"[1:-1])         # ell
+print(items[::2], items[::-1]) # [10, 30] [40, 30, 20, 10]
+print("hello"[::-1])         # olleh
 ```
 
 Slices return new lists or texts. Slice bounds outside the sequence are clamped; index
-access outside it is a runtime error.
+access outside it is a runtime error. A third number is the step: `items[start:end:step]`
+takes every `step`-th item, and a negative step walks backwards. A step of 0 is a runtime
+error.
 
 ## Control flow
 
@@ -311,6 +315,41 @@ from geometry import area, unit as one
 - Imports must appear at the top level, before executable statements.
 - A module's top-level code runs once, before the code of the module that imports it.
 
+## Entry point and tests
+
+If the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the
+file's top-level code. Importing the file never calls it, so a module can hold a whole
+program and still be imported by another file or by its tests.
+
+```xe
+limit = 10
+
+fun main():
+    for i in range(limit):
+        print(i)
+```
+
+- A file that calls `main()` itself, anywhere in its top-level code, runs it only that once.
+- `main` cannot have parameters without default values; use `args()` for command-line arguments.
+- Keep side effects such as `print` and `read_file` in `main()`, and constants at the top level.
+  Code in `main()` is function code, which runs faster than top-level code.
+
+`test "name":` followed by an indented block is a test. `xe test` runs each test on its own
+after the file's top-level code (see [`xe test`](/reference/cli#test)); `xe run` and
+`xe compile` leave tests out of the program.
+
+```xe
+fun double(x):
+    return x * 2
+
+test "double works on negative numbers":
+    assert_equal(double(-3), -6)
+```
+
+- Tests are allowed only at the top level of a file, and two tests in one file cannot share a name.
+- A test can read the file's top-level variables; variables it assigns are its own.
+- `test` is a keyword only when a text literal follows it, so `test` still works as a name.
+
 ## Built-in functions
 
 The core built-ins are below. Console, system, file, text, JSON, network and regular-expression
@@ -331,6 +370,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
 | `sorted(items)`, `sorted(items, key = f)` | A new sorted list of the items of a list, set, text or map (its keys) |
 | `reverse(list)` | Reverse in place; return the list |
+| `list()`, `list(items)` | A new list, empty or with the items of a list, set, text (its characters) or map (its keys) |
+| `index_of(list, item)`, `index_of(text, part)` | Position of the first equal item, or of `part` in text; -1 if absent |
 | `heap_push(list, item)`, `heap_pop(list)` | Use a list as a min-heap: add an item, or remove and return the smallest |
 | `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
