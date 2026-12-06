@@ -284,4 +284,6 @@ npm run docs:dev
 
 ## License
 
-This project is licensed under the **GPL-3.0-or-later** license. See the [LICENSE](LICENSE) file for details.
+The XE compiler is licensed under the **GPL-3.0-or-later** license. See the [LICENSE](LICENSE) file for details.
+
+Programs you compile with XE are yours: the [XE Runtime Library Exception](RUNTIME-EXCEPTION) lets you distribute them under any license you choose, even though they contain parts of the XE runtime.
