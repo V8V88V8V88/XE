@@ -966,3 +966,93 @@ In stock: Dune, Hyperion
 Total copies: 6
 Could not lend: only 0 of 'Neuromancer' left
 ```
+
+### Shapes and Commands
+
+Source: `examples/shapes_match.xe`
+
+Enums with fields and methods, and `match` with enum variant patterns, guards, a list pattern with `*rest`, and plain variants.
+
+```xe
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Point
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3.14159 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+    fun name(self):
+        match self:
+            case Shape.Rect(w, h) if w == h:
+                return "square"
+            case Shape.Rect(_, _):
+                return "rectangle"
+            case Shape.Circle(_):
+                return "circle"
+            case Shape.Point:
+                return "point"
+
+enum Command:
+    Add(shape)
+    Remove(index)
+    Clear
+
+fun run(shapes, command):
+    match command:
+        case Command.Add(shape):
+            shapes.append(shape)
+        case Command.Remove(index) if index < length(shapes):
+            pop(shapes, index)
+        case Command.Remove(index):
+            print(f"no shape at {index}")
+        case Command.Clear:
+            while length(shapes) > 0:
+                pop(shapes)
+
+shapes = []
+commands = [
+    Command.Add(Shape.Circle(1)),
+    Command.Add(Shape.Rect(2, 3)),
+    Command.Add(Shape.Rect(width = 4, height = 4)),
+    Command.Add(Shape.Point),
+    Command.Remove(9),
+]
+for command in commands:
+    run(shapes, command)
+
+for shape in shapes:
+    print(f"{shape.name()}: {round(shape.area(), 2)}")
+
+match shapes:
+    case [first, *rest]:
+        print(f"first is a {first.name()}, then {length(rest)} more")
+
+counts = {}
+for shape in shapes:
+    kind = shape.name()
+    counts[kind] = counts[kind] + 1 if kind in counts else 1
+print(counts)
+
+run(shapes, Command.Clear)
+print(length(shapes), "shapes left")
+```
+
+Output:
+
+```text
+no shape at 9
+circle: 3.14
+rectangle: 6
+square: 16
+point: 0
+first is a circle, then 3 more
+{"circle": 1, "rectangle": 1, "square": 1, "point": 1}
+0 shapes left
+```

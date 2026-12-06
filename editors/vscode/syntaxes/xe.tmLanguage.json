@@ -12,6 +12,8 @@
     { "include": "#number" },
     { "include": "#function-definition" },
     { "include": "#struct-definition" },
+    { "include": "#enum-definition" },
+    { "include": "#match-statement" },
     { "include": "#keyword" },
     { "include": "#constant" },
     { "include": "#builtin-call" },
@@ -158,6 +160,19 @@
       "captures": {
         "1": { "name": "storage.type.struct.xe" },
         "2": { "name": "entity.name.type.struct.xe" }
+      }
+    },
+    "enum-definition": {
+      "match": "^\\s*(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:)",
+      "captures": {
+        "1": { "name": "storage.type.enum.xe" },
+        "2": { "name": "entity.name.type.enum.xe" }
+      }
+    },
+    "match-statement": {
+      "match": "^\\s*(match|case)\\b(?!\\s*[=.(\\[,)]|\\s*$)",
+      "captures": {
+        "1": { "name": "keyword.control.flow.xe" }
       }
     },
     "keyword": {

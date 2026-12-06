@@ -320,6 +320,26 @@ impl ModuleCompiler {
                         tests.push((name.clone(), symbol.clone()));
                         self.rewrite_function_def(&function, symbol, &resolver)?
                     }
+                    StatementKind::EnumDef {
+                        name,
+                        variants,
+                        methods,
+                    } => StatementKind::EnumDef {
+                        name: module.exports[name].clone(),
+                        variants: variants.clone(),
+                        methods: methods
+                            .iter()
+                            .map(|method| {
+                                let StatementKind::FunctionDef { name, .. } = &method.kind else {
+                                    unreachable!("enum methods are function definitions");
+                                };
+                                Ok(Statement {
+                                    kind: self.rewrite_function_def(method, name.clone(), &resolver)?,
+                                    span: method.span.clone(),
+                                })
+                            })
+                            .collect::<Result<_, XeError>>()?,
+                    },
                     _ => continue,
                 };
                 statements.push(Statement {
@@ -348,6 +368,7 @@ impl ModuleCompiler {
                         | StatementKind::FunctionDef { .. }
                         | StatementKind::StructDef { .. }
                         | StatementKind::Test { .. }
+                        | StatementKind::EnumDef { .. }
                 ) {
                     continue;
                 }
@@ -865,11 +886,35 @@ impl ModuleCompiler {
                     },
                 }
             }
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } => {
+            StatementKind::FunctionDef { .. }
+            | StatementKind::StructDef { .. }
+            | StatementKind::EnumDef { .. } => {
                 return Err(XeError::new(
                     XeErrorKind::NestedDefinition,
                     Some(statement.span.clone()),
                 ));
+            }
+            StatementKind::Match { subject, cases } => {
+                let subject = self.rewrite_expression(subject, resolver, scopes, ctx)?;
+                let mut rewritten = Vec::with_capacity(cases.len());
+                for case in cases {
+                    let pattern = self.rewrite_pattern(&case.pattern, resolver, scopes, ctx)?;
+                    let guard = match &case.guard {
+                        Some(guard) => Some(self.rewrite_expression(guard, resolver, scopes, ctx)?),
+                        None => None,
+                    };
+                    let body = self.rewrite_statement_block(&case.body, resolver, scopes, ctx)?;
+                    rewritten.push(MatchCase {
+                        pattern,
+                        guard,
+                        body,
+                        span: case.span.clone(),
+                    });
+                }
+                StatementKind::Match {
+                    subject,
+                    cases: rewritten,
+                }
             }
             StatementKind::Return { value } => StatementKind::Return {
                 value: match value {
@@ -943,6 +988,64 @@ impl ModuleCompiler {
         Ok(Statement {
             kind,
             span: statement.span.clone(),
+        })
+    }
+
+    fn rewrite_pattern(
+        &self,
+        pattern: &Pattern,
+        resolver: &Resolver,
+        scopes: &mut Vec<HashSet<String>>,
+        ctx: Option<&FunctionContext>,
+    ) -> Result<Pattern, XeError> {
+        let kind = match &pattern.kind {
+            PatternKind::Wildcard => PatternKind::Wildcard,
+            PatternKind::Capture(name) => {
+                PatternKind::Capture(self.resolve_target(name, resolver, scopes, ctx))
+            }
+            PatternKind::Literal(value) => PatternKind::Literal(value.clone()),
+            PatternKind::Value(value) => {
+                PatternKind::Value(self.rewrite_expression(value, resolver, scopes, ctx)?)
+            }
+            PatternKind::Class {
+                path,
+                positional,
+                keywords,
+            } => PatternKind::Class {
+                path: self.rewrite_expression(path, resolver, scopes, ctx)?,
+                positional: positional
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+                keywords: keywords
+                    .iter()
+                    .map(|(name, p)| Ok((name.clone(), self.rewrite_pattern(p, resolver, scopes, ctx)?)))
+                    .collect::<Result<_, XeError>>()?,
+            },
+            PatternKind::List { before, rest, after } => PatternKind::List {
+                before: before
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+                rest: rest.as_ref().map(|name| {
+                    name.as_ref()
+                        .map(|name| self.resolve_target(name, resolver, scopes, ctx))
+                }),
+                after: after
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+            },
+            PatternKind::Or(alternatives) => PatternKind::Or(
+                alternatives
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+            ),
+        };
+        Ok(Pattern {
+            kind,
+            span: pattern.span.clone(),
         })
     }
 
@@ -1217,7 +1320,17 @@ fn entry_main(program: &Program) -> Result<Option<&String>, XeError> {
 
 fn calls_function(statements: &[Statement], function: &str) -> bool {
     statements.iter().any(|statement| match &statement.kind {
-        StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::Test { .. } => false,
+        StatementKind::FunctionDef { .. }
+        | StatementKind::StructDef { .. }
+        | StatementKind::EnumDef { .. }
+        | StatementKind::Test { .. } => false,
+        StatementKind::Match { subject, cases } => {
+            expression_calls(subject, function)
+                || cases.iter().any(|case| {
+                    case.guard.as_ref().is_some_and(|guard| expression_calls(guard, function))
+                        || calls_function(&case.body, function)
+                })
+        }
         StatementKind::Import { .. }
         | StatementKind::FromImport { .. }
         | StatementKind::Global { .. }
@@ -1336,7 +1449,9 @@ fn validate_import_placement(program: &Program) -> Result<(), XeError> {
                     ));
                 }
             }
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } => {}
+            StatementKind::FunctionDef { .. }
+            | StatementKind::StructDef { .. }
+            | StatementKind::EnumDef { .. } => {}
             _ => seen_executable_statement = true,
         }
     }
@@ -1353,7 +1468,9 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } if !is_top_level => {
+        StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::EnumDef { .. }
+            if !is_top_level =>
+        {
             return Err(XeError::new(
                 XeErrorKind::NestedDefinition,
                 Some(statement.span.clone()),
@@ -1365,6 +1482,7 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
                 Some(statement.span.clone()),
             ));
         }
+        StatementKind::Match { cases, .. } => cases.iter().map(|case| &case.body).collect(),
         StatementKind::If {
             then_block,
             else_block,
@@ -1387,7 +1505,7 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
         | StatementKind::For { body, .. }
         | StatementKind::FunctionDef { body, .. }
         | StatementKind::Test { body, .. } => vec![body],
-        StatementKind::StructDef { methods, .. } => {
+        StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
             for method in methods {
                 validate_nesting(method, true)?;
             }
@@ -1426,8 +1544,9 @@ fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports,
     }
 
     for statement in &program.statements {
-        if let StatementKind::FunctionDef { name, .. } | StatementKind::StructDef { name, .. } =
-            &statement.kind
+        if let StatementKind::FunctionDef { name, .. }
+        | StatementKind::StructDef { name, .. }
+        | StatementKind::EnumDef { name, .. } = &statement.kind
             && exports.insert(name.clone(), symbol(name)).is_some() {
                 return Err(XeError::new(
                     XeErrorKind::DuplicateFunction(name.clone()),
@@ -1440,7 +1559,7 @@ fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports,
     for statement in &program.statements {
         if !matches!(
             statement.kind,
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. }
+            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::EnumDef { .. }
         ) {
             collect_top_level_targets(statement, &mut top_level_targets);
         }
@@ -1451,7 +1570,7 @@ fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports,
             StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => {
                 declared_globals.extend(collect_global_declarations(body));
             }
-            StatementKind::StructDef { methods, .. } => {
+            StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
                 for method in methods {
                     if let StatementKind::FunctionDef { body, .. } = &method.kind {
                         declared_globals.extend(collect_global_declarations(body));
@@ -1538,6 +1657,16 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
                 collect_top_level_targets(s, targets);
             }
         }
+        StatementKind::Match { cases, .. } => {
+            for case in cases {
+                let mut names = Vec::new();
+                case.pattern.capture_names(&mut names);
+                targets.extend(names.into_iter().map(|name| (name, case.span.clone())));
+                for s in &case.body {
+                    collect_top_level_targets(s, targets);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -1565,6 +1694,13 @@ impl FunctionContext {
             }
             StatementKind::For { variables, .. } => {
                 assigned.extend(variables.iter().cloned());
+            }
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    let mut names = Vec::new();
+                    case.pattern.capture_names(&mut names);
+                    assigned.extend(names);
+                }
             }
             StatementKind::Try {
                 catch_variable: Some(name),
@@ -1612,6 +1748,11 @@ fn visit_function_body(statements: &[Statement], visit: &mut dyn FnMut(&Statemen
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }
             | StatementKind::For { body, .. } => visit_function_body(body, visit),
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    visit_function_body(&case.body, visit);
+                }
+            }
             _ => {}
         }
     }

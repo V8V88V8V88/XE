@@ -85,6 +85,20 @@ impl Parser {
                     span,
                 });
             }
+            TokenKind::Identifier(word)
+                if word == "enum"
+                    && matches!(self.peek_kind_at(1), Some(TokenKind::Identifier(_)))
+                    && self.peek_kind_at(2) == Some(&TokenKind::Colon) =>
+            {
+                return self.parse_enum_def();
+            }
+            TokenKind::Identifier(word) if word == "match" => {
+                let saved = (self.pos, self.depth);
+                if let Some(statement) = self.try_parse_match()? {
+                    return Ok(statement);
+                }
+                (self.pos, self.depth) = saved;
+            }
             TokenKind::Global => {
                 self.advance();
                 let mut names = vec![self.expect_identifier()?];
@@ -420,6 +434,300 @@ impl Parser {
             },
             span,
         })
+    }
+
+    fn parse_enum_def(&mut self) -> XeResult<Statement> {
+        let span = self.current_span();
+        self.advance();
+        let name = self.expect_identifier()?;
+        self.expect(&TokenKind::Colon)?;
+        self.expect_newline()?;
+
+        self.expect(&TokenKind::Indent)?;
+        let mut variants = Vec::new();
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::Dedent) && !self.check(&TokenKind::Eof) {
+            if self.match_token(&TokenKind::Newline) {
+                continue;
+            }
+            if self.check(&TokenKind::Function) {
+                methods.push(self.parse_function_def()?);
+                continue;
+            }
+            if self.check(&TokenKind::Pass) {
+                self.advance();
+                self.expect_statement_end()?;
+                continue;
+            }
+            let variant_span = self.current_span();
+            let variant = self.expect_identifier()?;
+            let fields = if self.match_token(&TokenKind::LeftParen) {
+                let mut fields = Vec::new();
+                while !self.check(&TokenKind::RightParen) {
+                    fields.push(self.expect_identifier()?);
+                    if !self.match_token(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RightParen)?;
+                Some(fields)
+            } else {
+                None
+            };
+            variants.push(EnumVariant {
+                name: variant,
+                fields,
+                span: variant_span,
+            });
+            self.expect_statement_end()?;
+        }
+        if self.check(&TokenKind::Dedent) {
+            self.advance();
+        }
+        if variants.is_empty() {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("enum '{name}' needs at least one variant")),
+                Some(span),
+            ));
+        }
+
+        Ok(Statement {
+            kind: StatementKind::EnumDef {
+                name,
+                variants,
+                methods,
+            },
+            span,
+        })
+    }
+
+    fn try_parse_match(&mut self) -> XeResult<Option<Statement>> {
+        let span = self.current_span();
+        self.advance();
+        let Ok(subject) = self.parse_expression_list() else {
+            return Ok(None);
+        };
+        if !self.match_token(&TokenKind::Colon) || !self.match_token(&TokenKind::Newline) {
+            return Ok(None);
+        }
+        self.skip_newlines();
+        if !self.match_token(&TokenKind::Indent) {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("expected an indented block of 'case' clauses after 'match'".to_string()),
+                Some(self.current_span()),
+            ));
+        }
+
+        let mut cases = Vec::new();
+        while !self.check(&TokenKind::Dedent) && !self.is_at_end() {
+            if self.match_token(&TokenKind::Newline) {
+                continue;
+            }
+            let case_span = self.current_span();
+            if !matches!(self.peek_kind(), TokenKind::Identifier(word) if word == "case") {
+                return Err(XeError::new(
+                    XeErrorKind::ExpectedToken("case".to_string()),
+                    Some(case_span),
+                ));
+            }
+            self.advance();
+            let pattern = self.parse_pattern()?;
+            let guard = if self.match_token(&TokenKind::If) {
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            self.expect(&TokenKind::Colon)?;
+            let body = self.parse_body()?;
+            cases.push(MatchCase {
+                pattern,
+                guard,
+                body,
+                span: case_span,
+            });
+        }
+        if self.check(&TokenKind::Dedent) {
+            self.advance();
+        }
+
+        Ok(Some(Statement {
+            kind: StatementKind::Match { subject, cases },
+            span,
+        }))
+    }
+
+    fn parse_pattern(&mut self) -> XeResult<Pattern> {
+        let span = self.current_span();
+        let first = self.parse_closed_pattern()?;
+        if !self.check(&TokenKind::Pipe) {
+            return Ok(first);
+        }
+        let mut alternatives = vec![first];
+        while self.match_token(&TokenKind::Pipe) {
+            alternatives.push(self.parse_closed_pattern()?);
+        }
+        Ok(Pattern {
+            kind: PatternKind::Or(alternatives),
+            span,
+        })
+    }
+
+    fn parse_closed_pattern(&mut self) -> XeResult<Pattern> {
+        let span = self.current_span();
+        let saved = self.depth;
+        self.enter()?;
+        let result = self.parse_closed_pattern_kind(&span);
+        self.depth = saved;
+        let kind = result?;
+        Ok(Pattern { kind, span })
+    }
+
+    fn parse_closed_pattern_kind(&mut self, span: &Span) -> XeResult<PatternKind> {
+        let literal = |kind: ExpressionKind| Expression {
+            kind,
+            span: span.clone(),
+        };
+        Ok(match self.peek_kind().clone() {
+            TokenKind::Number(n) => {
+                self.advance();
+                PatternKind::Literal(literal(ExpressionKind::Number(n)))
+            }
+            TokenKind::Minus => {
+                self.advance();
+                let TokenKind::Number(n) = self.peek_kind().clone() else {
+                    return Err(XeError::new(
+                        XeErrorKind::ExpectedToken("number".to_string()),
+                        Some(self.current_span()),
+                    ));
+                };
+                self.advance();
+                PatternKind::Literal(literal(ExpressionKind::UnaryOp {
+                    op: UnaryOperator::Negate,
+                    operand: Box::new(literal(ExpressionKind::Number(n))),
+                }))
+            }
+            TokenKind::String(text) => {
+                self.advance();
+                PatternKind::Literal(literal(ExpressionKind::String(text)))
+            }
+            TokenKind::True | TokenKind::False => {
+                let value = self.check(&TokenKind::True);
+                self.advance();
+                PatternKind::Literal(literal(ExpressionKind::Boolean(value)))
+            }
+            TokenKind::None => {
+                self.advance();
+                PatternKind::Literal(literal(ExpressionKind::None))
+            }
+            TokenKind::LeftParen => {
+                self.advance();
+                let pattern = self.parse_pattern()?;
+                self.expect(&TokenKind::RightParen)?;
+                pattern.kind
+            }
+            TokenKind::LeftBracket => {
+                self.advance();
+                self.parse_list_pattern()?
+            }
+            TokenKind::Identifier(name) => {
+                self.advance();
+                let mut path = literal(ExpressionKind::Identifier(name.clone()));
+                let mut dotted = false;
+                while self.match_token(&TokenKind::Dot) {
+                    let field = self.expect_identifier()?;
+                    path = Expression {
+                        kind: ExpressionKind::FieldAccess {
+                            object: Box::new(path),
+                            field,
+                        },
+                        span: span.clone(),
+                    };
+                    dotted = true;
+                }
+                if self.match_token(&TokenKind::LeftParen) {
+                    self.parse_class_pattern(path)?
+                } else if dotted {
+                    PatternKind::Value(path)
+                } else if name == "_" {
+                    PatternKind::Wildcard
+                } else {
+                    PatternKind::Capture(name)
+                }
+            }
+            _ => {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax("expected a pattern".to_string()),
+                    Some(span.clone()),
+                ));
+            }
+        })
+    }
+
+    fn parse_class_pattern(&mut self, path: Expression) -> XeResult<PatternKind> {
+        let mut positional = Vec::new();
+        let mut keywords: Vec<(String, Pattern)> = Vec::new();
+        while !self.check(&TokenKind::RightParen) {
+            let span = self.current_span();
+            if let TokenKind::Identifier(name) = self.peek_kind()
+                && self.peek_next_kind() == Some(&TokenKind::Equal)
+            {
+                let name = name.clone();
+                if keywords.iter().any(|(existing, _)| *existing == name) {
+                    return Err(XeError::new(
+                        XeErrorKind::Syntax(format!("field '{name}' is matched more than once")),
+                        Some(span),
+                    ));
+                }
+                self.advance();
+                self.advance();
+                keywords.push((name, self.parse_pattern()?));
+            } else {
+                if !keywords.is_empty() {
+                    return Err(XeError::new(
+                        XeErrorKind::Syntax("positional pattern cannot follow keyword patterns".to_string()),
+                        Some(span),
+                    ));
+                }
+                positional.push(self.parse_pattern()?);
+            }
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightParen)?;
+        Ok(PatternKind::Class {
+            path,
+            positional,
+            keywords,
+        })
+    }
+
+    fn parse_list_pattern(&mut self) -> XeResult<PatternKind> {
+        let mut before = Vec::new();
+        let mut rest = None;
+        let mut after = Vec::new();
+        while !self.check(&TokenKind::RightBracket) {
+            let span = self.current_span();
+            if self.match_token(&TokenKind::Star) {
+                if rest.is_some() {
+                    return Err(XeError::new(
+                        XeErrorKind::Syntax("a list pattern can only have one '*' item".to_string()),
+                        Some(span),
+                    ));
+                }
+                let name = self.expect_identifier()?;
+                rest = Some((name != "_").then_some(name));
+            } else if rest.is_some() {
+                after.push(self.parse_pattern()?);
+            } else {
+                before.push(self.parse_pattern()?);
+            }
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightBracket)?;
+        Ok(PatternKind::List { before, rest, after })
     }
 
     fn parse_if_like_statement(&mut self, keyword: TokenKind) -> XeResult<Statement> {
@@ -1161,6 +1469,10 @@ impl Parser {
         self.tokens.get(self.pos + 1).map(|t| &t.kind)
     }
 
+    fn peek_kind_at(&self, offset: usize) -> Option<&TokenKind> {
+        self.tokens.get(self.pos + offset).map(|t| &t.kind)
+    }
+
     fn current_span(&self) -> Span {
         self.peek()
             .map(|t| t.span.clone())
@@ -1339,6 +1651,7 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Colon => ":",
         TokenKind::Comma => ",",
         TokenKind::Dot => ".",
+        TokenKind::Pipe => "|",
         TokenKind::Newline => "newline",
         TokenKind::Indent => "indent",
         TokenKind::Dedent => "dedent",

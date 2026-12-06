@@ -129,6 +129,41 @@ total = sum(n for n in range(101))             # 5050
 
 The loop variables of a comprehension are only visible inside it.
 
+## `match`
+
+`match` picks the first `case` whose pattern fits the value:
+
+```xe
+command = ["move", 3, 4]
+
+match command:
+    case ["quit"]:
+        print("bye")
+    case ["move", x, y]:
+        print(f"moving to {x}, {y}")
+    case [name, *args] if length(args) > 2:
+        print(f"{name} has too many arguments")
+    case _:
+        print("unknown command")
+```
+
+Patterns can be literals (`0`, `"hi"`, `none`), `_` for anything, a name that captures the value, dotted names like `Color.Red`, enum variants and structs with field patterns (`Shape.Circle(r)`, `Point(x, 0)`), lists (`[first, *rest]`) and alternatives (`1 | 2 | 3`). A `case` can add a guard with `if`. When no case matches, nothing happens.
+
+Matching on an enum reads naturally:
+
+```xe
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+
+fun area(shape):
+    match shape:
+        case Shape.Circle(r):
+            return 3.14159 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+```
+
 ## `break`
 
 `break` exits the nearest loop immediately.

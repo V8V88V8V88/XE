@@ -541,6 +541,27 @@ enum XeKey {
     Text(String),
     Boolean(bool),
     List(Vec<XeKey>),
+    Enum(XeEnumKey),
+}
+
+#[derive(Clone)]
+struct XeEnumKey {
+    name: String,
+    value: XeValue,
+}
+
+impl PartialEq for XeEnumKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for XeEnumKey {}
+
+impl std::hash::Hash for XeEnumKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+    }
 }
 
 impl XeKey {
@@ -577,6 +598,19 @@ impl XeKey {
                 open.pop();
                 Ok(XeKey::List(keys?))
             }
+            XeValue::Struct(object) if object.borrow().is_enum => {
+                let object = object.borrow();
+                if !object.fields.is_empty() {
+                    return Err(format!(
+                        "{} has fields, so it cannot be used as a map key or set item",
+                        object.name
+                    ));
+                }
+                Ok(XeKey::Enum(XeEnumKey {
+                    name: object.name.clone(),
+                    value: value.clone(),
+                }))
+            }
             other => Err(format!(
                 "a {} cannot be used as a map key or set item; use a number, text, boolean or list",
                 other.type_name()
@@ -591,6 +625,7 @@ impl XeKey {
             XeKey::Text(s) => XeValue::from(s.as_str()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
+            XeKey::Enum(key) => key.value.clone(),
         }
     }
 }
@@ -858,6 +893,7 @@ struct XeStruct {
     name: String,
     fields: Vec<(String, XeValue)>,
     methods: fn(&str) -> Option<XeValue>,
+    is_enum: bool,
 }
 
 fn xe_no_methods(_: &str) -> Option<XeValue> {
@@ -959,6 +995,7 @@ impl XeValue {
             XeValue::Boolean(_) => "boolean",
             XeValue::List(_) => "list",
             XeValue::Map(_) => "map",
+            XeValue::Struct(object) if object.borrow().is_enum => "enum",
             XeValue::Set(_) => "set",
             XeValue::Struct(_) => "struct",
             XeValue::Function(_) => "function",
@@ -1039,6 +1076,26 @@ fn xe_make_struct(
         name: name.to_string(),
         fields,
         methods,
+        is_enum: false,
+    })))
+}
+
+fn xe_make_enum(
+    name: &str,
+    field_names: &[&str],
+    values: Vec<XeValue>,
+    methods: fn(&str) -> Option<XeValue>,
+) -> XeValue {
+    let fields = field_names
+        .iter()
+        .zip(values)
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+    XeValue::Struct(Rc::new(RefCell::new(XeStruct {
+        name: name.to_string(),
+        fields,
+        methods,
+        is_enum: true,
     })))
 }
 
@@ -1287,6 +1344,23 @@ impl fmt::Display for XeValue {
                     write!(f, "{}", key)?;
                 }
                 write!(f, "}}")
+            }
+            XeValue::Struct(object) if object.borrow().is_enum => {
+                xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
+                    let object = object.borrow();
+                    write!(f, "{}", object.name)?;
+                    if object.fields.is_empty() {
+                        return Ok(());
+                    }
+                    write!(f, "(")?;
+                    for (i, (name, value)) in object.fields.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{}: {}", name, XeItem(value))?;
+                    }
+                    write!(f, ")")
+                })
             }
             XeValue::Struct(object) => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
@@ -1792,6 +1866,9 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
         XeValue::Struct(object) => {
             let object = object.borrow();
             object.get(field).cloned().unwrap_or_else(|| {
+                if object.is_enum {
+                    xe_runtime_error(&format!("{} has no field '{}'", object.name, field))
+                }
                 xe_runtime_error(&format!("struct '{}' has no field '{}'", object.name, field))
             })
         }
@@ -1810,6 +1887,13 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
 
 fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
     match object {
+        XeValue::Struct(object) if object.borrow().is_enum => {
+            xe_runtime_error(&format!(
+                "cannot set field '{}' of {}: enum values cannot be changed",
+                field,
+                object.borrow().name
+            ))
+        }
         XeValue::Struct(object) => {
             let mut object = object.borrow_mut();
             let name = object.name.clone();
@@ -1898,6 +1982,47 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
         XeValue::Text(text) => XeValue::Text(xe_text_slice(text, start, end)),
         other => xe_runtime_error(&format!("cannot slice a {} value", other.type_name())),
     }
+}
+
+fn xe_match_struct(value: &XeValue, name: &str) -> bool {
+    match value {
+        XeValue::Struct(object) => object.borrow().name == name,
+        _ => false,
+    }
+}
+
+fn xe_match_field(value: &XeValue, index: usize) -> XeValue {
+    match value {
+        XeValue::Struct(object) => object
+            .borrow()
+            .fields
+            .get(index)
+            .map_or(XeValue::None, |(_, value)| value.clone()),
+        _ => XeValue::None,
+    }
+}
+
+fn xe_match_list(value: &XeValue, count: usize, has_rest: bool) -> bool {
+    match value {
+        XeValue::List(items) => {
+            let len = items.borrow().len();
+            if has_rest { len >= count } else { len == count }
+        }
+        _ => false,
+    }
+}
+
+fn xe_match_item(value: &XeValue, index: usize, from_end: bool) -> XeValue {
+    let items = value.list("match");
+    let items = items.borrow();
+    let position = if from_end { items.len() - index } else { index };
+    items[position].clone()
+}
+
+fn xe_match_rest(value: &XeValue, start: usize, end_count: usize) -> XeValue {
+    let items = value.list("match");
+    let items = items.borrow();
+    xe_list(items.range(start..items.len() - end_count).cloned().collect())
 }
 
 // ---------------------------------------------------------------------------

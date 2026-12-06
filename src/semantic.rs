@@ -285,6 +285,7 @@ pub struct SemanticAnalyzer {
     functions: HashMap<String, FunctionInfo>,
     structs: HashMap<String, Vec<String>>,
     struct_methods: HashMap<String, HashMap<String, String>>,
+    enums: HashMap<String, EnumVariants>,
     method_names: HashMap<String, Vec<String>>,
     loop_depth: usize,
     function: Option<FunctionState>,
@@ -302,6 +303,7 @@ impl SemanticAnalyzer {
             functions: HashMap::new(),
             structs: HashMap::new(),
             struct_methods: HashMap::new(),
+            enums: HashMap::new(),
             method_names: HashMap::new(),
             loop_depth: 0,
             function: None,
@@ -335,42 +337,49 @@ impl SemanticAnalyzer {
                         return_type: XeType::Struct(name.clone()),
                         is_struct: true,
                     });
-                    let mut table = HashMap::new();
-                    for method in methods {
-                        let StatementKind::FunctionDef {
-                            name: method_name,
-                            params,
-                            body,
-                            ..
-                        } = &method.kind
-                        else {
-                            unreachable!("struct methods are function definitions");
+                    member_names.extend(self.register_methods(name, XeType::Struct(name.clone()), "struct", methods)?);
+                    check_unique_names(&member_names, &stmt.span)?;
+                }
+                StatementKind::EnumDef {
+                    name,
+                    variants,
+                    methods,
+                } => {
+                    self.check_new_definition(name, &stmt.span)?;
+                    let variant_names: Vec<String> = variants.iter().map(|v| v.name.clone()).collect();
+                    check_unique_names(&variant_names, &stmt.span)?;
+                    let mut field_names: Vec<String> = Vec::new();
+                    for variant in variants {
+                        let Some(fields) = &variant.fields else {
+                            continue;
                         };
-                        if params.is_empty() {
+                        check_unique_names(fields, &variant.span)?;
+                        for field in fields {
+                            if !field_names.contains(field) {
+                                field_names.push(field.clone());
+                            }
+                        }
+                        self.functions.insert(variant_symbol(name, &variant.name), FunctionInfo {
+                            params: vec![XeType::Unknown; fields.len()],
+                            param_names: fields.clone(),
+                            defaults: Vec::new(),
+                            return_type: XeType::Enum(name.clone()),
+                            is_struct: true,
+                        });
+                    }
+                    self.enums.insert(
+                        name.clone(),
+                        variants.iter().map(|v| (v.name.clone(), v.fields.clone())).collect(),
+                    );
+                    let method_names = self.register_methods(name, XeType::Enum(name.clone()), "enum value", methods)?;
+                    for method in &method_names {
+                        if field_names.contains(method) || variant_names.contains(method) {
                             return Err(XeError::new(
-                                XeErrorKind::InvalidOperation(format!(
-                                    "method '{method_name}' must take the struct as its first parameter, like '{method_name}(self)'"
-                                )),
-                                Some(method.span.clone()),
+                                XeErrorKind::DuplicateParameter(method.clone()),
+                                Some(stmt.span.clone()),
                             ));
                         }
-                        member_names.push(method_name.clone());
-                        let symbol = method_symbol(name, method_name);
-                        self.register_function(
-                            &symbol,
-                            params,
-                            body,
-                            Some(XeType::Struct(name.clone())),
-                            &method.span,
-                        );
-                        self.method_names
-                            .entry(method_name.clone())
-                            .or_default()
-                            .push(symbol.clone());
-                        table.insert(method_name.clone(), symbol);
                     }
-                    check_unique_names(&member_names, &stmt.span)?;
-                    self.struct_methods.insert(name.clone(), table);
                 }
                 _ => {
                     let mut targets = Vec::new();
@@ -386,6 +395,18 @@ impl SemanticAnalyzer {
             match &stmt.kind {
                 StatementKind::FunctionDef { name, defaults, .. } => {
                     self.analyze_defaults(name, defaults)?;
+                }
+                StatementKind::EnumDef { name, methods, .. } => {
+                    for method in methods {
+                        if let StatementKind::FunctionDef {
+                            name: method_name,
+                            defaults,
+                            ..
+                        } = &method.kind
+                        {
+                            self.analyze_defaults(&method_symbol(name, method_name), defaults)?;
+                        }
+                    }
                 }
                 StatementKind::StructDef {
                     name,
@@ -412,6 +433,24 @@ impl SemanticAnalyzer {
         // Pass 2: Full semantic analysis and IR production
         let mut typed_statements = Vec::new();
         for stmt in &program.statements {
+            if let StatementKind::EnumDef {
+                name,
+                variants,
+                methods,
+            } = &stmt.kind
+            {
+                let (method_table, method_defs) = self.analyze_methods(name, methods)?;
+                typed_statements.push(TypedStatement {
+                    kind: TypedStatementKind::EnumDef {
+                        name: name.clone(),
+                        variants: variants.iter().map(|v| (v.name.clone(), v.fields.clone())).collect(),
+                        methods: method_table,
+                    },
+                    span: stmt.span.clone(),
+                });
+                typed_statements.extend(method_defs);
+                continue;
+            }
             if let StatementKind::StructDef {
                 name,
                 fields,
@@ -419,26 +458,7 @@ impl SemanticAnalyzer {
                 ..
             } = &stmt.kind
             {
-                let mut method_table = Vec::new();
-                let mut method_defs = Vec::new();
-                for method in methods {
-                    let StatementKind::FunctionDef {
-                        name: method_name,
-                        params,
-                        body,
-                        ..
-                    } = &method.kind
-                    else {
-                        unreachable!("struct methods are function definitions");
-                    };
-                    let symbol = method_symbol(name, method_name);
-                    let kind = self.analyze_function(&symbol, params, body, &method.span)?;
-                    method_table.push((method_name.clone(), symbol));
-                    method_defs.push(TypedStatement {
-                        kind,
-                        span: method.span.clone(),
-                    });
-                }
+                let (method_table, method_defs) = self.analyze_methods(name, methods)?;
                 typed_statements.push(TypedStatement {
                     kind: TypedStatementKind::StructDef {
                         name: name.clone(),
@@ -524,8 +544,76 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
+    fn register_methods(
+        &mut self,
+        owner: &str,
+        receiver: XeType,
+        kind: &str,
+        methods: &[Statement],
+    ) -> XeResult<Vec<String>> {
+        let mut table = HashMap::new();
+        let mut names = Vec::new();
+        for method in methods {
+            let StatementKind::FunctionDef {
+                name: method_name,
+                params,
+                body,
+                ..
+            } = &method.kind
+            else {
+                unreachable!("methods are function definitions");
+            };
+            if params.is_empty() {
+                return Err(XeError::new(
+                    XeErrorKind::InvalidOperation(format!(
+                        "method '{method_name}' must take the {kind} as its first parameter, like '{method_name}(self)'"
+                    )),
+                    Some(method.span.clone()),
+                ));
+            }
+            names.push(method_name.clone());
+            let symbol = method_symbol(owner, method_name);
+            self.register_function(&symbol, params, body, Some(receiver.clone()), &method.span);
+            self.method_names
+                .entry(method_name.clone())
+                .or_default()
+                .push(symbol.clone());
+            table.insert(method_name.clone(), symbol);
+        }
+        self.struct_methods.insert(owner.to_string(), table);
+        Ok(names)
+    }
+
+    fn analyze_methods(
+        &mut self,
+        owner: &str,
+        methods: &[Statement],
+    ) -> XeResult<AnalyzedMethods> {
+        let mut method_table = Vec::new();
+        let mut method_defs = Vec::new();
+        for method in methods {
+            let StatementKind::FunctionDef {
+                name: method_name,
+                params,
+                body,
+                ..
+            } = &method.kind
+            else {
+                unreachable!("methods are function definitions");
+            };
+            let symbol = method_symbol(owner, method_name);
+            let kind = self.analyze_function(&symbol, params, body, &method.span)?;
+            method_table.push((method_name.clone(), symbol));
+            method_defs.push(TypedStatement {
+                kind,
+                span: method.span.clone(),
+            });
+        }
+        Ok((method_table, method_defs))
+    }
+
     fn check_new_definition(&self, name: &str, span: &Span) -> XeResult<()> {
-        if self.functions.contains_key(name) || self.structs.contains_key(name) {
+        if self.functions.contains_key(name) || self.structs.contains_key(name) || self.enums.contains_key(name) {
             return Err(XeError::new(
                 XeErrorKind::DuplicateFunction(name.to_string()),
                 Some(span.clone()),
@@ -621,9 +709,10 @@ impl SemanticAnalyzer {
             StatementKind::FunctionDef { name, params, body, .. } => {
                 self.analyze_function(name, params, body, &stmt.span)?
             }
-            StatementKind::StructDef { .. } => {
+            StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } => {
                 return Err(XeError::new(XeErrorKind::NestedDefinition, Some(stmt.span.clone())));
             }
+            StatementKind::Match { subject, cases } => self.analyze_match(subject, cases)?,
             StatementKind::Unpack { targets, value } => {
                 let typed_value = self.analyze_expression(value)?;
                 let typed_value = self.coerce_to_dynamic(typed_value);
@@ -784,6 +873,250 @@ impl SemanticAnalyzer {
             kind,
             span: stmt.span.clone(),
         })
+    }
+
+    fn analyze_match(&mut self, subject: &Expression, cases: &[MatchCase]) -> XeResult<TypedStatementKind> {
+        let subject = self.analyze_expression(subject)?;
+        let subject = self.coerce_to_dynamic(subject);
+        let before = self.flow();
+        let mut after: Option<Option<HashSet<String>>> = None;
+        let mut typed_cases = Vec::with_capacity(cases.len());
+        for case in cases {
+            self.set_flow(before.clone());
+            let mut slots = Vec::new();
+            let mut bound = Vec::new();
+            let pattern = self.analyze_pattern(&case.pattern, &mut slots, &mut bound)?;
+            let mut captures = Vec::with_capacity(slots.len());
+            for (slot, name) in slots.iter().enumerate() {
+                let item = TypedExpression {
+                    kind: TypedExpressionKind::UnpackItem(slot),
+                    ty: XeType::Unknown,
+                    span: case.span.clone(),
+                };
+                let value = self.assign_variable(name, item, &case.span)?;
+                captures.push(TypedStatement {
+                    kind: TypedStatementKind::Assignment {
+                        name: name.clone(),
+                        value,
+                    },
+                    span: case.span.clone(),
+                });
+            }
+            let guard = match &case.guard {
+                Some(guard) => Some(self.analyze_condition(guard)?),
+                None => None,
+            };
+            let body = self.analyze_statements(&case.body)?;
+            let end = self.flow();
+            after = Some(match after {
+                None => end,
+                Some(state) => meet(state, end),
+            });
+            typed_cases.push(TypedMatchCase {
+                pattern,
+                capture_count: slots.len(),
+                captures,
+                guard,
+                body,
+            });
+        }
+        let mut state = after.unwrap_or_else(|| before.clone());
+        if !match_is_exhaustive(cases) {
+            state = meet(state, before);
+        }
+        self.set_flow(state);
+        Ok(TypedStatementKind::Match {
+            subject,
+            cases: typed_cases,
+        })
+    }
+
+    fn analyze_pattern(
+        &mut self,
+        pattern: &Pattern,
+        slots: &mut Vec<String>,
+        bound: &mut Vec<String>,
+    ) -> XeResult<TypedPattern> {
+        let bind = |name: &str, slots: &mut Vec<String>, bound: &mut Vec<String>| -> XeResult<usize> {
+            if bound.iter().any(|n| n == name) {
+                return Err(XeError::new(
+                    XeErrorKind::InvalidOperation(format!(
+                        "'{name}' is bound more than once in this pattern"
+                    )),
+                    Some(pattern.span.clone()),
+                ));
+            }
+            bound.push(name.to_string());
+            Ok(match slots.iter().position(|n| n == name) {
+                Some(slot) => slot,
+                None => {
+                    slots.push(name.to_string());
+                    slots.len() - 1
+                }
+            })
+        };
+        Ok(match &pattern.kind {
+            PatternKind::Wildcard => TypedPattern::Wildcard,
+            PatternKind::Capture(name) => TypedPattern::Capture(bind(name, slots, bound)?),
+            PatternKind::Literal(value) | PatternKind::Value(value) => {
+                let typed = self.analyze_expression(value)?;
+                TypedPattern::Equal(self.coerce_to_dynamic(typed))
+            }
+            PatternKind::Class {
+                path,
+                positional,
+                keywords,
+            } => {
+                let (name, field_names) = self.pattern_class(path)?;
+                let display = crate::error::demangle(&name);
+                if positional.len() > field_names.len() {
+                    return Err(XeError::new(
+                        XeErrorKind::InvalidOperation(format!(
+                            "'{display}' has {} fields, but the pattern matches {}",
+                            field_names.len(),
+                            positional.len()
+                        )),
+                        Some(pattern.span.clone()),
+                    ));
+                }
+                let mut fields = Vec::new();
+                for (index, sub) in positional.iter().enumerate() {
+                    fields.push((index, self.analyze_pattern(sub, slots, bound)?));
+                }
+                for (field, sub) in keywords {
+                    let Some(index) = field_names.iter().position(|f| f == field) else {
+                        return Err(XeError::new(
+                            XeErrorKind::InvalidOperation(format!("'{display}' has no field '{field}'")),
+                            Some(sub.span.clone()),
+                        ));
+                    };
+                    if index < positional.len() {
+                        return Err(XeError::new(
+                            XeErrorKind::InvalidOperation(format!(
+                                "field '{field}' of '{display}' is matched more than once"
+                            )),
+                            Some(sub.span.clone()),
+                        ));
+                    }
+                    fields.push((index, self.analyze_pattern(sub, slots, bound)?));
+                }
+                TypedPattern::Fields { name: display, fields }
+            }
+            PatternKind::List { before, rest, after } => {
+                let mut typed_before = Vec::with_capacity(before.len());
+                for sub in before {
+                    typed_before.push(self.analyze_pattern(sub, slots, bound)?);
+                }
+                let typed_rest = match rest {
+                    Some(Some(name)) => Some(Some(bind(name, slots, bound)?)),
+                    Some(None) => Some(None),
+                    None => None,
+                };
+                let mut typed_after = Vec::with_capacity(after.len());
+                for sub in after {
+                    typed_after.push(self.analyze_pattern(sub, slots, bound)?);
+                }
+                TypedPattern::List {
+                    before: typed_before,
+                    rest: typed_rest,
+                    after: typed_after,
+                }
+            }
+            PatternKind::Or(alternatives) => {
+                let mut typed = Vec::with_capacity(alternatives.len());
+                let mut expected: Option<Vec<String>> = None;
+                let mut result_bound = bound.clone();
+                for alternative in alternatives {
+                    let mut alternative_bound = bound.clone();
+                    typed.push(self.analyze_pattern(alternative, slots, &mut alternative_bound)?);
+                    let mut names: Vec<String> = alternative_bound[bound.len()..].to_vec();
+                    names.sort();
+                    match &expected {
+                        None => {
+                            expected = Some(names);
+                            result_bound = alternative_bound;
+                        }
+                        Some(first) if *first != names => {
+                            return Err(XeError::new(
+                                XeErrorKind::InvalidOperation(
+                                    "each alternative of an or-pattern must bind the same names".to_string(),
+                                ),
+                                Some(alternative.span.clone()),
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                *bound = result_bound;
+                TypedPattern::Or(typed)
+            }
+        })
+    }
+
+    fn pattern_class(&self, path: &Expression) -> XeResult<(String, Vec<String>)> {
+        match &path.kind {
+            ExpressionKind::Identifier(name) if self.find_variable(name).is_none() => {
+                if let Some(fields) = self.structs.get(name) {
+                    return Ok((name.clone(), fields.clone()));
+                }
+            }
+            ExpressionKind::FieldAccess { object, field } => {
+                if let ExpressionKind::Identifier(enum_name) = &object.kind
+                    && let Some(variants) = self.enums.get(enum_name)
+                {
+                    let display = crate::error::demangle(enum_name);
+                    return match variants.iter().find(|(name, _)| name == field) {
+                        Some((_, Some(fields))) => Ok((format!("{enum_name}.{field}"), fields.clone())),
+                        Some((_, None)) => Err(XeError::new(
+                            XeErrorKind::InvalidOperation(format!(
+                                "variant '{display}.{field}' has no fields; use 'case {display}.{field}:'"
+                            )),
+                            Some(path.span.clone()),
+                        )),
+                        None => Err(XeError::new(
+                            XeErrorKind::InvalidOperation(format!("enum '{display}' has no variant '{field}'")),
+                            Some(path.span.clone()),
+                        )),
+                    };
+                }
+            }
+            _ => {}
+        }
+        Err(XeError::new(
+            XeErrorKind::InvalidOperation(
+                "a pattern like 'Name(...)' needs a struct or an enum variant with fields".to_string(),
+            ),
+            Some(path.span.clone()),
+        ))
+    }
+
+    fn enum_name(&self, expression: &Expression) -> Option<String> {
+        match &expression.kind {
+            ExpressionKind::Identifier(name)
+                if self.enums.contains_key(name) && self.find_variable(name).is_none() =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn enum_variant(
+        &self,
+        enum_name: &str,
+        variant: &str,
+        span: &Span,
+    ) -> XeResult<Option<Vec<String>>> {
+        match self.enums[enum_name].iter().find(|(name, _)| name == variant) {
+            Some((_, fields)) => Ok(fields.clone()),
+            None => Err(XeError::new(
+                XeErrorKind::InvalidOperation(format!(
+                    "enum '{}' has no variant '{variant}'",
+                    crate::error::demangle(enum_name)
+                )),
+                Some(span.clone()),
+            )),
+        }
     }
 
     fn index_assignment(
@@ -1200,6 +1533,14 @@ impl SemanticAnalyzer {
             ExpressionKind::Identifier(name) => {
                 if let Some(ty) = self.read_variable(name, &span)? {
                     (TypedExpressionKind::Identifier(name.clone()), ty)
+                } else if self.enums.contains_key(name) {
+                    let display = crate::error::demangle(name);
+                    return Err(XeError::new(
+                        XeErrorKind::InvalidOperation(format!(
+                            "enum '{display}' cannot be used as a value; use one of its variants, like '{display}.Name'"
+                        )),
+                        Some(span),
+                    ));
                 } else if self.functions.contains_key(name) {
                     self.report.function_values.insert(name.clone());
                     (TypedExpressionKind::FunctionRef(name.clone()), XeType::Function)
@@ -1284,6 +1625,22 @@ impl SemanticAnalyzer {
                 }
             }
 
+            ExpressionKind::MethodCall { object, method, args, .. } if self.enum_name(object).is_some() => {
+                let enum_name = self.enum_name(object).expect("checked above");
+                match self.enum_variant(&enum_name, method, &span)? {
+                    Some(_) => self.named_call(&variant_symbol(&enum_name, method), None, args, &span)?,
+                    None => {
+                        let display = crate::error::demangle(&enum_name);
+                        return Err(XeError::new(
+                            XeErrorKind::InvalidOperation(format!(
+                                "'{display}.{method}' has no fields; use '{display}.{method}' without parentheses"
+                            )),
+                            Some(span),
+                        ));
+                    }
+                }
+            }
+
             ExpressionKind::MethodCall {
                 object,
                 method,
@@ -1293,7 +1650,7 @@ impl SemanticAnalyzer {
                 let receiver = self.analyze_expression(object)?;
                 let function_name = function.clone().unwrap_or_else(|| method.clone());
                 let struct_method = match &receiver.ty {
-                    XeType::Struct(name) => self
+                    XeType::Struct(name) | XeType::Enum(name) => self
                         .struct_methods
                         .get(name)
                         .and_then(|methods| methods.get(method))
@@ -1415,6 +1772,25 @@ impl SemanticAnalyzer {
                     },
                     ty,
                 )
+            }
+
+            ExpressionKind::FieldAccess { object, field } if self.enum_name(object).is_some() => {
+                let enum_name = self.enum_name(object).expect("checked above");
+                let symbol = variant_symbol(&enum_name, field);
+                match self.enum_variant(&enum_name, field, &span)? {
+                    None => (
+                        TypedExpressionKind::FunctionCall {
+                            name: symbol,
+                            args: Vec::new(),
+                            order: Vec::new(),
+                        },
+                        XeType::Enum(enum_name),
+                    ),
+                    Some(_) => {
+                        self.report.function_values.insert(symbol.clone());
+                        (TypedExpressionKind::FunctionRef(symbol), XeType::Function)
+                    }
+                }
             }
 
             ExpressionKind::FieldAccess { object, field } => {
@@ -1560,6 +1936,29 @@ impl SemanticAnalyzer {
                 } else {
                     Err(XeError::new(
                         XeErrorKind::UndefinedVariable(format!("{struct_name}.{field}")),
+                        Some(span.clone()),
+                    ))
+                }
+            }
+            XeType::Enum(enum_name) => {
+                if is_assignment {
+                    return Err(XeError::new(
+                        XeErrorKind::InvalidAssignmentTarget(format!(
+                            "cannot assign field '{field}': enum values cannot be changed"
+                        )),
+                        Some(span.clone()),
+                    ));
+                }
+                let has_field = self.enums.get(enum_name).is_none_or(|variants| {
+                    variants
+                        .iter()
+                        .any(|(_, fields)| fields.as_ref().is_some_and(|f| f.iter().any(|f| f == field)))
+                });
+                if has_field {
+                    Ok(())
+                } else {
+                    Err(XeError::new(
+                        XeErrorKind::UndefinedVariable(format!("{enum_name}.{field}")),
                         Some(span.clone()),
                     ))
                 }
@@ -1740,7 +2139,13 @@ impl SemanticAnalyzer {
                     return Err(XeError::new(
                         XeErrorKind::InvalidOperation(format!(
                             "{} '{name}' has no {} named '{keyword}'",
-                            if is_struct { "struct" } else { "function" },
+                            if split_variant_symbol(name).is_some() {
+                                "variant"
+                            } else if is_struct {
+                                "struct"
+                            } else {
+                                "function"
+                            },
                             if is_struct { "field" } else { "parameter" },
                         )),
                         Some((*keyword_span).clone()),
@@ -2089,6 +2494,8 @@ fn meet(a: Option<HashSet<String>>, b: Option<HashSet<String>>) -> Option<HashSe
 
 type KeywordArgument<'a> = (&'a String, &'a Expression, &'a Span);
 type DynamicArguments = (Vec<TypedExpression>, Vec<(String, TypedExpression)>);
+type EnumVariants = Vec<(String, Option<Vec<String>>)>;
+type AnalyzedMethods = (Vec<(String, String)>, Vec<TypedStatement>);
 
 fn split_arguments(args: &[Expression]) -> (Vec<&Expression>, Vec<KeywordArgument<'_>>) {
     let mut positional = Vec::new();
@@ -2223,6 +2630,14 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<String>) {
                 collect_top_level_targets(s, targets);
             }
         }
+        StatementKind::Match { cases, .. } => {
+            for case in cases {
+                case.pattern.capture_names(targets);
+                for s in &case.body {
+                    collect_top_level_targets(s, targets);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -2255,6 +2670,11 @@ fn collect_global_names(statements: &[Statement], names: &mut Vec<String>) {
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }
             | StatementKind::For { body, .. } => collect_global_names(body, names),
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    collect_global_names(&case.body, names);
+                }
+            }
             _ => {}
         }
     }

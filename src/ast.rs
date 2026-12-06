@@ -22,6 +22,7 @@ pub enum XeType {
     List,
     Map,
     Struct(String),
+    Enum(String),
     Function,
     Void,
     Unknown,
@@ -56,7 +57,12 @@ impl XeType {
     pub fn is_dynamic(&self) -> bool {
         matches!(
             self,
-            XeType::Unknown | XeType::List | XeType::Map | XeType::Struct(_) | XeType::Function
+            XeType::Unknown
+                | XeType::List
+                | XeType::Map
+                | XeType::Struct(_)
+                | XeType::Enum(_)
+                | XeType::Function
         )
     }
 
@@ -95,6 +101,7 @@ impl fmt::Display for XeType {
             XeType::List => write!(f, "list"),
             XeType::Map => write!(f, "map"),
             XeType::Struct(name) => write!(f, "struct {name}"),
+            XeType::Enum(name) => write!(f, "enum {name}"),
             XeType::Function => write!(f, "function"),
             XeType::Void => write!(f, "none"),
             XeType::Unknown => write!(f, "unknown"),
@@ -175,6 +182,15 @@ pub enum StatementKind {
     Unpack {
         targets: Vec<Expression>,
         value: Expression,
+    },
+    EnumDef {
+        name: String,
+        variants: Vec<EnumVariant>,
+        methods: Vec<Statement>,
+    },
+    Match {
+        subject: Expression,
+        cases: Vec<MatchCase>,
     },
     /// `object[index] = value`, or `object[index] op= value` when `op` is set.
     IndexAssignment {
@@ -297,6 +313,95 @@ pub enum ExpressionKind {
         name: String,
         value: Box<Expression>,
     },
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Option<Vec<String>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchCase {
+    pub pattern: Pattern,
+    pub guard: Option<Expression>,
+    pub body: Vec<Statement>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatternKind {
+    Wildcard,
+    Capture(String),
+    Literal(Expression),
+    Value(Expression),
+    Class {
+        path: Expression,
+        positional: Vec<Pattern>,
+        keywords: Vec<(String, Pattern)>,
+    },
+    List {
+        before: Vec<Pattern>,
+        rest: Option<Option<String>>,
+        after: Vec<Pattern>,
+    },
+    Or(Vec<Pattern>),
+}
+
+impl Pattern {
+    pub fn is_irrefutable(&self) -> bool {
+        match &self.kind {
+            PatternKind::Wildcard | PatternKind::Capture(_) => true,
+            PatternKind::Or(alternatives) => alternatives.iter().any(Pattern::is_irrefutable),
+            _ => false,
+        }
+    }
+
+    pub fn capture_names(&self, names: &mut Vec<String>) {
+        match &self.kind {
+            PatternKind::Capture(name) => names.push(name.clone()),
+            PatternKind::Class {
+                positional, keywords, ..
+            } => {
+                for pattern in positional {
+                    pattern.capture_names(names);
+                }
+                for (_, pattern) in keywords {
+                    pattern.capture_names(names);
+                }
+            }
+            PatternKind::List { before, rest, after } => {
+                for pattern in before {
+                    pattern.capture_names(names);
+                }
+                if let Some(Some(name)) = rest {
+                    names.push(name.clone());
+                }
+                for pattern in after {
+                    pattern.capture_names(names);
+                }
+            }
+            PatternKind::Or(alternatives) => {
+                if let Some(first) = alternatives.first() {
+                    first.capture_names(names);
+                }
+            }
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Value(_) => {}
+        }
+    }
+}
+
+pub fn match_is_exhaustive(cases: &[MatchCase]) -> bool {
+    cases
+        .iter()
+        .any(|case| case.guard.is_none() && case.pattern.is_irrefutable())
 }
 
 #[derive(Debug, Clone)]
@@ -462,6 +567,15 @@ pub enum TypedStatementKind {
         count: usize,
         assignments: Vec<TypedStatement>,
     },
+    EnumDef {
+        name: String,
+        variants: Vec<(String, Option<Vec<String>>)>,
+        methods: Vec<(String, String)>,
+    },
+    Match {
+        subject: TypedExpression,
+        cases: Vec<TypedMatchCase>,
+    },
     IndexAssignment {
         object: TypedExpression,
         index: TypedExpression,
@@ -597,6 +711,32 @@ pub enum TypedExpressionKind {
 }
 
 #[derive(Debug, Clone)]
+pub struct TypedMatchCase {
+    pub pattern: TypedPattern,
+    pub capture_count: usize,
+    pub captures: Vec<TypedStatement>,
+    pub guard: Option<TypedExpression>,
+    pub body: Vec<TypedStatement>,
+}
+
+#[derive(Debug, Clone)]
+pub enum TypedPattern {
+    Wildcard,
+    Capture(usize),
+    Equal(TypedExpression),
+    Fields {
+        name: String,
+        fields: Vec<(usize, TypedPattern)>,
+    },
+    List {
+        before: Vec<TypedPattern>,
+        rest: Option<Option<usize>>,
+        after: Vec<TypedPattern>,
+    },
+    Or(Vec<TypedPattern>),
+}
+
+#[derive(Debug, Clone)]
 pub enum TypedComprehensionKind {
     List(Box<TypedExpression>),
     Map(Box<TypedExpression>, Box<TypedExpression>),
@@ -615,8 +755,20 @@ pub fn method_symbol(struct_symbol: &str, method: &str) -> String {
     format!("xe_s_{}{}_{}", struct_symbol.len(), struct_symbol, method)
 }
 
+pub fn variant_symbol(enum_symbol: &str, variant: &str) -> String {
+    format!("xe_v_{}{}_{}", enum_symbol.len(), enum_symbol, variant)
+}
+
 pub fn split_method_symbol(symbol: &str) -> Option<(&str, &str)> {
-    let rest = symbol.strip_prefix("xe_s_")?;
+    split_member_symbol(symbol, "xe_s_")
+}
+
+pub fn split_variant_symbol(symbol: &str) -> Option<(&str, &str)> {
+    split_member_symbol(symbol, "xe_v_")
+}
+
+fn split_member_symbol<'a>(symbol: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let rest = symbol.strip_prefix(prefix)?;
     let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let length: usize = rest[..digits].parse().ok()?;
     let rest = &rest[digits..];
@@ -642,6 +794,9 @@ pub fn block_always_returns(statements: &[Statement]) -> bool {
         } => {
             finally.as_deref().is_some_and(block_always_returns)
                 || (block_always_returns(body) && handler.as_deref().is_none_or(block_always_returns))
+        }
+        StatementKind::Match { cases, .. } => {
+            match_is_exhaustive(cases) && cases.iter().all(|case| block_always_returns(&case.body))
         }
         _ => false,
     })

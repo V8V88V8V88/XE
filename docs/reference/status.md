@@ -25,6 +25,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **`finally`**: A `finally:` block runs however a `try` ends, including on `return`, `break`, `continue` and uncaught errors. `catch` is optional when `finally` is present.
 *   **Constants**: `const MAX = 10` at the top level of a module; assigning to it again anywhere is a compile error.
 *   **One-Line Blocks**: `if x > 0: print(x)`, `fun square(x): return x * x`, and `;` to separate statements on one line.
+*   **Enums**: `enum Shape:` with plain variants (`Color.Red`) and variants with fields (`Shape.Circle(radius)`), methods and keyword construction. Plain variants can be map keys and set items.
+*   **Pattern Matching**: `match` / `case` with literal, capture, wildcard, dotted-value, enum variant, struct and list patterns (`[first, *rest]`), alternatives (`1 | 2`) and `if` guards. `match`, `case` and `enum` stay ordinary names everywhere else.
 *   **List Built-ins**: `list(items)` makes a list from a list, set, text or map, and `index_of(list, item)` returns the position of an item, or -1.
 
 ## New in v0.3.2

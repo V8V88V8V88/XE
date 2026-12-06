@@ -11,6 +11,7 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 | `function` | Declarations | Alias for `fun` (legacy support) |
 | `struct` | Declarations | Define a new composite data structure |
 | `const` | Declarations | Define a module-level constant |
+| `enum` | Declarations | Define a type with a fixed set of variants (only at the start of a definition) |
 | `if` | Control Flow | Start a conditional block |
 | `elif` | Control Flow | Add a conditional branch to an `if` statement |
 | `else` | Control Flow | Fallback branch for an `if` statement |
@@ -25,6 +26,8 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 | `try` | Errors | Run a block and handle runtime errors in it |
 | `catch` | Errors | The block that runs when a `try` block fails |
 | `finally` | Errors | The block that always runs when a `try` statement ends |
+| `match` | Control Flow | Compare a value against patterns (only at the start of a `match` statement) |
+| `case` | Control Flow | One pattern and its block inside `match` |
 | `and` | Logic | Logical AND operator |
 | `or` | Logic | Logical OR operator |
 | `not` | Logic | Logical NOT operator (also part of `not in`) |
@@ -51,6 +54,12 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
       y
   ```
 - **`const`**: Defines a module-level constant that cannot be assigned again. Example: `const MAX = 10`.
+- **`enum`**: Defines a type with a fixed set of variants, which can have fields. Example:
+  ```xe
+  enum Shape:
+      Circle(radius)
+      Empty
+  ```
 - **`global`**: Inside a function, marks names as module-level variables so assignments update them instead of creating locals. Example: `global count`. See [Functions and Scope](/guide/functions-and-scope).
 
 ### Control Flow
@@ -64,6 +73,15 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
       n = convert("abc", "number")
   catch err:
       print("failed:", err)
+  ```
+
+- **`match`**, **`case`**: Compare a value against patterns. Example:
+  ```xe
+  match value:
+      case 0:
+          print("zero")
+      case _:
+          print("other")
   ```
 
 ### Loops
@@ -99,7 +117,7 @@ test "two plus two":
 
 ## Reserved Word Rule
 
-If you try to use a keyword as a name, XE will report a syntax error during the parsing phase.
+If you try to use a keyword as a name, XE will report a syntax error during the parsing phase. `enum`, `match` and `case` are exceptions: they only act as keywords where a definition or `match` statement starts, so they still work as ordinary names.
 
 ```xe
 # This will fail

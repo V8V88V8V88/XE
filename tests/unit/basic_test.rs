@@ -3447,3 +3447,358 @@ print(length(m), abs(x - 0.3) < 1e-9)
     assert_eq!(run_xe(source).unwrap(), expected);
     assert_eq!(compile_and_run_binary(source).unwrap(), expected);
 }
+
+
+#[test]
+fn test_enums() {
+    let source = r#"
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Empty
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+    fun describe(self):
+        return f"{self} has area {self.area()}"
+
+print(Color.Red, Color.Red == Color.Red, Color.Red == Color.Blue, type(Color.Red))
+c = Shape.Circle(2)
+r = Shape.Rect(width = 2, height = 3)
+print(c, r, Shape.Empty, c.radius, r.height)
+print(c.area(), r.area(), Shape.Empty.area())
+print(Shape.Circle(2) == c, Shape.Circle(3) == c, c == Color.Red)
+lights = {Color.Red: "stop", Color.Green: "go"}
+print(lights[Color.Red], lights, keys(lights))
+print([s.describe() for s in [c, r, Shape.Empty]])
+make = Shape.Circle
+print(make(5), make(radius = 6))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "Color.Red true false enum\n\
+Shape.Circle(radius: 2) Shape.Rect(width: 2, height: 3) Shape.Empty 2 3\n\
+12 6 0\n\
+true false false\n\
+stop {Color.Red: \"stop\", Color.Green: \"go\"} [Color.Red, Color.Green]\n\
+[\"Shape.Circle(radius: 2) has area 12\", \"Shape.Rect(width: 2, height: 3) has area 6\", \"Shape.Empty has area 0\"]\n\
+Shape.Circle(radius: 5) Shape.Circle(radius: 6)"
+    );
+}
+
+#[test]
+fn test_enum_methods_with_match() {
+    let source = r#"
+enum Shape:
+    Circle(radius)
+    Square(side)
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Square(s):
+                return s * s
+            case _:
+                return 0
+
+print(Shape.Square(3).area())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "9");
+}
+
+#[test]
+fn test_enum_errors() {
+    let shapes = "enum Color:\n    Red\n    Green\nenum Shape:\n    Circle(radius)\n    Rect(width, height)\n";
+    let cases = [
+        ("print(Color.Purple)", "enum 'Color' has no variant 'Purple'"),
+        ("x = Color", "enum 'Color' cannot be used as a value"),
+        ("c = Shape.Circle(1)\nc.radius = 2", "enum values cannot be changed"),
+        ("fun f(s):\n    s.radius = 5\nf(Shape.Circle(1))", "enum values cannot be changed"),
+        ("print(Color.Red())", "'Color.Red' has no fields"),
+        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 arguments, got 0"),
+        ("print(Shape.Rect(width = 1, depth = 2))", "variant 'Shape.Rect' has no field named 'depth'"),
+        ("m = {Shape.Circle(1): 1}", "Shape.Circle has fields, so it cannot be used as a map key"),
+        ("fun f(s):\n    return s.width\nprint(f(Shape.Circle(1)))", "Shape.Circle has no field 'width'"),
+        ("print(Shape.Circle(1).depth)", "Shape.depth"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(&format!("{shapes}{source}\n")).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    let definitions = [
+        ("enum E:\n    A\n    A", "duplicate parameter or field name 'A'"),
+        ("enum E:\n    A(x)\n    fun x(self):\n        return 1", "duplicate parameter or field name 'x'"),
+        ("enum E:\n    pass", "needs at least one variant"),
+        ("enum E:\n    A\nstruct E:\n    x", "'E' is already defined"),
+        ("enum E:\n    A\n    fun f():\n        return 1", "must take the enum value as its first parameter"),
+        ("fun f():\n    enum E:\n        A", "top level"),
+    ];
+    for (source, expected) in definitions {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_match_patterns() {
+    let source = r#"
+enum Color:
+    Red
+    Blue
+
+fun classify(x):
+    match x:
+        case 0:
+            return "zero"
+        case -1:
+            return "minus one"
+        case 1 | 2 | 3:
+            return "small"
+        case n if type(n) == "number" and n > 100:
+            return f"big {n}"
+        case "hi" | "hello":
+            return "greeting"
+        case true:
+            return "yes"
+        case none:
+            return "nothing"
+        case []:
+            return "empty list"
+        case [only]:
+            return f"one item {only}"
+        case [first, *rest]:
+            return f"first {first}, rest {rest}"
+        case Color.Red:
+            return "red"
+        case _:
+            return "other"
+
+for v in [0, -1, 2, 500, 50, "hi", true, none, [], [7], [1, 2, 3], Color.Red, Color.Blue]:
+    print(classify(v))
+
+match [1, [2, 3]]:
+    case [a, [b, c]]:
+        print("nested", a, b, c)
+
+match [1, 2, 3, 4]:
+    case [first, *middle, last]:
+        print(first, middle, last)
+
+match [1, 2]:
+    case [*_, 2]:
+        print("ends with 2")
+
+match 42:
+    case "nope":
+        print("no")
+print("after no match")
+
+value = 7
+match value:
+    case n:
+        captured = n * 2
+print(captured, n)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "zero\nminus one\nsmall\nbig 500\nother\ngreeting\nyes\nnothing\nempty list\none item 7\n\
+first 1, rest [2, 3]\nred\nother\nnested 1 2 3\n1 [2, 3] 4\nends with 2\nafter no match\n14 7"
+    );
+}
+
+#[test]
+fn test_match_struct_patterns_and_control_flow() {
+    let source = r#"
+struct Point:
+    x
+    y
+
+fun where(p):
+    match p:
+        case Point(0, 0):
+            return "origin"
+        case Point(x, 0):
+            return f"on x axis at {x}"
+        case Point(y = 1 | 2, x = x):
+            return f"low at {x}"
+        case Point(x, y):
+            return f"at {x}, {y}"
+        case _:
+            return "not a point"
+
+print(where(Point(0, 0)), where(Point(3, 0)), where(Point(4, 2)), where(Point(2, 5)), where(5))
+
+for i in range(5):
+    match i:
+        case 3:
+            break
+        case 1:
+            continue
+    print(i)
+
+fun pick(x):
+    match x:
+        case 1:
+            y = "one"
+        case _:
+            y = "many"
+    return y
+
+print(pick(1), pick(9))
+
+try:
+    match 1:
+        case 1:
+            error("boom")
+catch e:
+    print("caught", e)
+
+match = 3
+print(match)
+fun twice(match):
+    return match * 2
+print(twice(4))
+enum = 5
+print(enum)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "origin on x axis at 3 low at 4 at 2, 5 not a point\n0\n2\none many\ncaught boom\n3\n8\n5"
+    );
+}
+
+#[test]
+fn test_match_errors() {
+    let cases = [
+        ("enum C:\n    Red\nmatch C.Red:\n    case C.Red():\n        print(1)", "use 'case C.Red:'"),
+        ("enum C:\n    Red\nmatch 1:\n    case C.Purple:\n        print(1)", "enum 'C' has no variant 'Purple'"),
+        ("match 1:\n    case foo(a):\n        print(1)", "needs a struct or an enum variant"),
+        ("struct P:\n    x\nmatch 1:\n    case P(a, b):\n        print(1)", "'P' has 1 fields, but the pattern matches 2"),
+        ("struct P:\n    x\nmatch 1:\n    case P(z = 1):\n        print(1)", "'P' has no field 'z'"),
+        ("match 1:\n    case [a] | b:\n        print(1)", "must bind the same names"),
+        ("match [1, 2]:\n    case [a, a]:\n        print(1)", "'a' is bound more than once"),
+        ("match [1]:\n    case [*a, *b]:\n        print(1)", "only have one '*' item"),
+        ("match 1:\n    print(1)", "expected 'case'"),
+        ("match 1:\nprint(1)", "indented block of 'case' clauses"),
+        (
+            "fun f(x):\n    match x:\n        case 1:\n            y = 1\n    return y\nprint(f(1))",
+            "might not be assigned",
+        ),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_enums_and_match_across_modules() {
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                r#"import shapes
+from shapes import Shape, Light
+
+s = shapes.Shape.Circle(2)
+t = Shape.Rect(width = 2, height = 5)
+print(s, t, s.area(), t.area(), Light.Red)
+
+fun name(shape):
+    match shape:
+        case shapes.Shape.Circle(r):
+            return f"circle {r}"
+        case Shape.Rect(height = h):
+            return f"rect of height {h}"
+        case _:
+            return "?"
+
+print(name(s), name(t), shapes.describe(Light.Green))
+match shapes.LIMIT:
+    case shapes.LIMIT:
+        print("limit matched")
+"#,
+            ),
+            (
+                "shapes.xe",
+                r#"LIMIT = 10
+
+enum Light:
+    Red
+    Green
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+
+fun describe(light):
+    match light:
+        case Light.Red:
+            return "stop"
+        case Light.Green:
+            return "go"
+"#,
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        output.trim(),
+        "Shape.Circle(radius: 2) Shape.Rect(width: 2, height: 5) 12 10 Light.Red\ncircle 2 rect of height 5 go\nlimit matched"
+    );
+}
+
+#[test]
+fn test_enums_with_sets_json_and_one_line_cases() {
+    let source = r#"
+enum Color:
+    Red
+    Green
+enum Shape:
+    Circle(radius)
+    Empty
+seen = set([Color.Red, Color.Red, Color.Green])
+grid = {[1, 2]: Color.Red, Color.Green: "g"}
+print(length(seen), Color.Red in seen, grid[[1, 2]], grid[Color.Green], has_key(grid, Color.Red))
+match 1.0:
+    case 1: print("one")
+    case _: print("other")
+total = 0
+for v in [Shape.Circle(2), Shape.Empty, 7, [1, 2, 3]]:
+    match v:
+        case Shape.Circle(r): total += r
+        case Shape.Empty: total += 100
+        case [first, *rest]: total += first + length(rest)
+        case n if n > 5: total += n
+match [1, 2]:
+    case [a, b]:
+        pair = a + b
+print(total, pair)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "2 true Color.Red g false\none\n112 3\n");
+    let err = run_xe("enum Color:\n    Red\nprint(to_json(Color.Red))\n").unwrap_err();
+    assert!(err.contains("cannot convert the enum value Color.Red to JSON"), "{err}");
+    let err = run_xe("enum S:\n    C(r)\ns = set([S.C(1)])\n").unwrap_err();
+    assert!(err.contains("S.C has fields, so it cannot be used as a map key or set item"), "{err}");
+}

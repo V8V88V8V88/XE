@@ -87,6 +87,7 @@ pub enum TokenKind {
     Comma,
     Dot,
     Semicolon,
+    Pipe,
 
     // Structure
     Newline,
@@ -837,6 +838,7 @@ impl Lexer {
                 TokenKind::RightBrace
             }
             ':' => TokenKind::Colon,
+            '|' => TokenKind::Pipe,
             ',' => TokenKind::Comma,
             ';' => TokenKind::Semicolon,
             '.' => TokenKind::Dot,

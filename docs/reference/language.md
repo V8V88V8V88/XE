@@ -14,6 +14,7 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 | `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text, booleans or lists of these; keeps insertion order |
 | `set` | `set([1, 2])` | Each item once, keeps insertion order; items follow the map key rules |
 | `struct` | `Point(1, 2)` | User-defined records with named fields |
+| `enum` | `Color.Red`, `Shape.Circle(2)` | One of a fixed set of variants, optionally with fields |
 | `function` | `double`, `lambda x: x * 2` | Functions are values |
 
 ### Numbers
@@ -181,6 +182,7 @@ error.
 - `try:` / `catch name:` / `finally:` (see [Errors](#errors))
 - A block can also be simple statements on the same line as its header: `if x > 0: print(x)`.
 - `;` separates simple statements on one line: `a = 1; b = 2`.
+- `match value:` with `case pattern:` blocks (see [Match](#match))
 
 ## Comprehensions
 
@@ -316,6 +318,84 @@ print(p.move(1).norm2())   # 32
 When the compiler knows a value is a struct, calling its method is a direct native call.
 Otherwise the method is looked up when the program runs. Method names must differ from
 field names.
+
+## Enums
+
+An enum lists the variants a value can be. A variant can carry fields:
+
+```xe
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Empty
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3.14159 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+light = Color.Red
+c = Shape.Circle(2)
+r = Shape.Rect(width = 2, height = 3)
+print(light, c, c.radius, r.area())   # Color.Red Shape.Circle(radius: 2) 2 6
+```
+
+- A variant without parentheses is a value (`Color.Red`); a variant with fields is a
+  constructor that takes positional or keyword arguments (`Shape.Circle(2)`).
+- Enum values print as `Color.Red` and `Shape.Circle(radius: 2)`, and `type()` returns `"enum"`.
+- `==` compares the variant and its fields. Variants without fields can be map keys.
+- Fields are read with `value.field`. Enum values cannot be changed.
+- Functions inside the enum body are methods, as in structs.
+- Using a variant the enum does not declare, such as `Color.Purple`, is a compile error.
+
+## Match
+
+`match` compares a value against patterns. The first `case` whose pattern matches runs;
+if no case matches, nothing happens.
+
+```xe
+fun describe(value):
+    match value:
+        case 0:
+            return "zero"
+        case 1 | 2 | 3:
+            return "small"
+        case n if type(n) == "number" and n > 100:
+            return f"big ({n})"
+        case Shape.Circle(r):
+            return f"circle of radius {r}"
+        case Point(x, 0):
+            return f"on the x axis at {x}"
+        case [first, *rest]:
+            return f"list starting with {first}"
+        case _:
+            return "something else"
+```
+
+| Pattern | Matches |
+| --- | --- |
+| `0`, `-1`, `"hi"`, `true`, `none` | A value equal to the literal |
+| `_` | Anything |
+| `name` | Anything, and assigns it to `name` |
+| `Color.Red`, `config.LIMIT` | A value equal to the dotted name |
+| `Shape.Rect(w, 0)`, `Shape.Rect(height = h)` | An enum variant whose fields match |
+| `Point(x, y)`, `Point(y = 0)` | A struct whose fields match (positional fields in declaration order) |
+| `[]`, `[a, b]`, `[first, *rest]`, `[*_, last]` | A list of that length; `*name` collects the remaining items |
+| `1 \| 2 \| 3` | Any of the alternatives (each must assign the same names) |
+
+- `case pattern if condition:` only runs when the condition is also true.
+- Names assigned by a pattern are ordinary variables, so they are still set after the `match`.
+- `match` and `case` are only keywords at the start of a `match` statement, so they can
+  still be used as variable names.
 
 ## Modules and imports
 

@@ -96,6 +96,14 @@ impl CodeGenerator {
                     self.function_returns
                         .insert(name.clone(), XeType::Struct(name.clone()));
                 }
+                TypedStatementKind::EnumDef { name, variants, .. } => {
+                    for (variant, fields) in variants {
+                        let symbol = variant_symbol(name, variant);
+                        let count = fields.as_ref().map_or(0, Vec::len);
+                        self.function_params.insert(symbol.clone(), vec![XeType::Unknown; count]);
+                        self.function_returns.insert(symbol, XeType::Enum(name.clone()));
+                    }
+                }
                 _ => {}
             }
         }
@@ -129,6 +137,11 @@ impl CodeGenerator {
                     defaults,
                     methods,
                 } => self.generate_struct(name, fields, defaults, methods),
+                TypedStatementKind::EnumDef {
+                    name,
+                    variants,
+                    methods,
+                } => self.generate_enum(name, variants, methods),
                 _ => main_statements.push(stmt),
             }
         }
@@ -285,6 +298,70 @@ impl CodeGenerator {
         self.emit("\n");
     }
 
+    fn methods_function(&mut self, name: &str, methods: &[(String, String)]) -> String {
+        if methods.is_empty() {
+            return "xe_no_methods".to_string();
+        }
+        let arms = methods
+            .iter()
+            .map(|(method, symbol)| format!("{method:?} => Some({}()), ", function_value_name(symbol)))
+            .collect::<String>();
+        let function = format!("xe_methods_{name}");
+        self.line(&format!(
+            "fn {function}(name: &str) -> Option<XeValue> {{ match name {{ {arms}_ => None }} }}"
+        ));
+        function
+    }
+
+    fn generate_enum(
+        &mut self,
+        name: &str,
+        variants: &[(String, Option<Vec<String>>)],
+        methods: &[(String, String)],
+    ) {
+        let methods_function = self.methods_function(name, methods);
+        for (variant, fields) in variants {
+            let symbol = variant_symbol(name, variant);
+            let display = format!("{}.{}", display_name(name), variant);
+            match fields {
+                None => self.line(&cached_function_value(
+                    &symbol,
+                    &format!("xe_make_enum({display:?}, &[], vec![], {methods_function})"),
+                )),
+                Some(fields) => {
+                    let params = (0..fields.len())
+                        .map(|i| format!("a{i}: XeValue"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let field_literals = fields
+                        .iter()
+                        .map(|f| format!("{f:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let values = (0..fields.len())
+                        .map(|i| format!("a{i}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.line(&format!(
+                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
+                    ));
+                    let args = (0..fields.len())
+                        .map(|i| format!("__xe_args[{i}].clone()"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.line(&cached_function_value(
+                        &function_value_name(&symbol),
+                        &format!(
+                            "xe_user_function({display:?}, vec![{field_literals}], {}, vec![], Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {symbol}({args}) }}))",
+                            fields.len()
+                        ),
+                    ));
+                }
+            }
+        }
+        self.emit("\n");
+    }
+
     fn generate_struct(
         &mut self,
         name: &str,
@@ -293,19 +370,7 @@ impl CodeGenerator {
         methods: &[(String, String)],
     ) {
         let default_values = self.generate_defaults(name, fields.len(), defaults);
-        let methods_function = if methods.is_empty() {
-            "xe_no_methods".to_string()
-        } else {
-            let arms = methods
-                .iter()
-                .map(|(method, symbol)| format!("{method:?} => Some({}()), ", function_value_name(symbol)))
-                .collect::<String>();
-            let function = format!("xe_methods_{name}");
-            self.line(&format!(
-                "fn {function}(name: &str) -> Option<XeValue> {{ match name {{ {arms}_ => None }} }}"
-            ));
-            function
-        };
+        let methods_function = self.methods_function(name, methods);
         let params = (0..fields.len())
             .map(|i| format!("a{i}: XeValue"))
             .collect::<Vec<_>>()
@@ -604,9 +669,124 @@ impl CodeGenerator {
                 }
                 None => self.generate_try(body, catch_variable.as_deref(), handler.as_deref().unwrap_or_default()),
             },
+            TypedStatementKind::Match { subject, cases } => self.generate_match(subject, cases),
             TypedStatementKind::Nop
             | TypedStatementKind::FunctionDef { .. }
-            | TypedStatementKind::StructDef { .. } => {}
+            | TypedStatementKind::StructDef { .. }
+            | TypedStatementKind::EnumDef { .. } => {}
+        }
+    }
+
+    fn generate_match(&mut self, subject: &TypedExpression, cases: &[TypedMatchCase]) {
+        let subject = self.expr_as(subject, &XeType::Unknown);
+        self.temp_counter += 1;
+        let id = self.temp_counter;
+        let subject_name = format!("__xe_subject{id}");
+        let matched = format!("__xe_matched{id}");
+        self.line("{");
+        self.indent_level += 1;
+        self.line(&format!("let {subject_name}: XeValue = {subject};"));
+        self.line(&format!("let mut {matched} = false;"));
+        for case in cases {
+            self.temp_counter += 1;
+            let captures = format!("__xe_captures{}", self.temp_counter);
+            self.line(&format!("if !{matched} {{"));
+            self.indent_level += 1;
+            if case.capture_count > 0 {
+                self.line(&format!(
+                    "let mut {captures}: Vec<XeValue> = vec![XeValue::None; {}];",
+                    case.capture_count
+                ));
+            }
+            let test = self.pattern_code(&case.pattern, &subject_name, &captures);
+            self.line(&format!("if {test} {{"));
+            self.indent_level += 1;
+            self.unpack_stack.push(captures);
+            for capture in &case.captures {
+                self.generate_statement(capture);
+            }
+            self.unpack_stack.pop();
+            let guard = case.guard.as_ref().map(|guard| self.expr_as(guard, &XeType::Boolean));
+            if let Some(guard) = &guard {
+                self.line(&format!("if {guard} {{"));
+                self.indent_level += 1;
+            }
+            self.line(&format!("{matched} = true;"));
+            for statement in &case.body {
+                self.generate_statement(statement);
+            }
+            if guard.is_some() {
+                self.indent_level -= 1;
+                self.line("}");
+            }
+            self.indent_level -= 1;
+            self.line("}");
+            self.indent_level -= 1;
+            self.line("}");
+        }
+        self.indent_level -= 1;
+        self.line("}");
+    }
+
+    fn pattern_code(&mut self, pattern: &TypedPattern, value: &str, captures: &str) -> String {
+        match pattern {
+            TypedPattern::Wildcard => "true".to_string(),
+            TypedPattern::Capture(slot) => format!("{{ {captures}[{slot}] = {value}.clone(); true }}"),
+            TypedPattern::Equal(expected) => {
+                let expected = self.expr_as(expected, &XeType::Unknown);
+                format!("xe_eq(&{value}, &{expected})")
+            }
+            TypedPattern::Fields { name, fields } => {
+                let mut parts = vec![format!("xe_match_struct(&{value}, {name:?})")];
+                for (index, sub) in fields {
+                    if matches!(sub, TypedPattern::Wildcard) {
+                        continue;
+                    }
+                    self.temp_counter += 1;
+                    let item = format!("__xe_p{}", self.temp_counter);
+                    let inner = self.pattern_code(sub, &item, captures);
+                    parts.push(format!("{{ let {item} = xe_match_field(&{value}, {index}); {inner} }}"));
+                }
+                format!("({})", parts.join(" && "))
+            }
+            TypedPattern::List { before, rest, after } => {
+                let mut parts = vec![format!(
+                    "xe_match_list(&{value}, {}, {})",
+                    before.len() + after.len(),
+                    rest.is_some()
+                )];
+                let items = before
+                    .iter()
+                    .enumerate()
+                    .map(|(i, sub)| (i, false, sub))
+                    .chain(after.iter().enumerate().map(|(j, sub)| (after.len() - j, true, sub)));
+                for (index, from_end, sub) in items {
+                    if matches!(sub, TypedPattern::Wildcard) {
+                        continue;
+                    }
+                    self.temp_counter += 1;
+                    let item = format!("__xe_p{}", self.temp_counter);
+                    let inner = self.pattern_code(sub, &item, captures);
+                    parts.push(format!(
+                        "{{ let {item} = xe_match_item(&{value}, {index}, {from_end}); {inner} }}"
+                    ));
+                }
+                if let Some(Some(slot)) = rest {
+                    parts.push(format!(
+                        "{{ {captures}[{slot}] = xe_match_rest(&{value}, {}, {}); true }}",
+                        before.len(),
+                        after.len()
+                    ));
+                }
+                format!("({})", parts.join(" && "))
+            }
+            TypedPattern::Or(alternatives) => {
+                let alternatives = alternatives
+                    .iter()
+                    .map(|alternative| self.pattern_code(alternative, value, captures))
+                    .collect::<Vec<_>>();
+                format!("({})", alternatives.join(" || "))
+            }
         }
     }
 
@@ -1829,7 +2009,25 @@ impl AssignmentFlow {
                 }
             }
             TypedStatementKind::Expression(expression) => self.expression(expression),
+            TypedStatementKind::Match { subject, cases } => {
+                self.expression(subject);
+                for case in cases {
+                    let saved = self.assigned.clone();
+                    let mut reads = Vec::new();
+                    pattern_expressions(&case.pattern, &mut reads);
+                    for read in reads {
+                        self.expression(read);
+                    }
+                    self.block(&case.captures);
+                    if let Some(guard) = &case.guard {
+                        self.expression(guard);
+                    }
+                    self.block(&case.body);
+                    self.assigned = saved;
+                }
+            }
             TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::EnumDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
@@ -1936,11 +2134,49 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
                 }
             }
             TypedStatementKind::Expression(expression) => names_in_expression(expression, names),
+            TypedStatementKind::Match { subject, cases } => {
+                names_in_expression(subject, names);
+                for case in cases {
+                    let mut reads = Vec::new();
+                    pattern_expressions(&case.pattern, &mut reads);
+                    for read in reads {
+                        names_in_expression(read, names);
+                    }
+                    names_in_block(&case.captures, names);
+                    if let Some(guard) = &case.guard {
+                        names_in_expression(guard, names);
+                    }
+                    names_in_block(&case.body, names);
+                }
+            }
             TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::EnumDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
             | TypedStatementKind::Nop => {}
+        }
+    }
+}
+
+fn pattern_expressions<'a>(pattern: &'a TypedPattern, reads: &mut Vec<&'a TypedExpression>) {
+    match pattern {
+        TypedPattern::Wildcard | TypedPattern::Capture(_) => {}
+        TypedPattern::Equal(expression) => reads.push(expression),
+        TypedPattern::Fields { fields, .. } => {
+            for (_, field) in fields {
+                pattern_expressions(field, reads);
+            }
+        }
+        TypedPattern::List { before, after, .. } => {
+            for item in before.iter().chain(after) {
+                pattern_expressions(item, reads);
+            }
+        }
+        TypedPattern::Or(alternatives) => {
+            for alternative in alternatives {
+                pattern_expressions(alternative, reads);
+            }
         }
     }
 }

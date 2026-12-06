@@ -233,19 +233,21 @@ impl std::error::Error for XeError {}
 
 /// Removes the module prefix the linker adds to names (`xe_m0_add` -> `add`).
 pub fn demangle(text: &str) -> String {
-    demangle_modules(&demangle_methods(text))
+    let text = demangle_members(text, "xe_s_", crate::ast::split_method_symbol);
+    let text = demangle_members(&text, "xe_v_", crate::ast::split_variant_symbol);
+    demangle_modules(&text)
 }
 
-fn demangle_methods(text: &str) -> String {
+fn demangle_members(text: &str, prefix: &str, split: fn(&str) -> Option<(&str, &str)>) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(position) = rest.find("xe_s_") {
+    while let Some(position) = rest.find(prefix) {
         output.push_str(&rest[..position]);
         let candidate = &rest[position..];
         let end = candidate
             .find(|c: char| !(c.is_alphanumeric() || c == '_'))
             .unwrap_or(candidate.len());
-        match crate::ast::split_method_symbol(&candidate[..end]) {
+        match split(&candidate[..end]) {
             Some((struct_symbol, method)) => {
                 output.push_str(&demangle_modules(struct_symbol));
                 output.push('.');
@@ -253,8 +255,8 @@ fn demangle_methods(text: &str) -> String {
                 rest = &candidate[end..];
             }
             None => {
-                output.push_str("xe_s_");
-                rest = &candidate[5..];
+                output.push_str(prefix);
+                rest = &candidate[prefix.len()..];
             }
         }
     }

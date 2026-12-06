@@ -13,6 +13,7 @@ XE infers types. Numbers, text and booleans whose types are known are compiled t
 | `list` | `[1, 2, 3]` | Ordered, mutable, zero-based |
 | `map` | `{"a": 1, "b": 2}` | Key-value pairs in insertion order |
 | `struct` | `Point(10, 20)` | User-defined records with named fields |
+| `enum` | `Color.Red`, `Shape.Circle(2)` | One of a fixed set of variants |
 | `function` | `print`, `lambda x: x + 1` | Functions are values |
 
 Check a value's runtime type with `type(...)`:
@@ -323,6 +324,23 @@ a = Account("Ada")
 a.deposit(30).deposit(12)
 print(a.describe()) # Ada: 42
 ```
+
+## Enums
+
+An enum is a type with a fixed set of variants. Variants can have fields:
+
+```xe
+enum Status:
+    Active
+    Banned(reason)
+
+user = Status.Banned("spam")
+print(user)          # Status.Banned(reason: "spam")
+print(user.reason)   # spam
+print(Status.Active == Status.Active) # true
+```
+
+Enum values cannot be changed. Variants without fields can be used as map keys, and an enum can have methods just like a struct. Use [`match`](/guide/control-flow#match) to handle each variant.
 
 ## Conversion rules
 
