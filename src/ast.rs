@@ -195,6 +195,10 @@ pub enum StatementKind {
         catch_variable: Option<String>,
         handler: Vec<Statement>,
     },
+    Test {
+        name: String,
+        body: Vec<Statement>,
+    },
     Return {
         value: Option<Expression>,
     },

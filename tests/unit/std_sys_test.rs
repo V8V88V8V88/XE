@@ -507,3 +507,79 @@ fn xe_test_skips_symlink_loops_and_reports_unreadable_dirs() {
     assert!(stdout.contains("m_test.xe ... ok"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn main_runs_after_top_level_code_once() {
+    assert_eq!(output_of("fun main():\n    print(\"main\", x)\nx = 1\nprint(\"top\")\n"), "top\nmain 1\n");
+    assert_eq!(output_of("fun main():\n    print(\"once\")\nmain()\n"), "once\n");
+    assert_eq!(output_of("fun main():\n    print(\"once\")\nif true:\n    result = [main()]\n"), "once\n");
+    assert_eq!(output_of("fun main(n = 2):\n    print(n)\n"), "2\n");
+    assert_eq!(output_of("fun helper():\n    print(\"no main\")\nhelper()\n"), "no main\n");
+    assert!(error_of("fun main(n):\n    print(n)\n").contains("parameters need default values"));
+}
+
+#[test]
+fn imported_main_and_test_blocks_never_run() {
+    let dir = scratch_dir();
+    std::fs::write(dir.join("lib.xe"), "fun double(x):\n    return x * 2\nfun main():\n    print(\"lib main\")\ntest \"lib\":\n    assert(false)\n").unwrap();
+    std::fs::write(dir.join("app.xe"), "import lib\nprint(lib.double(4))\ntest \"app\":\n    print(\"in test\")\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_xe"))
+        .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+        .arg("run")
+        .arg(dir.join("app.xe"))
+        .output()
+        .expect("run xe");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_is_still_a_name() {
+    assert_eq!(
+        output_of("test = 5\nfun check(test):\n    return test + 1\nprint(test, check(test))\n"),
+        "5 6\n"
+    );
+    assert!(error_of("if true:\n    test \"x\":\n        pass\n").contains("test blocks must be at the top level"));
+}
+
+#[test]
+fn xe_test_runs_each_test_block_on_its_own() {
+    let dir = scratch_dir();
+    std::fs::write(dir.join("input.txt"), "4,5").unwrap();
+    std::fs::write(
+        dir.join("day.xe"),
+        "limit = 3\nfun total(text):\n    return sum(parse_int(x) for x in split(text, \",\"))\nfun main():\n    print(\"answer\", total(read_file(\"input.txt\")))\ntest \"adds\":\n    assert_equal(total(\"1,2\"), limit)\ntest \"fails\":\n    assert_equal(total(\"1,1\"), 3, \"sum\")\ntest \"runs after a failure\":\n    count = 0\n    count += limit\n    assert_equal(count, 3)\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("day_test.xe"), "from day import total\nassert_equal(total(\"10,20\"), 30)\n").unwrap();
+    std::fs::write(dir.join("script.xe"), "print(\"not a test\")\nassert(false)\n").unwrap();
+    std::fs::write(dir.join("dup.xe"), "test \"same\":\n    pass\ntest \"same\":\n    pass\n").unwrap();
+    let run = |path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_xe"))
+            .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+            .arg("test")
+            .arg(path)
+            .output()
+            .expect("run xe test")
+    };
+
+    let output = run(&dir);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("day.xe: adds ... ok"), "{stdout}");
+    assert!(stdout.contains("day.xe: fails ... FAILED"), "{stdout}");
+    assert!(stdout.contains("day.xe: runs after a failure ... ok"), "{stdout}");
+    assert!(stdout.contains("day_test.xe ... ok"), "{stdout}");
+    assert!(stdout.contains("dup.xe ... FAILED"), "{stdout}");
+    assert!(stderr.contains("duplicate test name \"same\""), "{stderr}");
+    assert!(stderr.contains("assertion failed: sum: expected 3, got 2"), "{stderr}");
+    assert!(!stdout.contains("answer") && !stdout.contains("script") && !stdout.contains("not a test"), "{stdout}");
+    assert!(stdout.contains("test result: FAILED. 3 passed; 2 failed"), "{stdout}");
+
+    std::fs::remove_file(dir.join("dup.xe")).unwrap();
+    let single = run(&dir.join("day.xe"));
+    assert!(String::from_utf8_lossy(&single.stdout).contains("2 passed; 1 failed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

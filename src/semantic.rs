@@ -543,6 +543,7 @@ impl SemanticAnalyzer {
             StatementKind::Import { .. } | StatementKind::FromImport { .. } | StatementKind::Pass => {
                 TypedStatementKind::Nop
             }
+            StatementKind::Test { .. } => unreachable!("test blocks are linked as functions"),
             StatementKind::Global { names } => {
                 if self.function.is_none() {
                     return Err(XeError::new(

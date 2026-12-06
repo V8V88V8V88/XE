@@ -47,6 +47,11 @@ impl Parser {
             TokenKind::Return => return self.parse_return_statement(),
             TokenKind::Struct => return self.parse_struct_def(),
             TokenKind::Try => return self.parse_try_statement(),
+            TokenKind::Identifier(name)
+                if name == "test" && matches!(self.peek_next_kind(), Some(TokenKind::String(_))) =>
+            {
+                return self.parse_test_block();
+            }
             TokenKind::Break | TokenKind::Continue | TokenKind::Pass => {
                 let kind = match self.peek_kind() {
                     TokenKind::Break => StatementKind::Break,
@@ -478,6 +483,23 @@ impl Parser {
                 catch_variable,
                 handler,
             },
+            span,
+        })
+    }
+
+    fn parse_test_block(&mut self) -> XeResult<Statement> {
+        let span = self.current_span();
+        self.advance();
+        let name = match self.peek_kind() {
+            TokenKind::String(name) => name.clone(),
+            _ => unreachable!("a test block name is a text literal"),
+        };
+        self.advance();
+        self.expect(&TokenKind::Colon)?;
+        self.expect_newline()?;
+        let body = self.parse_block()?;
+        Ok(Statement {
+            kind: StatementKind::Test { name, body },
             span,
         })
     }

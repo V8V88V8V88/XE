@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use compiler::{compile_path, CompilationFailure};
+use compiler::{compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE};
 
 fn print_usage() {
     eprintln!("XE Programming Language Compiler");
@@ -27,7 +27,7 @@ fn print_usage() {
         "  xe install [--to <dir>]        Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
-    eprintln!("  xe test [path]                 Run every *_test.xe file under path (default: .)");
+    eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -676,19 +676,19 @@ fn install_binary(args: &[String]) {
     }
 }
 
-fn compile_in_thread(input_file: &Path) -> Result<String, Box<CompilationFailure>> {
+fn compile_in_thread(input_file: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
     let path = input_file.to_path_buf();
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
-        .spawn(move || compile_path(&path))
+        .spawn(move || compile_path(&path, mode))
         .expect("failed to start the compiler thread")
         .join()
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
 }
 
 fn compile_or_exit(input_file: &Path) -> String {
-    match compile_in_thread(input_file) {
-        Ok(code) => code,
+    match compile_in_thread(input_file, CompileMode::Program) {
+        Ok(program) => program.code,
         Err(e) => {
             print_compile_error(&e);
             std::process::exit(1);
@@ -863,6 +863,18 @@ fn is_cached_binary_name(name: &str) -> bool {
     stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn is_test_file(path: &Path, name: &str) -> bool {
+    if name.ends_with("_test.xe") {
+        return true;
+    }
+    name.ends_with(".xe")
+        && fs::read_to_string(path).is_ok_and(|source| {
+            source
+                .lines()
+                .any(|line| line.starts_with("test \"") || line.starts_with("test '"))
+        })
+}
+
 fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
     for entry in fs::read_dir(dir).map_err(unreadable)? {
@@ -874,11 +886,44 @@ fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String
             if !name.starts_with('.') && name != "target" && name != "node_modules" {
                 collect_test_files(&path, files)?;
             }
-        } else if name.ends_with("_test.xe") && path.is_file() {
+        } else if path.is_file() && is_test_file(&path, &name) {
             files.push(path);
         }
     }
     Ok(())
+}
+
+fn run_test_binary(program: &Path, file: &Path, block: Option<usize>) -> Result<std::process::Output, String> {
+    let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let executable = std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf());
+    let mut command = Command::new(executable);
+    command.current_dir(dir).stdin(Stdio::null());
+    match block {
+        Some(index) => command.env(TEST_BLOCK_VARIABLE, index.to_string()),
+        None => command.env_remove(TEST_BLOCK_VARIABLE),
+    };
+    command.output().map_err(|e| format!("Failed to run test: {e}"))
+}
+
+fn report_test(label: &str, started: std::time::Instant, outcome: Result<std::process::Output, String>) -> bool {
+    match outcome {
+        Ok(output) if output.status.success() => {
+            println!("test {label} ... ok ({:.2}s)", started.elapsed().as_secs_f64());
+            true
+        }
+        Ok(output) => {
+            println!("test {label} ... FAILED");
+            io::stdout().write_all(&output.stdout).ok();
+            io::stderr().write_all(&output.stderr).ok();
+            false
+        }
+        Err(message) => {
+            println!("test {label} ... FAILED");
+            eprintln!("{message}");
+            false
+        }
+    }
 }
 
 fn run_tests(root: PathBuf) -> i32 {
@@ -896,64 +941,68 @@ fn run_tests(root: PathBuf) -> i32 {
     }
     files.sort();
     if files.is_empty() {
-        println!("No test files found under '{}'. Test files end in _test.xe.", root.display());
+        println!(
+            "No tests found under '{}'. Write test \"name\": blocks, or put tests in files ending in _test.xe.",
+            root.display()
+        );
         return 0;
     }
 
     let rustc = ensure_rustc_available();
+    let mut passed = 0;
     let mut failed = Vec::new();
     for file in &files {
-        print!("test {} ... ", file.display());
-        let _ = io::stdout().flush();
         let started = std::time::Instant::now();
-        let outcome = compile_in_thread(file)
-            .map_err(|e| {
-                println!("FAILED");
+        let file_label = file.display().to_string();
+        let compiled = match compile_in_thread(file, CompileMode::Tests) {
+            Ok(compiled) => compiled,
+            Err(e) => {
+                println!("test {file_label} ... FAILED");
                 print_compile_error(&e);
-            })
-            .and_then(|code| {
-                cached_binary(&rustc, &code).map_err(|message| {
-                    println!("FAILED");
-                    eprintln!("{message}");
-                })
-            })
-            .and_then(|program| {
-                let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.clone());
-                let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-                let executable = std::path::absolute(program.path())
-                    .unwrap_or_else(|_| program.path().to_path_buf());
-                Command::new(executable)
-                    .current_dir(dir)
-                    .stdin(Stdio::null())
-                    .output()
-                    .map_err(|e| {
-                        println!("FAILED");
-                        eprintln!("Failed to run test: {e}");
-                    })
-            });
-        match outcome {
-            Ok(output) if output.status.success() => {
-                println!("ok ({:.2}s)", started.elapsed().as_secs_f64());
+                failed.push(file_label);
+                continue;
             }
-            Ok(output) => {
-                println!("FAILED");
-                io::stdout().write_all(&output.stdout).ok();
-                io::stderr().write_all(&output.stderr).ok();
-                failed.push(file);
+        };
+        let whole_file = compiled.tests.is_empty();
+        if whole_file && !file.to_string_lossy().ends_with("_test.xe") {
+            continue;
+        }
+        let program = match cached_binary(&rustc, &compiled.code) {
+            Ok(program) => program,
+            Err(message) => {
+                println!("test {file_label} ... FAILED");
+                eprintln!("{message}");
+                failed.push(file_label);
+                continue;
             }
-            Err(()) => failed.push(file),
+        };
+        if whole_file {
+            if report_test(&file_label, started, run_test_binary(program.path(), file, None)) {
+                passed += 1;
+            } else {
+                failed.push(file_label);
+            }
+            continue;
+        }
+        for (index, name) in compiled.tests.iter().enumerate() {
+            let label = format!("{file_label}: {name}");
+            let started = std::time::Instant::now();
+            if report_test(&label, started, run_test_binary(program.path(), file, Some(index))) {
+                passed += 1;
+            } else {
+                failed.push(label);
+            }
         }
     }
 
-    let passed = files.len() - failed.len();
     println!();
     if failed.is_empty() {
         println!("test result: ok. {passed} passed; 0 failed");
         0
     } else {
         println!("failures:");
-        for file in &failed {
-            println!("    {}", file.display());
+        for label in &failed {
+            println!("    {label}");
         }
         println!("test result: FAILED. {passed} passed; {} failed", failed.len());
         1
