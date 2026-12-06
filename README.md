@@ -277,6 +277,8 @@ npm run docs:dev
 - [ ] Concurrency (threads or tasks)
 - [ ] Language Server Protocol (LSP) and VS Code Extension
 
+[View the full TODO list →](TODO.md)
+
 ---
 
 ## License
