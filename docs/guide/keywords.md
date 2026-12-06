@@ -119,7 +119,7 @@ test "two plus two":
 
 ## Reserved Word Rule
 
-If you try to use a keyword as a name, XE will report a syntax error during the parsing phase. `enum`, `match` and `case` are exceptions: they only act as keywords where a definition or `match` statement starts, so they still work as ordinary names.
+If you try to use a keyword as a name, XE will report a syntax error during the parsing phase. `enum`, `match`, `case` and `test` are exceptions: they only act as keywords where a definition, `match` statement or test block starts, so they still work as ordinary names.
 
 ```xe
 # This will fail

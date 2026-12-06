@@ -1506,7 +1506,6 @@ fn nested_function_error(span: &Span) -> XeError {
     )
 }
 
-/// Imports and structs must be at the top level; functions may also be defined inside functions.
 fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeError> {
     let block_nesting = if nesting == Nesting::TopLevel {
         Nesting::TopLevelBlock
