@@ -84,3 +84,95 @@ Today importing a module runs its top-level code, so a test that imports `day6.x
   - `test` is a keyword only when a text literal follows it, so variables and functions named `test` keep working.
   - `xe test` runs each block on its own and reports each by name, so one failing block does not hide the others. Blocks in imported modules do not run.
   - `xe run` and `xe compile` leave test blocks out of the binary.
+
+## Gaps from the use-case review (2026-12-06)
+
+Found while reading the docs and release notes to see what XE is good for today. Items already listed above are not repeated.
+
+### Positioning and docs
+
+- [ ] Pick one description of XE and use it everywhere. The README says "Python readability with native speed for developers", the home page says "pre-alpha, built for learning and experimentation", the FAQ says "learning and rapid prototyping", and this file says "the power of Rust or Go". The work so far points to "Python-style scripts for algorithms and small tools, compiled to one binary, with no silent wrong answers".
+- [ ] Update the README roadmap: `assert`/`xe test` and `md5`/`sha256`/`base64` shipped in v0.3.2 but are still unchecked. Split the trigonometry and logarithm item, which is still open, from the hashing item.
+- [ ] Fix the FAQ: "tiny standalone binaries" and "exhaustive static analysis" promise more than XE does.
+- [ ] Say in the README which programs get native speed: scalar code in functions runs about 18 times faster than CPython, but list and map work is only about 1.3 times faster, and struct fields run at Python's speed.
+- [ ] Delete the stray `v1.2.2` tag from April 2026. It is not a release, but it sorts above `v0.3.2`.
+
+### Building and distribution
+
+- [ ] Building a program needs `rustc` on the machine, which Go, Zig and Nim users do not have to think about. Look at shipping a toolchain with XE, or a Cranelift backend for `xe run`, so a first run does not need Rust installed.
+- [ ] The first compile of a program is slow, because every run goes through `rustc`. Go compiles in well under a second. Measure it and keep it in the README.
+
+### Language
+
+- [ ] Nested functions and structs: today they must be at the top level.
+- [ ] Closures that capture variables by reference. Lambdas copy the variables they use when they are created, so a counter in a closure does not work as in Python, Go or Rust.
+- [ ] Errors are only text. Add error values with a kind, so `catch` can tell a missing file from bad input, like Go's `errors.Is` and Rust's `Result<T, E>`. Also consider `finally`.
+
+### Standard library
+
+- [ ] `https` requests go through the system `curl` program. Go's `net/http` and Rust's `reqwest` need no outside program.
+- [ ] Local time zones: dates and times are UTC only.
+- [ ] SQLite and compression (`gzip`, `zip`).
+- [ ] Calling Rust crates or C libraries. Without it, anything the standard library lacks cannot be done in XE.
+
+### Tooling
+
+- [ ] A language server: go to definition, hover types and errors in the editor. The VS Code extension only has syntax highlighting and snippets; Go has `gopls`, and Rust has `rust-analyzer`.
+
+## Long term: gaps against Rust, Go and other modern languages (2026-12-06)
+
+Found by comparing XE with Rust, Go, Python, Nim, Crystal, Codon and Mojo. None of this is urgent; each item needs a design before any code. Items already listed above are not repeated.
+
+### Concurrency
+
+The runtime is built on `Rc`, `RefCell` and `thread_local`, so this is a redesign, not a feature. Choose the model before the runtime grows (see Tooling).
+
+- [ ] Choose a model and write it down. Options:
+  - Go-style tasks and channels: `spawn f(x)` and `channel()`. Simple to use, but shared lists and maps would need `Arc` and locks, which slows every program.
+  - Separate workers that share nothing and send copies of values, like JavaScript workers or Erlang processes. The single-threaded runtime stays fast, and there are no data races.
+  - `parallel_map(list, f)` only, for the common case of splitting work across cores.
+- [ ] Non-blocking I/O for many connections at once, for servers and many HTTP requests, like Go's goroutines and Rust's `tokio`.
+- [ ] Timers and `sleep` that do not block other tasks.
+
+### Cross-compilation and targets
+
+- [ ] `xe compile --target <triple>`, passed through to `rustc`. Go builds for another system with `GOOS=linux GOARCH=arm64`, and Rust with `--target`.
+- [ ] A table in the CLI docs of which targets work: Linux, macOS, Windows and FreeBSD on x86-64 and ARM64.
+- [ ] Fully static Linux binaries (musl), so one file runs on any Linux, as Go's binaries do.
+- [ ] WebAssembly output, so XE programs can run in a browser or a WASI runtime.
+- [ ] Report binary size and startup time for a hello world and keep them small.
+
+### Types
+
+- [ ] `const` bindings. Today every binding can be reassigned.
+- [ ] Generic functions and structs, such as `fun first[T](items: list[T]) -> T`, once type annotations exist. Rust and Go both have them.
+- [ ] Interfaces or traits, so different structs can be passed to one function by what they can do, like Go's interfaces and Rust's traits.
+- [ ] Safe `none`: the compiler should catch use of a value that might be `none`, like Rust's `Option` and Kotlin's `?` types.
+- [ ] A `bytes` type. Binary data is a list of numbers today, so each byte is a full `XeValue`.
+
+### Language
+
+- [ ] Generators with `yield`, so large or endless sequences need no list in memory, like Python's generators and Rust's iterators.
+- [ ] `defer` or `with`, so files and sockets close when a block ends, like Go's `defer` and Python's `with`.
+
+### Standard library
+
+- [ ] Command-line flags: an argument parser like Go's `flag` and Python's `argparse`. Today there is only `args()`.
+- [ ] CSV reading and writing.
+- [ ] Logging with levels.
+- [ ] A cryptographic library beyond hashes: HMAC, and encryption and signatures through a vetted Rust crate, never written by hand.
+
+### Tooling
+
+- [ ] `xe doc`, which builds documentation from the code, like `go doc` and `cargo doc`.
+- [ ] `xe bench` for timing code, like `go test -bench`.
+- [ ] Debugging: map binary lines back to `.xe` lines, so `gdb` and `lldb` show XE source.
+- [ ] Profiling: show which XE functions take the time.
+- [ ] Editor support beyond VS Code: Vim, Neovim, Helix, Zed and JetBrains (tree-sitter grammar).
+- [ ] An online playground on the website, like the Go and Rust playgrounds, to try XE without installing it.
+
+### Ecosystem
+
+- [ ] A package format and registry (see Tooling), with versions, a lock file and checksums.
+- [ ] A stable language spec and a promise about breaking changes before 1.0, like Go's compatibility promise and Rust editions.
+- [ ] Larger example programs that show XE's niche: a CLI tool, an AoC solution and a small HTTP client.
