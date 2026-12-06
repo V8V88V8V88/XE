@@ -2971,6 +2971,49 @@ print(f(3, 5))
 }
 
 #[test]
+fn test_slices_with_a_step() {
+    let source = r#"
+xs = [0, 1, 2, 3, 4, 5, 6]
+print(xs[::-1], xs[::2], xs[1::3], xs[5:1:-2], xs[-1:-8:-3], xs[:3:], xs[9:0:-1], xs[2:5:-1])
+print("héllo"[::-1], "abcdef"[1::2], "abc"[::])
+fun flip(text):
+    return text[::-1]
+fun evens(items, step = 2):
+    return items[::step]
+print(flip("xe"), evens(xs), evens(xs, -3))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[6, 5, 4, 3, 2, 1, 0] [0, 2, 4, 6] [1, 4] [5, 3] [6, 3, 0] [0, 1, 2] [6, 5, 4, 3, 2, 1] []\nolléh bdf abc\nex [0, 2, 4, 6] [6, 3, 0]\n"
+    );
+    let err = run_xe("n = 0\nprint([1, 2][::n])").unwrap_err();
+    assert!(err.contains("slice step cannot be zero"), "{err}");
+    let err = run_xe("print([1, 2][::0.5])").unwrap_err();
+    assert!(err.contains("slice step"), "{err}");
+}
+
+#[test]
+fn test_list_and_index_of() {
+    let source = r#"
+print(list("abc"), list(), list(set([3])), list({"a": 1, "b": 2}), list(range(3)))
+xs = [5, [1, 2], "x", 5]
+copied = list(xs)
+append(copied, 9)
+print(length(xs), length(copied))
+print(index_of(xs, 5), index_of(xs, [1, 2]), index_of(xs, "y"), xs.index_of("x"), index_of("héllo", "l"))
+find_it = index_of
+print(find_it([1, 2], 2))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[\"a\", \"b\", \"c\"] [] [3] [\"a\", \"b\"] [0, 1, 2]\n4 5\n0 1 -1 2 2\n1\n"
+    );
+    assert_eq!(run_xe("list = [1]\nfun size(list):\n    return length(list)\nprint(list, size(list))").unwrap(), "[1] 1\n");
+    let err = run_xe("print(index_of(5, 1))").unwrap_err();
+    assert!(err.contains("index_of() expected a list or text, got number"), "{err}");
+}
+
+#[test]
 fn test_sorted_and_min_max_with_key() {
     let source = r#"
 xs = [3, 1, 2]

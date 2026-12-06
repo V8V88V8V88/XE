@@ -270,6 +270,7 @@ pub enum ExpressionKind {
         object: Box<Expression>,
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
+        step: Option<Box<Expression>>,
     },
 
     // Field access: obj.field
@@ -563,6 +564,7 @@ pub enum TypedExpressionKind {
         object: Box<TypedExpression>,
         start: Option<Box<TypedExpression>>,
         end: Option<Box<TypedExpression>>,
+        step: Option<Box<TypedExpression>>,
     },
 
     // Field access

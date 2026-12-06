@@ -1032,12 +1032,13 @@ impl CodeGenerator {
                 );
                 convert(&code, &XeType::Unknown, &expr.ty)
             }
-            TypedExpressionKind::Slice { object, start, end } => {
-                let is_text = object.ty == XeType::Text;
+            TypedExpressionKind::Slice { object, start, end, step } => {
+                let is_text = object.ty == XeType::Text && step.is_none();
                 let target = if is_text { XeType::Text } else { XeType::Unknown };
                 let mut operands = vec![(&**object, target, Pass::Ref)];
                 operands.extend(start.iter().map(|b| (&**b, XeType::Number, Pass::Owned)));
                 operands.extend(end.iter().map(|b| (&**b, XeType::Number, Pass::Owned)));
+                operands.extend(step.iter().map(|b| (&**b, XeType::Number, Pass::Owned)));
                 let code = self.with_operands(&operands, |_, r| {
                     let mut bounds = r[1..].iter().map(|b| format!("Some({b})"));
                     let mut bound = |present: bool| {
@@ -1048,7 +1049,9 @@ impl CodeGenerator {
                         }
                     };
                     let (start, end) = (bound(start.is_some()), bound(end.is_some()));
-                    if is_text {
+                    if step.is_some() {
+                        format!("xe_slice_step(&{}, {}, {}, {})", r[0], start, end, bound(true))
+                    } else if is_text {
                         format!("XeValue::Text(xe_text_slice(&{}, {}, {}))", r[0], start, end)
                     } else {
                         format!("xe_slice(&{}, {}, {})", r[0], start, end)
@@ -1352,6 +1355,11 @@ impl CodeGenerator {
                     let (key, items) = a.split_last().expect("min/max with a key has a key");
                     format!("xe_builtin_{}(vec![{}], &{})", name, items.join(", "), key)
                 }
+                Builtin::ToList => match a.first() {
+                    Some(items) => format!("xe_builtin_list(Some(&{items}))"),
+                    None => "xe_builtin_list(None)".to_string(),
+                },
+                Builtin::IndexOf => format!("xe_builtin_index_of(&{}, &{})", a[0], a[1]),
                 Builtin::Set => match a.first() {
                     Some(items) => format!("xe_builtin_set(Some(&{items}))"),
                     None => "xe_builtin_set(None)".to_string(),
@@ -1526,10 +1534,9 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         K::BinaryOp { left, right, .. } => has_user_calls(left) || has_user_calls(right),
         K::BuiltinCall { args, .. } => args.iter().any(has_user_calls),
         K::Index { object, index } => has_user_calls(object) || has_user_calls(index),
-        K::Slice { object, start, end } => {
+        K::Slice { object, start, end, step } => {
             has_user_calls(object)
-                || start.as_deref().is_some_and(has_user_calls)
-                || end.as_deref().is_some_and(has_user_calls)
+                || [start, end, step].into_iter().any(|bound| bound.as_deref().is_some_and(has_user_calls))
         }
         K::UnaryOp { operand: inner, .. }
         | K::FieldAccess { object: inner, .. }

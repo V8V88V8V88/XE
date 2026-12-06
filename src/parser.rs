@@ -747,15 +747,21 @@ impl Parser {
                     Some(self.parse_expression()?)
                 };
                 let kind = if self.match_token(&TokenKind::Colon) {
-                    let end = if self.check(&TokenKind::RightBracket) {
+                    let end = if self.check(&TokenKind::RightBracket) || self.check(&TokenKind::Colon) {
                         None
                     } else {
                         Some(Box::new(self.parse_expression()?))
+                    };
+                    let step = if self.match_token(&TokenKind::Colon) && !self.check(&TokenKind::RightBracket) {
+                        Some(Box::new(self.parse_expression()?))
+                    } else {
+                        None
                     };
                     ExpressionKind::Slice {
                         object: Box::new(expr),
                         start: start.map(Box::new),
                         end,
+                        step,
                     }
                 } else {
                     match start {

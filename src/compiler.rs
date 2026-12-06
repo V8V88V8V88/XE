@@ -1009,10 +1009,14 @@ impl ModuleCompiler {
                 object: Box::new(rewrite(object)?),
                 index: Box::new(rewrite(index)?),
             },
-            ExpressionKind::Slice { object, start, end } => ExpressionKind::Slice {
+            ExpressionKind::Slice { object, start, end, step } => ExpressionKind::Slice {
                 object: Box::new(rewrite(object)?),
                 start: match start {
                     Some(start) => Some(Box::new(rewrite(start)?)),
+                    None => None,
+                },
+                step: match step {
+                    Some(step) => Some(Box::new(rewrite(step)?)),
                     None => None,
                 },
                 end: match end {
@@ -1218,10 +1222,11 @@ fn expression_calls(expression: &Expression, function: &str) -> bool {
         ExpressionKind::Index { object, index } => {
             expression_calls(object, function) || expression_calls(index, function)
         }
-        ExpressionKind::Slice { object, start, end } => {
+        ExpressionKind::Slice { object, start, end, step } => {
             expression_calls(object, function)
-                || start.as_ref().is_some_and(|start| expression_calls(start, function))
-                || end.as_ref().is_some_and(|end| expression_calls(end, function))
+                || [start, end, step]
+                    .into_iter()
+                    .any(|bound| bound.as_ref().is_some_and(|bound| expression_calls(bound, function)))
         }
         ExpressionKind::FieldAccess { object, .. } => expression_calls(object, function),
         ExpressionKind::Conditional {

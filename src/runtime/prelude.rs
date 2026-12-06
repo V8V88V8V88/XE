@@ -1835,6 +1835,55 @@ fn xe_slice_range(len: usize, start: Option<XeNum>, end: Option<XeNum>) -> (usiz
     (start, end.max(start))
 }
 
+fn xe_slice_positions(len: usize, start: Option<XeNum>, end: Option<XeNum>, step: Option<XeNum>) -> Vec<usize> {
+    let step = step.map_or(1, |step| xe_whole_number(step, "slice step"));
+    if step == 0 {
+        xe_runtime_error("slice step cannot be zero");
+    }
+    let len = len as i64;
+    let (low, high) = if step > 0 { (0, len) } else { (-1, len - 1) };
+    let bound = |value: Option<XeNum>, default: i64, what: &str| match value {
+        None => default,
+        Some(value) => {
+            let raw = xe_whole_number(value, what);
+            let position = if raw < 0 { raw + len } else { raw };
+            position.clamp(low, high)
+        }
+    };
+    let (first, last) = if step > 0 { (0, len) } else { (len - 1, -1) };
+    let start = bound(start, first, "slice start");
+    let end = bound(end, last, "slice end");
+    let mut positions = Vec::new();
+    let mut position = start;
+    while (step > 0 && position < end) || (step < 0 && position > end) {
+        positions.push(position as usize);
+        position = match position.checked_add(step) {
+            Some(next) => next,
+            None => break,
+        };
+    }
+    positions
+}
+
+fn xe_slice_step(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>, step: Option<XeNum>) -> XeValue {
+    match object {
+        XeValue::List(items) => {
+            let items = items.borrow();
+            let positions = xe_slice_positions(items.len(), start, end, step);
+            xe_list_of(positions.into_iter().map(|position| items[position].clone()).collect())
+        }
+        XeValue::Text(text) => {
+            let positions = xe_slice_positions(text.char_count(), start, end, step);
+            let mut result = String::new();
+            for position in positions {
+                result.push_str(text.char_at(position).as_str());
+            }
+            XeValue::from(result)
+        }
+        other => xe_runtime_error(&format!("cannot slice a {} value", other.type_name())),
+    }
+}
+
 fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeValue {
     match object {
         XeValue::List(items) => {
@@ -2348,6 +2397,27 @@ fn xe_builtin_sort_by(list: &XeValue, key: &XeValue) -> XeValue {
     xe_sort_check(failed);
     *items.borrow_mut() = keyed.into_iter().map(|(_, item)| item).collect();
     list.clone()
+}
+
+fn xe_builtin_list(items: Option<&XeValue>) -> XeValue {
+    match items {
+        None => xe_list(Vec::new()),
+        Some(items) => xe_list(xe_iter(items)),
+    }
+}
+
+fn xe_builtin_index_of(container: &XeValue, item: &XeValue) -> XeNum {
+    match container {
+        XeValue::List(items) => match items.borrow().iter().position(|v| xe_eq(v, item)) {
+            Some(index) => XeNum::from(index),
+            None => XeNum::Int(-1),
+        },
+        XeValue::Text(text) => match item {
+            XeValue::Text(needle) => xe_builtin_find(text, needle),
+            other => xe_runtime_error(&format!("index_of() on text expected text to look for, got {}", other.type_name())),
+        },
+        other => xe_runtime_error(&format!("index_of() expected a list or text, got {}", other.type_name())),
+    }
 }
 
 fn xe_builtin_sorted(items: &XeValue) -> XeValue {

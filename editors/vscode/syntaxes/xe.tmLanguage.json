@@ -99,6 +99,10 @@
           "match": "\\b(if|elif|else|while|for|repeat|times|return|break|continue|pass|try|catch)\\b"
         },
         {
+          "name": "keyword.other.test.xe",
+          "match": "^test(?=\\s+[\"'])"
+        },
+        {
           "name": "keyword.control.import.xe",
           "match": "\\b(import|from|as)\\b"
         },
@@ -129,7 +133,7 @@
       ]
     },
     "builtin-call": {
-      "match": "(?<![.\\w])(print|input|length|type|convert|append|pop|insert|remove|keys|values|has_key|contains|split|join|range|upper|lower|trim|replace|starts_with|ends_with|find|abs|round|floor|ceil|sqrt|min|max|sum|sort|reverse|copy|set|add|union|intersection|difference|random|args|exit|read_file|write_file|append_file|file_exists|error|assert|assert_equal|items|enumerate|zip|write|eprint|read_line|read_all|env|run|shell|cwd|platform|time|clock|sleep|date|format_date|timestamp|read_lines|read_bytes|write_bytes|append_bytes|list_dir|make_dir|remove_file|remove_dir|rename|copy_file|is_file|is_dir|file_size|file_modified|path_join|path_name|path_parent|path_stem|path_extension|absolute_path|temp_dir|ord|chr|pad_left|pad_right|format|is_digit|is_alpha|is_space|trim_start|trim_end|count|parse_int|to_bytes|from_bytes|to_json|from_json|http_get|http_post|http_request|url_encode|url_decode|sha256|sha384|md5|base64_encode|base64_decode|secure_random|random_bytes|tcp_connect|tcp_listen|tcp_accept|tcp_send|tcp_receive|tcp_receive_line|tcp_close|regex_test|regex_find|regex_find_all|regex_replace|regex_split|get|any|all|gcd|lcm|sorted|heap_push|heap_pop)\\s*(?=\\()",
+      "match": "(?<![.\\w])(print|input|length|type|convert|append|pop|insert|remove|keys|values|has_key|contains|split|join|range|upper|lower|trim|replace|starts_with|ends_with|find|abs|round|floor|ceil|sqrt|min|max|sum|sort|reverse|copy|set|add|union|intersection|difference|random|args|exit|read_file|write_file|append_file|file_exists|error|assert|assert_equal|items|enumerate|zip|write|eprint|read_line|read_all|env|run|shell|cwd|platform|time|clock|sleep|date|format_date|timestamp|read_lines|read_bytes|write_bytes|append_bytes|list_dir|make_dir|remove_file|remove_dir|rename|copy_file|is_file|is_dir|file_size|file_modified|path_join|path_name|path_parent|path_stem|path_extension|absolute_path|temp_dir|ord|chr|pad_left|pad_right|format|is_digit|is_alpha|is_space|trim_start|trim_end|count|parse_int|to_bytes|from_bytes|to_json|from_json|http_get|http_post|http_request|url_encode|url_decode|sha256|sha384|md5|base64_encode|base64_decode|secure_random|random_bytes|tcp_connect|tcp_listen|tcp_accept|tcp_send|tcp_receive|tcp_receive_line|tcp_close|regex_test|regex_find|regex_find_all|regex_replace|regex_split|get|any|all|gcd|lcm|sorted|list|index_of|heap_push|heap_pop)\\s*(?=\\()",
       "captures": {
         "1": { "name": "support.function.builtin.xe" }
       }

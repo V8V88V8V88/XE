@@ -1372,7 +1372,7 @@ impl SemanticAnalyzer {
                 )
             }
 
-            ExpressionKind::Slice { object, start, end } => {
+            ExpressionKind::Slice { object, start, end, step } => {
                 let obj = self.analyze_expression(object)?;
                 let ty = match &obj.ty {
                     XeType::Text | XeType::List | XeType::Unknown => obj.ty.clone(),
@@ -1380,11 +1380,13 @@ impl SemanticAnalyzer {
                 };
                 let start = self.slice_bound(start)?;
                 let end = self.slice_bound(end)?;
+                let step = self.slice_bound(step)?;
                 (
                     TypedExpressionKind::Slice {
                         object: Box::new(obj),
                         start,
                         end,
+                        step,
                     },
                     ty,
                 )
