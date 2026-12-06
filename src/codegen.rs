@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::builtins::{Builtin, StdModule};
@@ -64,7 +64,20 @@ impl CodeGenerator {
         self.emit("// Program\n");
         self.emit("// ---------------------------------------------------------------------------\n\n");
 
-        self.globals = program.globals.iter().cloned().collect();
+        let promoted = promoted_globals(program);
+        let main_locals: Vec<(String, XeType)> = program
+            .globals
+            .iter()
+            .filter(|(name, _)| promoted.contains(name))
+            .cloned()
+            .collect();
+        let globals: Vec<(String, XeType)> = program
+            .globals
+            .iter()
+            .filter(|(name, _)| !promoted.contains(name))
+            .cloned()
+            .collect();
+        self.globals = globals.iter().cloned().collect();
         for stmt in &program.statements {
             match &stmt.kind {
                 TypedStatementKind::FunctionDef {
@@ -87,9 +100,9 @@ impl CodeGenerator {
             }
         }
 
-        if !program.globals.is_empty() {
+        if !globals.is_empty() {
             self.emit("thread_local! {\n");
-            for (name, ty) in &program.globals {
+            for (name, ty) in &globals {
                 self.emit(&format!(
                     "    static {}: RefCell<Option<{}>> = const {{ RefCell::new(None) }};\n",
                     global_key(name),
@@ -122,7 +135,15 @@ impl CodeGenerator {
 
         self.line("fn xe_main() {");
         self.indent_level += 1;
-        self.scopes = vec![HashMap::new()];
+        for (name, ty) in &main_locals {
+            self.line(&format!(
+                "let mut {}: {} = {};",
+                local_name(name),
+                ty.to_rust_type(),
+                default_value(ty)
+            ));
+        }
+        self.scopes = vec![main_locals.into_iter().collect()];
         for stmt in main_statements {
             self.generate_statement(stmt);
         }
@@ -1627,4 +1648,350 @@ fn builtin_value_name(builtin: Builtin) -> String {
 /// The user-facing name of a linked symbol such as `xe_m0_count`.
 fn display_name(name: &str) -> String {
     crate::error::demangle(name)
+}
+
+fn promoted_globals(program: &TypedProgram) -> HashSet<String> {
+    let mut used_elsewhere = HashSet::new();
+    let mut top_level = Vec::new();
+    for statement in &program.statements {
+        match &statement.kind {
+            TypedStatementKind::FunctionDef { defaults, body, .. } => {
+                defaults.iter().for_each(|default| names_in_expression(default, &mut used_elsewhere));
+                names_in_block(body, &mut used_elsewhere);
+            }
+            TypedStatementKind::StructDef { defaults, .. } => {
+                defaults.iter().for_each(|default| names_in_expression(default, &mut used_elsewhere));
+            }
+            _ => top_level.push(statement),
+        }
+    }
+    let mut flow = AssignmentFlow {
+        candidates: program
+            .globals
+            .iter()
+            .map(|(name, _)| name.clone())
+            .filter(|name| !used_elsewhere.contains(name))
+            .collect(),
+        assigned: HashSet::new(),
+        rejected: HashSet::new(),
+    };
+    for statement in top_level {
+        flow.statement(statement);
+    }
+    let AssignmentFlow { mut candidates, rejected, .. } = flow;
+    candidates.retain(|name| !rejected.contains(name));
+    candidates
+}
+
+struct AssignmentFlow {
+    candidates: HashSet<String>,
+    assigned: HashSet<String>,
+    rejected: HashSet<String>,
+}
+
+impl AssignmentFlow {
+    fn block(&mut self, statements: &[TypedStatement]) {
+        for statement in statements {
+            self.statement(statement);
+        }
+    }
+
+    fn branch(&mut self, statements: &[TypedStatement], shadowed: &[String]) -> HashSet<String> {
+        let saved = self.assigned.clone();
+        self.assigned.extend(shadowed.iter().cloned());
+        self.block(statements);
+        let result = std::mem::replace(&mut self.assigned, saved);
+        result
+            .into_iter()
+            .filter(|name| !shadowed.contains(name) || self.assigned.contains(name))
+            .collect()
+    }
+
+    fn statement(&mut self, statement: &TypedStatement) {
+        match &statement.kind {
+            TypedStatementKind::Assignment { name, value } => {
+                self.expression(value);
+                self.assigned.insert(name.clone());
+            }
+            TypedStatementKind::If {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                self.expression(condition);
+                let then_assigned = self.branch(then_block, &[]);
+                let else_assigned = match else_block {
+                    Some(else_block) => self.branch(else_block, &[]),
+                    None => self.assigned.clone(),
+                };
+                self.assigned = then_assigned.intersection(&else_assigned).cloned().collect();
+            }
+            TypedStatementKind::While { condition, body } => {
+                self.expression(condition);
+                self.branch(body, &[]);
+                self.expression(condition);
+            }
+            TypedStatementKind::Repeat { count, body } => {
+                self.expression(count);
+                self.branch(body, &[]);
+            }
+            TypedStatementKind::For { variables, iterable, body } => {
+                self.expression(iterable);
+                let shadowed: Vec<String> = variables.iter().map(|(name, _)| name.clone()).collect();
+                self.branch(body, &shadowed);
+            }
+            TypedStatementKind::Unpack { value, assignments, .. } => {
+                self.expression(value);
+                self.block(assignments);
+            }
+            TypedStatementKind::IndexAssignment { object, index, value, .. } => {
+                self.expression(object);
+                self.expression(index);
+                self.expression(value);
+            }
+            TypedStatementKind::FieldAssignment { object, value, .. } => {
+                self.expression(object);
+                self.expression(value);
+            }
+            TypedStatementKind::Try {
+                body,
+                catch_variable,
+                handler,
+            } => {
+                let body_assigned = self.branch(body, &[]);
+                let mut handler_assigned = self.branch(handler, &[]);
+                if let Some(variable) = catch_variable {
+                    self.rejected.insert(variable.clone());
+                    handler_assigned.insert(variable.clone());
+                }
+                self.assigned = body_assigned.intersection(&handler_assigned).cloned().collect();
+            }
+            TypedStatementKind::Return { value } => {
+                if let Some(value) = value {
+                    self.expression(value);
+                }
+            }
+            TypedStatementKind::Expression(expression) => self.expression(expression),
+            TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::StructDef { .. }
+            | TypedStatementKind::Break
+            | TypedStatementKind::Continue
+            | TypedStatementKind::Nop => {}
+        }
+    }
+
+    fn expression(&mut self, expression: &TypedExpression) {
+        match &expression.kind {
+            TypedExpressionKind::Identifier(name) => {
+                if self.candidates.contains(name) && !self.assigned.contains(name) {
+                    self.rejected.insert(name.clone());
+                }
+            }
+            TypedExpressionKind::Lambda { body, .. } => {
+                let mut names = HashSet::new();
+                names_in_expression(body, &mut names);
+                self.rejected.extend(names);
+            }
+            TypedExpressionKind::Comprehension { kind, clauses } => {
+                let saved = self.assigned.clone();
+                for clause in clauses {
+                    match clause {
+                        TypedComprehensionClause::For { variables, iterable } => {
+                            self.expression(iterable);
+                            self.assigned.extend(variables.iter().map(|(name, _)| name.clone()));
+                        }
+                        TypedComprehensionClause::If(condition) => self.expression(condition),
+                    }
+                }
+                match kind {
+                    TypedComprehensionKind::List(value) => self.expression(value),
+                    TypedComprehensionKind::Map(key, value) => {
+                        self.expression(key);
+                        self.expression(value);
+                    }
+                }
+                self.assigned = saved;
+            }
+            _ => for_each_child(expression, &mut |child| self.expression(child)),
+        }
+    }
+}
+
+fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
+    for statement in statements {
+        match &statement.kind {
+            TypedStatementKind::Assignment { name, value } => {
+                names.insert(name.clone());
+                names_in_expression(value, names);
+            }
+            TypedStatementKind::If {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                names_in_expression(condition, names);
+                names_in_block(then_block, names);
+                if let Some(else_block) = else_block {
+                    names_in_block(else_block, names);
+                }
+            }
+            TypedStatementKind::While { condition, body } => {
+                names_in_expression(condition, names);
+                names_in_block(body, names);
+            }
+            TypedStatementKind::Repeat { count, body } => {
+                names_in_expression(count, names);
+                names_in_block(body, names);
+            }
+            TypedStatementKind::For { variables, iterable, body } => {
+                names.extend(variables.iter().map(|(name, _)| name.clone()));
+                names_in_expression(iterable, names);
+                names_in_block(body, names);
+            }
+            TypedStatementKind::Unpack { value, assignments, .. } => {
+                names_in_expression(value, names);
+                names_in_block(assignments, names);
+            }
+            TypedStatementKind::IndexAssignment { object, index, value, .. } => {
+                names_in_expression(object, names);
+                names_in_expression(index, names);
+                names_in_expression(value, names);
+            }
+            TypedStatementKind::FieldAssignment { object, value, .. } => {
+                names_in_expression(object, names);
+                names_in_expression(value, names);
+            }
+            TypedStatementKind::Try {
+                body,
+                catch_variable,
+                handler,
+            } => {
+                names.extend(catch_variable.iter().cloned());
+                names_in_block(body, names);
+                names_in_block(handler, names);
+            }
+            TypedStatementKind::Return { value } => {
+                if let Some(value) = value {
+                    names_in_expression(value, names);
+                }
+            }
+            TypedStatementKind::Expression(expression) => names_in_expression(expression, names),
+            TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::StructDef { .. }
+            | TypedStatementKind::Break
+            | TypedStatementKind::Continue
+            | TypedStatementKind::Nop => {}
+        }
+    }
+}
+
+fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>) {
+    match &expression.kind {
+        TypedExpressionKind::Identifier(name) => {
+            names.insert(name.clone());
+        }
+        TypedExpressionKind::Comprehension { kind, clauses } => {
+            for clause in clauses {
+                match clause {
+                    TypedComprehensionClause::For { variables, iterable } => {
+                        names.extend(variables.iter().map(|(name, _)| name.clone()));
+                        names_in_expression(iterable, names);
+                    }
+                    TypedComprehensionClause::If(condition) => names_in_expression(condition, names),
+                }
+            }
+            match kind {
+                TypedComprehensionKind::List(value) => names_in_expression(value, names),
+                TypedComprehensionKind::Map(key, value) => {
+                    names_in_expression(key, names);
+                    names_in_expression(value, names);
+                }
+            }
+        }
+        _ => for_each_child(expression, &mut |child| names_in_expression(child, names)),
+    }
+}
+
+fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpression)) {
+    use TypedExpressionKind as K;
+    match &expression.kind {
+        K::Number(_)
+        | K::String(_)
+        | K::Boolean(_)
+        | K::None
+        | K::Identifier(_)
+        | K::FunctionRef(_)
+        | K::BuiltinRef(_)
+        | K::DefaultArg { .. }
+        | K::UnpackItem(_) => {}
+        K::List(items) => items.iter().for_each(&mut *visit),
+        K::Map(entries) => {
+            for (key, value) in entries {
+                visit(key);
+                visit(value);
+            }
+        }
+        K::BinaryOp { left, right, .. } => {
+            visit(left);
+            visit(right);
+        }
+        K::UnaryOp { operand, .. } => visit(operand),
+        K::FunctionCall { args, .. } | K::BuiltinCall { args, .. } => args.iter().for_each(&mut *visit),
+        K::DynamicCall { callee, args, keywords } => {
+            visit(callee);
+            args.iter().for_each(&mut *visit);
+            keywords.iter().for_each(|(_, value)| visit(value));
+        }
+        K::MethodCall {
+            object,
+            args,
+            keywords,
+            fallback,
+            ..
+        } => {
+            visit(object);
+            args.iter().for_each(&mut *visit);
+            keywords.iter().for_each(|(_, value)| visit(value));
+            if let Some(fallback) = fallback {
+                visit(fallback);
+            }
+        }
+        K::Lambda { body, .. } => visit(body),
+        K::Index { object, index } => {
+            visit(object);
+            visit(index);
+        }
+        K::Slice { object, start, end, step } => {
+            visit(object);
+            for bound in [start, end, step].into_iter().flatten() {
+                visit(bound);
+            }
+        }
+        K::FieldAccess { object, .. } => visit(object),
+        K::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            visit(condition);
+            visit(then_value);
+            visit(else_value);
+        }
+        K::Comprehension { kind, clauses } => {
+            for clause in clauses {
+                match clause {
+                    TypedComprehensionClause::For { iterable, .. } => visit(iterable),
+                    TypedComprehensionClause::If(condition) => visit(condition),
+                }
+            }
+            match kind {
+                TypedComprehensionKind::List(value) => visit(value),
+                TypedComprehensionKind::Map(key, value) => {
+                    visit(key);
+                    visit(value);
+                }
+            }
+        }
+        K::Truthy(inner) | K::Wrap(inner) | K::Unwrap(inner, _) => visit(inner),
+    }
 }
