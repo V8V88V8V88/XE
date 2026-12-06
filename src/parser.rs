@@ -36,6 +36,18 @@ impl Parser {
     fn parse_statement(&mut self) -> XeResult<Statement> {
         let span = self.current_span();
 
+        if self.starts_compound_statement()
+            && matches!(self.previous_kind(), Some(TokenKind::Colon | TokenKind::Semicolon))
+        {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!(
+                    "'{}' must start on its own line",
+                    format_token_kind(self.peek_kind())
+                )),
+                Some(span),
+            ));
+        }
+
         match self.peek_kind() {
             TokenKind::Import => return self.parse_import_statement(),
             TokenKind::From => return self.parse_from_import_statement(),
@@ -61,6 +73,17 @@ impl Parser {
                 self.advance();
                 self.expect_statement_end()?;
                 return Ok(Statement { kind, span });
+            }
+            TokenKind::Const => {
+                self.advance();
+                let name = self.expect_identifier()?;
+                self.expect(&TokenKind::Equal)?;
+                let value = self.parse_expression_list()?;
+                self.expect_statement_end()?;
+                return Ok(Statement {
+                    kind: StatementKind::Const { name, value },
+                    span,
+                });
             }
             TokenKind::Global => {
                 self.advance();
@@ -212,7 +235,50 @@ impl Parser {
     }
 
     fn at_statement_end(&self) -> bool {
+        self.check(&TokenKind::Newline)
+            || self.check(&TokenKind::Semicolon)
+            || self.check(&TokenKind::Dedent)
+            || self.is_at_end()
+    }
+
+    fn at_line_end(&self) -> bool {
         self.check(&TokenKind::Newline) || self.check(&TokenKind::Dedent) || self.is_at_end()
+    }
+
+    fn starts_compound_statement(&self) -> bool {
+        matches!(
+            self.peek_kind(),
+            TokenKind::If
+                | TokenKind::Elif
+                | TokenKind::Else
+                | TokenKind::While
+                | TokenKind::For
+                | TokenKind::Repeat
+                | TokenKind::Function
+                | TokenKind::Struct
+                | TokenKind::Try
+                | TokenKind::Catch
+                | TokenKind::Finally
+        )
+    }
+
+    fn previous_kind(&self) -> Option<&TokenKind> {
+        self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)).map(|t| &t.kind)
+    }
+
+    fn parse_body(&mut self) -> XeResult<Vec<Statement>> {
+        if self.check(&TokenKind::Newline) || self.is_at_end() {
+            self.expect_newline()?;
+            return self.parse_block();
+        }
+        let mut statements = Vec::new();
+        loop {
+            statements.push(self.parse_statement()?);
+            if self.previous_kind() != Some(&TokenKind::Semicolon) || self.at_line_end() {
+                break;
+            }
+        }
+        Ok(statements)
     }
 
     fn parse_import_statement(&mut self) -> XeResult<Statement> {
@@ -288,9 +354,7 @@ impl Parser {
         }
         self.expect(&TokenKind::RightParen)?;
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
 
         Ok(Statement {
             kind: StatementKind::FunctionDef {
@@ -364,9 +428,7 @@ impl Parser {
 
         let condition = self.parse_expression()?;
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-
-        let then_block = self.parse_block()?;
+        let then_block = self.parse_body()?;
 
         let else_block = if self.check(&TokenKind::Elif) {
             let elif_stmt = self.parse_if_like_statement(TokenKind::Elif)?;
@@ -374,8 +436,7 @@ impl Parser {
         } else if self.check(&TokenKind::Else) {
             self.advance(); // consume 'else'
             self.expect(&TokenKind::Colon)?;
-            self.expect_newline()?;
-            Some(self.parse_block()?)
+            Some(self.parse_body()?)
         } else {
             None
         };
@@ -396,9 +457,7 @@ impl Parser {
 
         let condition = self.parse_expression()?;
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
 
         Ok(Statement {
             kind: StatementKind::While { condition, body },
@@ -413,9 +472,7 @@ impl Parser {
         let count = self.parse_expression()?;
         self.expect(&TokenKind::Times)?;
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
 
         Ok(Statement {
             kind: StatementKind::Repeat { count, body },
@@ -431,9 +488,7 @@ impl Parser {
         self.expect(&TokenKind::In)?;
         let iterable = self.parse_expression()?;
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
 
         Ok(Statement {
             kind: StatementKind::For {
@@ -464,24 +519,37 @@ impl Parser {
         let span = self.current_span();
         self.advance(); // consume 'try'
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
 
-        self.expect(&TokenKind::Catch)?;
-        let catch_variable = if self.check(&TokenKind::Colon) {
-            None
+        let mut catch_variable = None;
+        let handler = if self.match_token(&TokenKind::Catch) {
+            if !self.check(&TokenKind::Colon) {
+                catch_variable = Some(self.expect_identifier()?);
+            }
+            self.expect(&TokenKind::Colon)?;
+            Some(self.parse_body()?)
         } else {
-            Some(self.expect_identifier()?)
+            None
         };
-        self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-        let handler = self.parse_block()?;
+        let finally = if self.match_token(&TokenKind::Finally) {
+            self.expect(&TokenKind::Colon)?;
+            Some(self.parse_body()?)
+        } else {
+            None
+        };
+        if handler.is_none() && finally.is_none() {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("expected 'catch' or 'finally' after a 'try' block".to_string()),
+                Some(self.current_span()),
+            ));
+        }
 
         Ok(Statement {
             kind: StatementKind::Try {
                 body,
                 catch_variable,
                 handler,
+                finally,
             },
             span,
         })
@@ -496,8 +564,7 @@ impl Parser {
         };
         self.advance();
         self.expect(&TokenKind::Colon)?;
-        self.expect_newline()?;
-        let body = self.parse_block()?;
+        let body = self.parse_body()?;
         Ok(Statement {
             kind: StatementKind::Test { name, body },
             span,
@@ -508,10 +575,7 @@ impl Parser {
         let span = self.current_span();
         self.advance(); // consume 'return'
 
-        let value = if !self.check(&TokenKind::Newline)
-            && !self.check(&TokenKind::Dedent)
-            && !self.is_at_end()
-        {
+        let value = if !self.at_statement_end() {
             Some(self.parse_expression_list()?)
         } else {
             None
@@ -1168,7 +1232,14 @@ impl Parser {
     }
 
     fn expect_statement_end(&mut self) -> XeResult<()> {
-        if self.check(&TokenKind::Newline) {
+        if self.check(&TokenKind::Semicolon) {
+            self.advance();
+            if self.check(&TokenKind::Newline) {
+                self.advance();
+                self.skip_newlines();
+            }
+            Ok(())
+        } else if self.check(&TokenKind::Newline) {
             self.advance();
             self.skip_newlines();
             Ok(())
@@ -1228,6 +1299,9 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Import => "import",
         TokenKind::From => "from",
         TokenKind::Struct => "struct",
+        TokenKind::Finally => "finally",
+        TokenKind::Const => "const",
+        TokenKind::Semicolon => ";",
         TokenKind::Global => "global",
         TokenKind::None => "none",
         TokenKind::Pass => "pass",

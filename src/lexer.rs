@@ -50,6 +50,8 @@ pub enum TokenKind {
     Catch,
     Lambda,
     As,
+    Finally,
+    Const,
 
     // Operators
     Plus,
@@ -84,6 +86,7 @@ pub enum TokenKind {
     Colon,
     Comma,
     Dot,
+    Semicolon,
 
     // Structure
     Newline,
@@ -771,6 +774,8 @@ impl Lexer {
             "catch" => TokenKind::Catch,
             "lambda" => TokenKind::Lambda,
             "as" => TokenKind::As,
+            "finally" => TokenKind::Finally,
+            "const" => TokenKind::Const,
             _ => TokenKind::Identifier(ident),
         };
 
@@ -833,6 +838,7 @@ impl Lexer {
             }
             ':' => TokenKind::Colon,
             ',' => TokenKind::Comma,
+            ';' => TokenKind::Semicolon,
             '.' => TokenKind::Dot,
             '=' => {
                 if self.peek() == '=' {

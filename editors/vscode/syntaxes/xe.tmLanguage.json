@@ -164,7 +164,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.xe",
-          "match": "\\b(if|elif|else|while|for|repeat|times|return|break|continue|pass|try|catch)\\b"
+          "match": "\\b(if|elif|else|while|for|repeat|times|return|break|continue|pass|try|catch|finally)\\b"
         },
         {
           "name": "keyword.other.test.xe",
@@ -176,7 +176,7 @@
         },
         {
           "name": "storage.modifier.global.xe",
-          "match": "\\bglobal\\b"
+          "match": "\\b(global|const)\\b"
         },
         {
           "name": "storage.type.function.lambda.xe",

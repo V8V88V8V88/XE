@@ -191,6 +191,24 @@ print(safe_divide(1, 0))
 
 Raise your own errors with `error("message")`.
 
+## `finally`
+
+A `finally` block always runs when the `try` statement ends, whether the body finished, an error was caught, an error was not caught, or `return`, `break` or `continue` left the block. Use it for clean-up:
+
+```xe
+fun process(items):
+    print("start")
+    try:
+        for item in items:
+            if item < 0:
+                return "negative found"
+        return "all good"
+    finally:
+        print("finished")
+```
+
+`catch` is optional when there is a `finally` block; an error that is not caught keeps going after `finally` runs.
+
 ## Scope inside control-flow blocks
 
 Blocks do not create a new scope, as in Python. A name assigned inside an `if`, loop or `try` block is visible after it:

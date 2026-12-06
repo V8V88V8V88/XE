@@ -544,6 +544,7 @@ impl SemanticAnalyzer {
                 TypedStatementKind::Nop
             }
             StatementKind::Test { .. } => unreachable!("test blocks are linked as functions"),
+            StatementKind::Const { .. } => unreachable!("constants are linked as assignments"),
             StatementKind::Global { names } => {
                 if self.function.is_none() {
                     return Err(XeError::new(
@@ -730,27 +731,51 @@ impl SemanticAnalyzer {
                 body,
                 catch_variable,
                 handler,
+                finally,
             } => {
                 let before = self.flow();
                 let body = self.analyze_statements(body)?;
                 let after_body = self.flow();
-                // The handler can start after any statement of the body has failed.
-                self.set_flow(before);
-                if let Some(name) = catch_variable {
-                    let message = TypedExpression {
-                        kind: TypedExpressionKind::String(String::new()),
-                        ty: XeType::Text,
-                        span: stmt.span.clone(),
-                    };
-                    self.assign_variable(name, message, &stmt.span)?;
-                }
-                let handler = self.analyze_statements(handler)?;
-                let after_handler = self.flow();
-                self.set_flow(meet(after_body, after_handler));
+                let (handler, after_handler) = match handler {
+                    Some(handler) => {
+                        self.set_flow(before.clone());
+                        if let Some(name) = catch_variable {
+                            let message = TypedExpression {
+                                kind: TypedExpressionKind::String(String::new()),
+                                ty: XeType::Text,
+                                span: stmt.span.clone(),
+                            };
+                            self.assign_variable(name, message, &stmt.span)?;
+                        }
+                        let handler = self.analyze_statements(handler)?;
+                        (Some(handler), self.flow())
+                    }
+                    None => (None, None),
+                };
+                let completed = meet(after_body, after_handler);
+                let finally = match finally {
+                    Some(finally) => {
+                        self.set_flow(before);
+                        let finally = self.analyze_statements(finally)?;
+                        let after_finally = self.flow();
+                        self.set_flow(match (completed, after_finally) {
+                            (Some(completed), Some(after_finally)) => {
+                                Some(completed.union(&after_finally).cloned().collect())
+                            }
+                            _ => None,
+                        });
+                        Some(finally)
+                    }
+                    None => {
+                        self.set_flow(completed);
+                        None
+                    }
+                };
                 TypedStatementKind::Try {
                     body,
                     catch_variable: catch_variable.clone(),
                     handler,
+                    finally,
                 }
             }
         };
@@ -2162,12 +2187,13 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<String>) {
             body,
             catch_variable,
             handler,
+            finally,
         } => {
             for s in body {
                 collect_top_level_targets(s, targets);
             }
             targets.extend(catch_variable.iter().cloned());
-            for s in handler {
+            for s in handler.iter().chain(finally).flatten() {
                 collect_top_level_targets(s, targets);
             }
         }
@@ -2215,9 +2241,16 @@ fn collect_global_names(statements: &[Statement], names: &mut Vec<String>) {
                     collect_global_names(else_block, names);
                 }
             }
-            StatementKind::Try { body, handler, .. } => {
+            StatementKind::Try {
+                body,
+                handler,
+                finally,
+                ..
+            } => {
                 collect_global_names(body, names);
-                collect_global_names(handler, names);
+                for block in handler.iter().chain(finally) {
+                    collect_global_names(block, names);
+                }
             }
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }

@@ -86,6 +86,7 @@ struct ModuleCompiler {
     sources: HashMap<String, String>,
     /// Linked symbols of every module-level variable (as opposed to functions and structs).
     variable_symbols: HashSet<String>,
+    const_symbols: HashSet<String>,
 }
 
 /// Everything name resolution needs while rewriting one module.
@@ -103,6 +104,7 @@ impl ModuleCompiler {
             loading_stack: Vec::new(),
             sources: HashMap::new(),
             variable_symbols: HashSet::new(),
+            const_symbols: HashSet::new(),
         }
     }
 
@@ -162,7 +164,10 @@ impl ModuleCompiler {
             }
 
             let module_id = self.allocate_module_id();
-            let (exports, variables) = collect_exports(module_id, &program)?;
+            let (exports, variables, consts) = collect_exports(module_id, &program)?;
+            for name in &consts {
+                self.const_symbols.insert(exports[name].clone());
+            }
             for variable in &variables {
                 self.variable_symbols.insert(exports[variable].clone());
             }
@@ -481,6 +486,32 @@ impl ModuleCompiler {
     }
 
     /// Resolves a module-level name (own export or `from` import) to its linked symbol.
+    fn check_not_constant(
+        &self,
+        name: &str,
+        resolver: &Resolver,
+        scopes: &[HashSet<String>],
+        span: &Span,
+    ) -> Result<(), XeError> {
+        if is_in_local_scope(scopes, name) {
+            return Ok(());
+        }
+        match self.module_symbol(name, resolver) {
+            Some(symbol) => self.check_symbol_not_constant(&symbol, name, span),
+            None => Ok(()),
+        }
+    }
+
+    fn check_symbol_not_constant(&self, symbol: &str, name: &str, span: &Span) -> Result<(), XeError> {
+        if self.const_symbols.contains(symbol) {
+            return Err(XeError::new(
+                XeErrorKind::InvalidAssignmentTarget(format!("cannot assign to constant '{name}'")),
+                Some(span.clone()),
+            ));
+        }
+        Ok(())
+    }
+
     fn module_symbol(&self, name: &str, resolver: &Resolver) -> Option<String> {
         resolver
             .module
@@ -739,6 +770,14 @@ impl ModuleCompiler {
                 }
             }
             StatementKind::Assignment { name, value } => {
+                self.check_not_constant(name, resolver, scopes, &statement.span)?;
+                let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
+                StatementKind::Assignment {
+                    name: self.resolve_target(name, resolver, scopes, ctx),
+                    value,
+                }
+            }
+            StatementKind::Const { name, value } => {
                 let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
                 StatementKind::Assignment {
                     name: self.resolve_target(name, resolver, scopes, ctx),
@@ -781,6 +820,9 @@ impl ModuleCompiler {
                         Some(statement.span.clone()),
                     ));
                 }
+                for variable in variables {
+                    self.check_not_constant(variable, resolver, scopes, &statement.span)?;
+                }
                 let iterable = self.rewrite_expression(iterable, resolver, scopes, ctx)?;
                 scopes.push(variables.iter().cloned().collect());
                 let body = self.rewrite_statement_block(body, resolver, scopes, ctx);
@@ -803,13 +845,26 @@ impl ModuleCompiler {
                 body,
                 catch_variable,
                 handler,
-            } => StatementKind::Try {
-                body: self.rewrite_statement_block(body, resolver, scopes, ctx)?,
-                catch_variable: catch_variable
-                    .as_ref()
-                    .map(|name| self.resolve_target(name, resolver, scopes, ctx)),
-                handler: self.rewrite_statement_block(handler, resolver, scopes, ctx)?,
-            },
+                finally,
+            } => {
+                if let Some(name) = catch_variable {
+                    self.check_not_constant(name, resolver, scopes, &statement.span)?;
+                }
+                StatementKind::Try {
+                    body: self.rewrite_statement_block(body, resolver, scopes, ctx)?,
+                    catch_variable: catch_variable
+                        .as_ref()
+                        .map(|name| self.resolve_target(name, resolver, scopes, ctx)),
+                    handler: match handler {
+                        Some(block) => Some(self.rewrite_statement_block(block, resolver, scopes, ctx)?),
+                        None => None,
+                    },
+                    finally: match finally {
+                        Some(block) => Some(self.rewrite_statement_block(block, resolver, scopes, ctx)?),
+                        None => None,
+                    },
+                }
+            }
             StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } => {
                 return Err(XeError::new(
                     XeErrorKind::NestedDefinition,
@@ -853,6 +908,7 @@ impl ModuleCompiler {
                 if let Some((module_id, rest)) = self.split_module_access(object, resolver, scopes)
                     && rest.is_empty() {
                         let symbol = self.module_member_symbol(module_id, field, &statement.span)?;
+                        self.check_symbol_not_constant(&symbol, field, &statement.span)?;
                         let value = match op {
                             Some(op) => Expression {
                                 span: value.span.clone(),
@@ -899,13 +955,16 @@ impl ModuleCompiler {
     ) -> Result<Expression, XeError> {
         let kind = match &target.kind {
             ExpressionKind::Identifier(name) => {
+                self.check_not_constant(name, resolver, scopes, &target.span)?;
                 ExpressionKind::Identifier(self.resolve_target(name, resolver, scopes, ctx))
             }
             ExpressionKind::FieldAccess { object, field } => {
                 match self.split_module_access(object, resolver, scopes) {
-                    Some((module_id, rest)) if rest.is_empty() => ExpressionKind::Identifier(
-                        self.module_member_symbol(module_id, field, &target.span)?,
-                    ),
+                    Some((module_id, rest)) if rest.is_empty() => {
+                        let symbol = self.module_member_symbol(module_id, field, &target.span)?;
+                        self.check_symbol_not_constant(&symbol, field, &target.span)?;
+                        ExpressionKind::Identifier(symbol)
+                    }
                     _ => ExpressionKind::FieldAccess {
                         object: Box::new(self.rewrite_expression(object, resolver, scopes, ctx)?),
                         field: field.clone(),
@@ -1193,7 +1252,16 @@ fn calls_function(statements: &[Statement], function: &str) -> bool {
         StatementKind::FieldAssignment { object, value, .. } => {
             expression_calls(object, function) || expression_calls(value, function)
         }
-        StatementKind::Try { body, handler, .. } => calls_function(body, function) || calls_function(handler, function),
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => {
+            calls_function(body, function)
+                || handler.iter().chain(finally).any(|block| calls_function(block, function))
+        }
+        StatementKind::Const { value, .. } => expression_calls(value, function),
         StatementKind::Return { value } => value.as_ref().is_some_and(|value| expression_calls(value, function)),
         StatementKind::Expression(expression) => expression_calls(expression, function),
     })
@@ -1302,7 +1370,18 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
             else_block,
             ..
         } => std::iter::once(then_block).chain(else_block.as_ref()).collect(),
-        StatementKind::Try { body, handler, .. } => vec![body, handler],
+        StatementKind::Const { .. } if !is_top_level => {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("'const' can only be used at the top level of a module".to_string()),
+                Some(statement.span.clone()),
+            ));
+        }
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => std::iter::once(body).chain(handler.as_ref()).chain(finally.as_ref()).collect(),
         StatementKind::While { body, .. }
         | StatementKind::Repeat { body, .. }
         | StatementKind::For { body, .. }
@@ -1327,13 +1406,24 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
 /// Every module-level name and its linked symbol, plus which of them are variables.
 /// Variables are all names assigned in top-level code (including inside blocks) and
 /// names declared `global` inside functions.
-fn collect_exports(
-    module_id: usize,
-    program: &Program,
-) -> Result<(HashMap<String, String>, HashSet<String>), XeError> {
+type ModuleExports = (HashMap<String, String>, HashSet<String>, HashSet<String>);
+
+fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports, XeError> {
     let symbol = |name: &str| format!("xe_m{}_{}", module_id, sanitize_symbol(name));
     let mut exports = HashMap::new();
     let mut variables = HashSet::new();
+    let mut consts = HashSet::new();
+
+    for statement in &program.statements {
+        if let StatementKind::Const { name, .. } = &statement.kind
+            && !consts.insert(name.clone())
+        {
+            return Err(XeError::new(
+                XeErrorKind::InvalidAssignmentTarget(format!("cannot assign to constant '{name}'")),
+                Some(statement.span.clone()),
+            ));
+        }
+    }
 
     for statement in &program.statements {
         if let StatementKind::FunctionDef { name, .. } | StatementKind::StructDef { name, .. } =
@@ -1388,14 +1478,14 @@ fn collect_exports(
         variables.insert(name);
     }
 
-    Ok((exports, variables))
+    Ok((exports, variables, consts))
 }
 
 /// Names assigned by top-level code, excluding top-level loop variables (which are
 /// scoped to their loop) unless they are also assigned elsewhere.
 fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, Span)>) {
     match &statement.kind {
-        StatementKind::Assignment { name, .. } => {
+        StatementKind::Assignment { name, .. } | StatementKind::Const { name, .. } => {
             targets.push((name.clone(), statement.span.clone()));
         }
         StatementKind::Unpack { targets: items, .. } => {
@@ -1409,6 +1499,7 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
             body,
             catch_variable,
             handler,
+            finally,
         } => {
             for s in body {
                 collect_top_level_targets(s, targets);
@@ -1416,7 +1507,7 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
             if let Some(name) = catch_variable {
                 targets.push((name.clone(), statement.span.clone()));
             }
-            for s in handler {
+            for s in handler.iter().chain(finally).flatten() {
                 collect_top_level_targets(s, targets);
             }
         }
@@ -1507,9 +1598,16 @@ fn visit_function_body(statements: &[Statement], visit: &mut dyn FnMut(&Statemen
                     visit_function_body(else_block, visit);
                 }
             }
-            StatementKind::Try { body, handler, .. } => {
+            StatementKind::Try {
+                body,
+                handler,
+                finally,
+                ..
+            } => {
                 visit_function_body(body, visit);
-                visit_function_body(handler, visit);
+                for block in handler.iter().chain(finally) {
+                    visit_function_body(block, visit);
+                }
             }
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }

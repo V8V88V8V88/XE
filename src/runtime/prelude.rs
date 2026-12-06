@@ -1345,6 +1345,10 @@ fn xe_loc(id: usize) {
     XE_LOCATION.store(id, Ordering::Relaxed);
 }
 
+fn xe_current_location() -> usize {
+    XE_LOCATION.load(Ordering::Relaxed)
+}
+
 fn xe_start(program: fn()) {
     // Errors are reported below, with the XE source location, instead of by Rust.
     std::panic::set_hook(Box::new(|_| {}));

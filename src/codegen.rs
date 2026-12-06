@@ -597,7 +597,13 @@ impl CodeGenerator {
                 body,
                 catch_variable,
                 handler,
-            } => self.generate_try(body, catch_variable.as_deref(), handler),
+                finally,
+            } => match finally {
+                Some(finally) => {
+                    self.generate_try_finally(body, catch_variable.as_deref(), handler.as_deref(), finally)
+                }
+                None => self.generate_try(body, catch_variable.as_deref(), handler.as_deref().unwrap_or_default()),
+            },
             TypedStatementKind::Nop
             | TypedStatementKind::FunctionDef { .. }
             | TypedStatementKind::StructDef { .. } => {}
@@ -882,6 +888,46 @@ impl CodeGenerator {
         };
         self.line(&format!(
             "match {flow} {{ XeFlow::Normal => {{}} XeFlow::Break => {{ {break_arm} }} XeFlow::Continue => {{ {continue_arm} }} XeFlow::Return(__xe_r) => {{ {return_arm} }} }}"
+        ));
+    }
+
+    fn generate_try_finally(
+        &mut self,
+        body: &[TypedStatement],
+        catch_variable: Option<&str>,
+        handler: Option<&[TypedStatement]>,
+        finally: &[TypedStatement],
+    ) {
+        self.temp_counter += 1;
+        let outcome = format!("__xe_outcome{}", self.temp_counter);
+        let location = format!("__xe_location{}", self.temp_counter);
+        let result_type = self.return_type.to_rust_type();
+
+        self.line(&format!(
+            "let {outcome} = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> XeFlow<{result_type}> {{"
+        ));
+        self.try_depth += 1;
+        self.indent_level += 1;
+        match handler {
+            Some(handler) => self.generate_try(body, catch_variable, handler),
+            None => self.generate_block(body),
+        }
+        self.line("XeFlow::Normal");
+        self.indent_level -= 1;
+        self.try_depth -= 1;
+        self.line("}));");
+        self.line(&format!("let {location} = xe_current_location();"));
+        self.generate_block(finally);
+
+        let break_arm = self.loop_exit("Break");
+        let continue_arm = self.loop_exit("Continue");
+        let return_arm = if self.try_depth > 0 {
+            "return XeFlow::Return(__xe_r);"
+        } else {
+            "return __xe_r;"
+        };
+        self.line(&format!(
+            "match {outcome} {{ Ok(XeFlow::Normal) => {{}} Ok(XeFlow::Break) => {{ {break_arm} }} Ok(XeFlow::Continue) => {{ {continue_arm} }} Ok(XeFlow::Return(__xe_r)) => {{ {return_arm} }} Err(payload) => {{ xe_loc({location}); std::panic::resume_unwind(payload) }} }}"
         ));
     }
 
@@ -1757,14 +1803,25 @@ impl AssignmentFlow {
                 body,
                 catch_variable,
                 handler,
+                finally,
             } => {
                 let body_assigned = self.branch(body, &[]);
-                let mut handler_assigned = self.branch(handler, &[]);
-                if let Some(variable) = catch_variable {
-                    self.rejected.insert(variable.clone());
-                    handler_assigned.insert(variable.clone());
-                }
-                self.assigned = body_assigned.intersection(&handler_assigned).cloned().collect();
+                let completed = match handler {
+                    Some(handler) => {
+                        let mut handler_assigned = self.branch(handler, &[]);
+                        if let Some(variable) = catch_variable {
+                            self.rejected.insert(variable.clone());
+                            handler_assigned.insert(variable.clone());
+                        }
+                        body_assigned.intersection(&handler_assigned).cloned().collect()
+                    }
+                    None => body_assigned,
+                };
+                let finally_assigned = match finally {
+                    Some(finally) => self.branch(finally, &[]),
+                    None => HashSet::new(),
+                };
+                self.assigned = completed.union(&finally_assigned).cloned().collect();
             }
             TypedStatementKind::Return { value } => {
                 if let Some(value) = value {
@@ -1865,10 +1922,13 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
                 body,
                 catch_variable,
                 handler,
+                finally,
             } => {
                 names.extend(catch_variable.iter().cloned());
                 names_in_block(body, names);
-                names_in_block(handler, names);
+                for block in handler.iter().chain(finally) {
+                    names_in_block(block, names);
+                }
             }
             TypedStatementKind::Return { value } => {
                 if let Some(value) = value {

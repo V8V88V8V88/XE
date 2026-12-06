@@ -22,6 +22,9 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Slices with a Step**: `items[::2]`, `items[::-1]` and `"hello"[::-1]`, with Python's rules for negative steps.
 *   **Faster Top-Level Code**: A top-level variable that no function uses is now a native local, so a loop at the top level of a script runs as fast as the same loop in a function. Adding `i % 7` to a total 30 million times went from 0.17 s to 0.05 s. Variables that functions read or assign are stored as before.
 *   **Multi-Line Text**: Text in triple quotes (`"""..."""`) can span lines, and so can triple-quoted f-strings.
+*   **`finally`**: A `finally:` block runs however a `try` ends, including on `return`, `break`, `continue` and uncaught errors. `catch` is optional when `finally` is present.
+*   **Constants**: `const MAX = 10` at the top level of a module; assigning to it again anywhere is a compile error.
+*   **One-Line Blocks**: `if x > 0: print(x)`, `fun square(x): return x * x`, and `;` to separate statements on one line.
 *   **List Built-ins**: `list(items)` makes a list from a list, set, text or map, and `index_of(list, item)` returns the position of an item, or -1.
 
 ## New in v0.3.2

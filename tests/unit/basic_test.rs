@@ -2995,6 +2995,212 @@ fn test_multiline_string_errors_and_lines() {
 }
 
 #[test]
+fn test_finally() {
+    let source = r#"
+fun pick(x):
+    try:
+        if x > 0:
+            return "positive"
+        return "other"
+    finally:
+        print("finally", x)
+
+print(pick(1))
+print(pick(-1))
+
+fun override():
+    try:
+        return 1
+    finally:
+        return 2
+print(override())
+
+for i in range(5):
+    try:
+        if i == 1:
+            continue
+        if i == 3:
+            break
+        print("loop", i)
+    finally:
+        print("cleanup", i)
+
+try:
+    try:
+        error("inner")
+    finally:
+        print("inner finally")
+catch e:
+    print("caught", e)
+
+try:
+    error("first")
+catch e:
+    print("handler", e)
+finally:
+    print("after handler")
+
+fun swallow():
+    for i in range(3):
+        try:
+            error("x")
+        finally:
+            continue
+    return "swallowed"
+print(swallow())
+
+fun assigned():
+    try:
+        v = 1
+    finally:
+        w = 2
+    return v + w
+print(assigned())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "finally 1\npositive\nfinally -1\nother\n2\nloop 0\ncleanup 0\ncleanup 1\nloop 2\ncleanup 2\ncleanup 3\ninner finally\ncaught inner\nhandler first\nafter handler\nswallowed\n3"
+    );
+}
+
+#[test]
+fn test_finally_with_uncaught_errors() {
+    let source = "fun f():\n    try:\n        error(\"deep\")\n    finally:\n        print(\"cleanup\")\n        x = 1\nf()\n";
+    let output = xe_command_output(source);
+    assert!(output.0.contains("cleanup"), "{output:?}");
+    assert!(output.1.contains("at line 3: deep"), "{output:?}");
+
+    let source = "try:\n    error(\"a\")\ncatch e:\n    error(\"handler \" + e)\nfinally:\n    print(\"fin\")\n";
+    let output = xe_command_output(source);
+    assert!(output.0.contains("fin"), "{output:?}");
+    assert!(output.1.contains("at line 4: handler a"), "{output:?}");
+}
+
+fn xe_command_output(source: &str) -> (String, String) {
+    let id = get_unique_id();
+    let temp_dir = std::env::temp_dir().join(format!("xe_output_test_{id}"));
+    let _ = fs::create_dir_all(&temp_dir);
+    let xe_file = temp_dir.join("input.xe");
+    fs::write(&xe_file, source).unwrap();
+    let output = xe_command().arg("run").arg(&xe_file).output().unwrap();
+    let _ = fs::remove_dir_all(&temp_dir);
+    (
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn test_try_errors() {
+    let err = run_xe("try:\n    pass\nprint(1)\n").unwrap_err();
+    assert!(err.contains("expected 'catch' or 'finally'"), "{err}");
+    let err = run_xe("fun f():\n    try:\n        v = 1\n    finally:\n        print(v)\n").unwrap_err();
+    assert!(err.contains("might not be assigned"), "{err}");
+}
+
+#[test]
+fn test_constants() {
+    let source = r#"
+const LIMIT = 3
+const NAMES = ["a", "b"]
+NAMES.append("c")
+fun double():
+    return LIMIT * 2
+fun shadow(LIMIT):
+    LIMIT = LIMIT + 1
+    return LIMIT
+print(LIMIT, NAMES, double(), shadow(10), [LIMIT for LIMIT in range(2)], LIMIT)
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "3 [\"a\", \"b\", \"c\"] 6 11 [0, 1] 3");
+    let rust_code = compile_xe("const PI = 3.14\nprint(PI)\n").unwrap();
+    assert!(rust_code.contains("let mut l_xe_m0_PI: XeNum"), "{rust_code}");
+}
+
+#[test]
+fn test_constant_errors() {
+    let cases = [
+        "const X = 1\nX = 2",
+        "const X = 1\nX += 2",
+        "const X = 1\nX, y = 1, 2",
+        "const X = 1\nfor X in range(2):\n    print(X)",
+        "const X = 1\nfun f():\n    global X\n    X = 3",
+        "const X = 1\nfun f():\n    X = 3",
+        "const X = 1\ntry:\n    error(\"e\")\ncatch X:\n    pass",
+        "const X = 1\nconst X = 2",
+    ];
+    for source in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("cannot assign to constant 'X'"), "{source}: {err}");
+    }
+    for source in ["fun f():\n    const Y = 1", "if true:\n    const Y = 1"] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("'const' can only be used at the top level"), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_constants_across_modules() {
+    let geo = "const PI = 3.14\nconst TAGS = [\"x\"]\nfun area(r):\n    return PI * r * r\n";
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                "import geo\nfrom geo import PI, TAGS\nTAGS.append(\"y\")\nprint(geo.PI, PI, geo.area(1), TAGS)\n",
+            ),
+            ("geo.xe", geo),
+        ],
+    )
+    .unwrap();
+    assert_eq!(output.trim(), "3.14 3.14 3.14 [\"x\", \"y\"]");
+
+    for main in [
+        "import geo\ngeo.PI = 3\n",
+        "import geo\ngeo.PI += 1\n",
+        "import geo\na, geo.PI = 1, 2\n",
+        "from geo import PI\nfun f():\n    PI = 3\n",
+    ] {
+        let err = run_xe_project("main.xe", &[("main.xe", main), ("geo.xe", geo)]).unwrap_err();
+        assert!(err.contains("cannot assign to constant 'PI'"), "{main}: {err}");
+    }
+}
+
+#[test]
+fn test_one_line_blocks_and_semicolons() {
+    let source = r#"
+x = 3
+if x > 2: print("big")
+elif x > 1: print("medium")
+else: print("small")
+fun sq(n): return n * n
+print(sq(4))
+n = 3
+while n > 0: n -= 1
+print(n)
+a = 1; b = 2; print(a + b);
+for v in [1, 2]: print("v", v); print("w", v)
+repeat 2 times: print("rep")
+try: error("q")
+catch e: print("caught", e)
+finally: print("done")
+struct P:
+    x
+    fun get(self): return self.x
+print(P(9).get())
+fun early(): return; print("unreachable")
+print(early())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "big\n16\n0\n3\nv 1\nw 1\nv 2\nw 2\nrep\nrep\ncaught q\ndone\n9\nnone"
+    );
+    for source in ["if true: if true: print(1)", "x = 1; if x: print(1)", "if true: for i in []: pass"] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("must start on its own line"), "{source}: {err}");
+    }
+}
+
+#[test]
 fn test_top_level_variables_keep_their_meaning() {
     let source = r#"
 count = 0

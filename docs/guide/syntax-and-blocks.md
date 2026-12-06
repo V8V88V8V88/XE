@@ -13,6 +13,12 @@ print(x)
 
 The parser treats the newline as the end of the statement unless it is still inside parentheses or brackets.
 
+Use `;` to put several simple statements on one line:
+
+```xe
+a = 1; b = 2; print(a + b)
+```
+
 ## Blocks use indentation
 
 XE does not use braces. A block starts after a block header and is defined by indentation.
@@ -61,9 +67,24 @@ These statements start a block:
 - `for name in iterable:`
 - `fun name(args):`
 - `struct Name:`
-- `try:` / `catch name:`
+- `try:` / `catch name:` / `finally:`
 
 Use `pass` for a block that does nothing.
+
+## One-line blocks
+
+When a block is short, its statements can follow the colon on the same line:
+
+```xe
+if score >= 50: print("pass")
+else: print("fail")
+
+fun square(x): return x * x
+
+while n > 0: n -= 1
+```
+
+Only simple statements (assignments, calls, `return`, `pass`, `break`, ...) can go on the header line, separated by `;` if there are several. Statements that start their own block, such as `if`, `for` or `fun`, must start on a new line.
 
 ## Comments
 
@@ -101,13 +122,6 @@ from helpers import square as sq
 ```
 
 Imports are top-level statements. They must appear before executable top-level code in the file.
-
-## What XE does not support in syntax yet
-
-These are not part of the language right now:
-
-- `const` declarations
-- multi-line strings
 
 ## Next steps
 

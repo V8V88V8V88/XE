@@ -10,6 +10,7 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 | `fn` | Declarations | Short alias for `fun` |
 | `function` | Declarations | Alias for `fun` (legacy support) |
 | `struct` | Declarations | Define a new composite data structure |
+| `const` | Declarations | Define a module-level constant |
 | `if` | Control Flow | Start a conditional block |
 | `elif` | Control Flow | Add a conditional branch to an `if` statement |
 | `else` | Control Flow | Fallback branch for an `if` statement |
@@ -23,6 +24,7 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 | `pass` | Control Flow | A statement that does nothing, for empty blocks |
 | `try` | Errors | Run a block and handle runtime errors in it |
 | `catch` | Errors | The block that runs when a `try` block fails |
+| `finally` | Errors | The block that always runs when a `try` statement ends |
 | `and` | Logic | Logical AND operator |
 | `or` | Logic | Logical OR operator |
 | `not` | Logic | Logical NOT operator (also part of `not in`) |
@@ -48,12 +50,14 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
       x
       y
   ```
+- **`const`**: Defines a module-level constant that cannot be assigned again. Example: `const MAX = 10`.
 - **`global`**: Inside a function, marks names as module-level variables so assignments update them instead of creating locals. Example: `global count`. See [Functions and Scope](/guide/functions-and-scope).
 
 ### Control Flow
 
 - **`if`**, **`elif`**, **`else`**: Used to build decision logic. XE requires a colon `:` after the condition and an indented block for the body.
 - **`pass`**: Does nothing; use it where a block is required but there is nothing to do.
+- **`finally`**: A block after `try` / `catch` that always runs, for clean-up.
 - **`try`**, **`catch`**: Handle runtime errors. Example:
   ```xe
   try:

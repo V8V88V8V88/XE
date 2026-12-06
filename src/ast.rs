@@ -193,7 +193,12 @@ pub enum StatementKind {
     Try {
         body: Vec<Statement>,
         catch_variable: Option<String>,
-        handler: Vec<Statement>,
+        handler: Option<Vec<Statement>>,
+        finally: Option<Vec<Statement>>,
+    },
+    Const {
+        name: String,
+        value: Expression,
     },
     Test {
         name: String,
@@ -472,7 +477,8 @@ pub enum TypedStatementKind {
     Try {
         body: Vec<TypedStatement>,
         catch_variable: Option<String>,
-        handler: Vec<TypedStatement>,
+        handler: Option<Vec<TypedStatement>>,
+        finally: Option<Vec<TypedStatement>>,
     },
     Return {
         value: Option<TypedExpression>,
@@ -628,8 +634,14 @@ pub fn block_always_returns(statements: &[Statement]) -> bool {
             else_block: Some(else_block),
             ..
         } => block_always_returns(then_block) && block_always_returns(else_block),
-        StatementKind::Try { body, handler, .. } => {
-            block_always_returns(body) && block_always_returns(handler)
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => {
+            finally.as_deref().is_some_and(block_always_returns)
+                || (block_always_returns(body) && handler.as_deref().is_none_or(block_always_returns))
         }
         _ => false,
     })

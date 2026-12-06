@@ -241,12 +241,20 @@ fun main():
 
 Importing a file never calls its `main()`, so another file, or a test, can use its functions without running the program. If the file already calls `main()` itself, it runs only once.
 
-## No contracts or constants yet
+## Constants
 
-Two features that often come up in language discussions are not in XE right now:
+`const` defines a module-level name that can never be assigned again:
 
-- there is no function contract syntax such as `requires` or `ensures`
-- there is no `const` binding syntax; all bindings are currently mutable
+```xe
+const MAX_USERS = 100
+
+fun can_join(count):
+    return count < MAX_USERS
+```
+
+`const` is only allowed at the top level of a module. Assigning to the name anywhere afterwards, including inside a function or from another module, is a compile error. A function parameter with the same name hides the constant inside that function. A constant list or map can still be changed in place; only the name is fixed.
+
+There is no function contract syntax such as `requires` or `ensures`; use `assert(condition, message)` to check conditions at runtime.
 
 ## Next steps
 

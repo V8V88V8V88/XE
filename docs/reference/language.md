@@ -94,6 +94,11 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 `false`, `none`, `0`, `""`, `[]` and `{}` are false. Every other value is true. Conditions
 in `if`, `elif` and `while` accept any value.
 
+`const NAME = value` defines a module-level constant. It can only be used at the top
+level of a module, and any later assignment to the name is a compile error, including
+from other modules (`geo.PI = 3`). A constant cannot be rebound, but a constant list or
+map can still be changed in place (`TAGS.append("x")`).
+
 ### Assignment
 
 ```xe
@@ -173,7 +178,9 @@ error.
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
 - `break`, `continue`, `pass`
-- `try:` / `catch name:` (see [Errors](#errors))
+- `try:` / `catch name:` / `finally:` (see [Errors](#errors))
+- A block can also be simple statements on the same line as its header: `if x > 0: print(x)`.
+- `;` separates simple statements on one line: `a = 1; b = 2`.
 
 ## Comprehensions
 
@@ -428,6 +435,18 @@ try:
 catch err:
     print("not a number:", err)
     value = 0
+```
+
+A `finally:` block runs after the `try` (and `catch`) blocks however they end: normally,
+with an error, or through `return`, `break` or `continue`. An error that is not caught
+continues after the `finally` block. A `try` needs a `catch`, a `finally`, or both.
+
+```xe
+fun read_config(path):
+    try:
+        return read_file(path)
+    finally:
+        print("done reading", path)
 ```
 
 ## Formatting
