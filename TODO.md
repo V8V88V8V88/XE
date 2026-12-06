@@ -8,19 +8,21 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `test "name":` blocks, run by `xe test`
 - [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
 - [x] Faster top-level code
+- [x] `enum` and `match`
+- [x] Nested functions, closures that capture variables by reference, and `nonlocal`
+- [x] `finally`
+- [x] `const` bindings
+- [x] One-line blocks and `;`
+- [x] Multi-line text with triple quotes
 
 ## Planned
 
 ### Language
 
 - [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
-- [ ] `enum`
-- [ ] `match`
-- [ ] `const` bindings
 - [ ] Variadic arguments: `fun f(a, *rest)`
-- [ ] Nested functions and structs
-- [ ] Closures that capture variables by reference
-- [ ] Error kinds, so `catch` can tell errors apart, and `finally`
+- [ ] Nested structs
+- [ ] Error kinds, so `catch` can tell errors apart
 
 ### Standard library
 

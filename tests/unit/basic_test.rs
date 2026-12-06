@@ -3802,3 +3802,210 @@ print(total, pair)
     let err = run_xe("enum S:\n    C(r)\ns = set([S.C(1)])\n").unwrap_err();
     assert!(err.contains("S.C has fields, so it cannot be used as a map key or set item"), "{err}");
 }
+
+
+#[test]
+fn test_closures_capture_by_reference() {
+    let source = r#"
+fun make_counter():
+    count = 0
+    fun increment(step = 1):
+        nonlocal count
+        count += step
+        return count
+    return increment
+
+c = make_counter()
+c()
+c()
+other = make_counter()
+print(c(10), other(), c())
+
+fun late():
+    x = 1
+    get = lambda: x
+    x = 2
+    return get()
+
+fun shared():
+    total = 0
+    fun add(n):
+        nonlocal total
+        total += n
+    fun read():
+        return total
+    add(5)
+    add(7)
+    return read()
+
+fun make_adder(n):
+    fun add(x):
+        return x + n
+    return add
+
+add5 = make_adder(5)
+print(late(), shared(), add5(1), make_adder(10)(1))
+
+fun forward():
+    fun helper():
+        return total * 2
+    total = 21
+    return helper()
+
+fun shadow():
+    x = "outer"
+    fun inner():
+        x = "inner"
+        return x
+    return inner() + " " + x
+
+fun deep():
+    level = 1
+    fun middle():
+        fun innermost():
+            nonlocal level
+            level += 1
+            return level
+        return innermost
+    g = middle()
+    g()
+    return g()
+
+print(forward(), shadow(), deep())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "12 1 13\n2 12 6 11\n42 inner outer 3");
+}
+
+#[test]
+fn test_nested_functions() {
+    let source = r#"
+fun fact_of(n):
+    fun fact(k):
+        if k <= 1:
+            return 1
+        return k * fact(k - 1)
+    return fact(n)
+
+fun parity(n):
+    fun is_even(k):
+        if k == 0:
+            return true
+        return is_odd(k - 1)
+    fun is_odd(k):
+        if k == 0:
+            return false
+        return is_even(k - 1)
+    return is_even(n)
+
+struct Account:
+    balance = 0
+    fun history(self):
+        log = []
+        fun record(kind, amount):
+            log.append(f"{kind} {amount}")
+            self.balance += amount
+        record("deposit", 10)
+        record("bonus", 5)
+        return log
+
+fun defaults():
+    base = 100
+    fun f(a, b = base, c = 3):
+        return a + b + c
+    base = 200
+    return [f(1), f(1, c = 0), f(b = 1, a = 1)]
+
+fun named():
+    fun inner():
+        pass
+    return inner
+
+fun early():
+    fun get():
+        return value
+    try:
+        get()
+    catch e:
+        print(e)
+    value = 3
+    return get()
+
+a = Account()
+print(fact_of(10), parity(10), parity(7))
+print(a.history(), a.balance, defaults())
+print(named(), early())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "3628800 true false\n[\"deposit 10\", \"bonus 5\"] 15 [204, 201, 5]\nvariable 'value' was used before it was assigned\n<function named.inner> 3"
+    );
+}
+
+#[test]
+fn test_closures_over_loop_variables_bind_per_iteration() {
+    let source = r#"
+fs = []
+for i in range(3):
+    fs.append(lambda: i)
+print([f() for f in fs])
+print([g(10) for g in [lambda v: v + i for i in range(3)]])
+
+fun loops():
+    out = []
+    for i in range(3):
+        fun show():
+            return i * 10
+        out.append(show)
+    return [f() for f in out]
+print(loops())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "[0, 1, 2]\n[10, 11, 12]\n[0, 10, 20]");
+}
+
+#[test]
+fn test_captured_variables_keep_native_types() {
+    let source = r#"
+fun fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fun make_adder(n):
+    return lambda x: x + n
+
+print(fib(20), make_adder(2)(3))
+"#;
+    let rust_code = compile_xe(source).unwrap();
+    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: i64) -> i64"), "{}", rust_code);
+    assert!(rust_code.contains("let l_n: XeCell<i64> = xe_cell_of(l_n);"), "{}", rust_code);
+    assert_eq!(run_xe(source).unwrap().trim(), "6765 5");
+}
+
+#[test]
+fn test_nested_function_errors() {
+    let cases = [
+        ("nonlocal x", "'nonlocal' can only be used inside a function"),
+        ("fun f():\n    nonlocal x\n    x = 1", "defined inside another function"),
+        (
+            "fun f():\n    y = 1\n    fun g():\n        nonlocal x\n        x = 2\n    g()",
+            "no variable named 'x' in an enclosing function",
+        ),
+        (
+            "fun f():\n    x = 1\n    fun g(x):\n        nonlocal x\n    g(1)",
+            "'x' is a parameter of 'g' and cannot also be declared nonlocal",
+        ),
+        (
+            "fun f():\n    x = 1\n    fun g():\n        global x\n        nonlocal x\n    g()",
+            "both global and nonlocal",
+        ),
+        ("fun f():\n    struct P:\n        x\n    return 1", "structs can only be defined at the top level"),
+        ("if true:\n    fun f():\n        return 1", "inside another function"),
+        ("fun f():\n    for i in range(3):\n        fun g():\n            break\n    return 1", "break can only be used inside a loop"),
+        ("fun f():\n    fun g(a, b):\n        return a\n    return g(1)\nf()", "function 'f.g' expects 2 arguments, got 1"),
+        ("fun outer():\n    fun inner(n):\n        return 10 / n\n    return inner(0)\nouter()", "at line 3: division by zero"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}

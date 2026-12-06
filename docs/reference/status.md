@@ -17,6 +17,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.3
 
+*   **Breaking: lambdas use variables by reference**: A lambda now sees later changes to the variables it uses, as in Python. Before, it kept a copy of their values from when it was created. Each iteration of a `for` loop still gets its own loop variable, so lambdas made in a loop keep that iteration's value.
+*   **Nested Functions and Closures**: Functions can be defined inside functions. Nested functions and lambdas use the variables around them by reference, and `nonlocal` lets them assign those variables.
 *   **`main()` Entry Point**: When the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the file's top-level code. Importing a file never calls its `main()`, so a solution can be imported by its tests without reading its input or printing its answers. A file that already calls `main()` itself runs it only once.
 *   **Test Blocks**: `test "name":` followed by an indented block is a test, so code and its tests can live in one file. `xe test` finds test blocks in every `.xe` file and runs each block on its own, so one failure does not hide the others; `xe run` and `xe compile` leave them out. `test` stays an ordinary name everywhere else.
 *   **Slices with a Step**: `items[::2]`, `items[::-1]` and `"hello"[::-1]`, with Python's rules for negative steps.
@@ -103,6 +105,6 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 The following areas are currently under development or not yet implemented:
 
-*   **Nested Definitions**: Functions and structs must be defined at the top level; use `lambda` for inline functions. Lambdas copy the variables they use when they are created.
+*   **Nested Definitions**: Structs must be defined at the top level of a module.
 *   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.
 *   **Concurrency**: There is currently no support for threads or asynchronous execution.

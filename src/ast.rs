@@ -145,6 +145,9 @@ pub enum StatementKind {
     Global {
         names: Vec<String>,
     },
+    Nonlocal {
+        names: Vec<String>,
+    },
     Assignment {
         name: String,
         value: Expression,
@@ -515,6 +518,7 @@ pub struct TypedProgram {
     pub statements: Vec<TypedStatement>,
     /// Module-level variables and their storage types.
     pub globals: Vec<(String, XeType)>,
+    pub cells: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -553,6 +557,7 @@ pub enum TypedStatementKind {
         defaults: Vec<TypedExpression>,
         /// Variables assigned in the body (excluding parameters and loop variables).
         locals: Vec<(String, XeType)>,
+        cells: Vec<String>,
         body: Vec<TypedStatement>,
         return_type: XeType,
     },
@@ -670,9 +675,18 @@ pub enum TypedExpressionKind {
     UnpackItem(usize),
     Lambda {
         params: Vec<String>,
-        /// Enclosing local variables the body uses, copied when the lambda is created.
-        captures: Vec<(String, XeType)>,
+        captures: Vec<String>,
+        cells: Vec<String>,
         body: Box<TypedExpression>,
+    },
+    Closure {
+        name: String,
+        params: Vec<String>,
+        defaults: Vec<TypedExpression>,
+        captures: Vec<String>,
+        locals: Vec<(String, XeType)>,
+        cells: Vec<String>,
+        body: Vec<TypedStatement>,
     },
 
     // Index access

@@ -262,15 +262,18 @@ struct ReturnInfo {
 
 struct FunctionState {
     name: String,
+    display: String,
     returns: ReturnInfo,
     locals: Vec<(String, XeType)>,
     /// Locals definitely assigned at the current point; `None` when unreachable.
     assigned: Option<HashSet<String>>,
+    scope_base: usize,
 }
 
-struct LambdaFrame {
+struct ClosureFrame {
     scope_index: usize,
-    captures: Vec<(String, XeType)>,
+    captures: Vec<String>,
+    cells: HashSet<String>,
 }
 
 enum VarLocation {
@@ -289,7 +292,10 @@ pub struct SemanticAnalyzer {
     method_names: HashMap<String, Vec<String>>,
     loop_depth: usize,
     function: Option<FunctionState>,
-    lambdas: Vec<LambdaFrame>,
+    outer_functions: Vec<FunctionState>,
+    closures: Vec<ClosureFrame>,
+    unit_cells: HashSet<String>,
+    closure_counter: usize,
     seeds: Seeds,
     report: Report,
 }
@@ -307,7 +313,10 @@ impl SemanticAnalyzer {
             method_names: HashMap::new(),
             loop_depth: 0,
             function: None,
-            lambdas: Vec::new(),
+            outer_functions: Vec::new(),
+            closures: Vec::new(),
+            unit_cells: HashSet::new(),
+            closure_counter: 0,
             seeds,
             report: Report::default(),
         }
@@ -487,6 +496,7 @@ impl SemanticAnalyzer {
         Ok(TypedProgram {
             statements: typed_statements,
             globals,
+            cells: sorted(std::mem::take(&mut self.unit_cells)),
         })
     }
 
@@ -628,7 +638,10 @@ impl SemanticAnalyzer {
 
     fn analyze_statement(&mut self, stmt: &Statement) -> XeResult<TypedStatement> {
         let kind = match &stmt.kind {
-            StatementKind::Import { .. } | StatementKind::FromImport { .. } | StatementKind::Pass => {
+            StatementKind::Import { .. }
+            | StatementKind::FromImport { .. }
+            | StatementKind::Pass
+            | StatementKind::Nonlocal { .. } => {
                 TypedStatementKind::Nop
             }
             StatementKind::Test { .. } => unreachable!("test blocks are linked as functions"),
@@ -706,8 +719,22 @@ impl SemanticAnalyzer {
                     body,
                 }
             }
-            StatementKind::FunctionDef { name, params, body, .. } => {
-                self.analyze_function(name, params, body, &stmt.span)?
+            StatementKind::FunctionDef {
+                name,
+                params,
+                defaults,
+                body,
+            } => {
+                if self.function.is_some() {
+                    let closure = self.analyze_nested_function(name, params, defaults, body, &stmt.span)?;
+                    let value = self.assign_variable(name, closure, &stmt.span)?;
+                    TypedStatementKind::Assignment {
+                        name: name.clone(),
+                        value,
+                    }
+                } else {
+                    self.analyze_function(name, params, body, &stmt.span)?
+                }
             }
             StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } => {
                 return Err(XeError::new(XeErrorKind::NestedDefinition, Some(stmt.span.clone())));
@@ -1270,7 +1297,7 @@ impl SemanticAnalyzer {
         check_unique_names(params, span)?;
         let param_types = self.functions[name].params.clone();
 
-        let mut vars = HashMap::new();
+        let mut vars = self.local_placeholders(params, body, span);
         for (param, ty) in params.iter().zip(&param_types) {
             vars.insert(param.clone(), SymbolInfo {
                 ty: ty.clone(),
@@ -1290,19 +1317,23 @@ impl SemanticAnalyzer {
             }],
         );
         let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
-        let saved_lambdas = std::mem::take(&mut self.lambdas);
+        let saved_closures = std::mem::take(&mut self.closures);
+        let saved_cells = std::mem::take(&mut self.unit_cells);
         let saved_function = self.function.replace(FunctionState {
             name: name.to_string(),
+            display: crate::error::demangle(name),
             returns: ReturnInfo::default(),
             locals: Vec::new(),
             assigned: Some(params.iter().cloned().collect()),
+            scope_base: 0,
         });
 
         let typed_body = self.analyze_statements(body);
 
         let state = self.function.take().expect("function state is set");
         self.function = saved_function;
-        self.lambdas = saved_lambdas;
+        let cells = sorted(std::mem::replace(&mut self.unit_cells, saved_cells));
+        self.closures = saved_closures;
         self.loop_depth = saved_loop_depth;
         self.scopes = saved_scopes;
         let typed_body = typed_body?;
@@ -1324,8 +1355,105 @@ impl SemanticAnalyzer {
             params: params.iter().cloned().zip(param_types).collect(),
             defaults: self.functions[name].defaults.clone(),
             locals: state.locals,
+            cells,
             body: typed_body,
             return_type,
+        })
+    }
+
+    fn local_placeholders(&self, params: &[String], body: &[Statement], span: &Span) -> HashMap<String, SymbolInfo> {
+        let mut nonlocals = Vec::new();
+        let mut names = Vec::new();
+        collect_local_names(body, &mut names, &mut nonlocals);
+        names
+            .into_iter()
+            .filter(|name| !params.contains(name) && !nonlocals.contains(name) && !self.globals.contains_key(name))
+            .map(|name| {
+                (name, SymbolInfo {
+                    ty: XeType::Unknown,
+                    defined_at: span.clone(),
+                    declared: false,
+                })
+            })
+            .collect()
+    }
+
+    fn analyze_nested_function(
+        &mut self,
+        name: &str,
+        params: &[String],
+        defaults: &[Expression],
+        body: &[Statement],
+        span: &Span,
+    ) -> XeResult<TypedExpression> {
+        check_unique_names(params, span)?;
+        let mut typed_defaults = Vec::with_capacity(defaults.len());
+        for default in defaults {
+            let thunk = Expression {
+                kind: ExpressionKind::Lambda {
+                    params: Vec::new(),
+                    body: Box::new(default.clone()),
+                },
+                span: default.span.clone(),
+            };
+            typed_defaults.push(self.analyze_expression(&thunk)?);
+        }
+
+        let outer = self.function.take().expect("nested functions are inside functions");
+        self.closure_counter += 1;
+        let state_name = format!("{}.{}#{}", outer.name, name, self.closure_counter);
+        let display = format!("{}.{}", outer.display, name);
+        self.outer_functions.push(outer);
+
+        let scope_index = self.scopes.len();
+        let mut vars = self.local_placeholders(params, body, span);
+        for param in params {
+            vars.insert(param.clone(), SymbolInfo {
+                ty: XeType::Unknown,
+                defined_at: span.clone(),
+                declared: true,
+            });
+        }
+        self.scopes.push(Scope {
+            kind: ScopeKind::FunctionLocals,
+            vars,
+        });
+        self.closures.push(ClosureFrame {
+            scope_index,
+            captures: Vec::new(),
+            cells: HashSet::new(),
+        });
+        let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
+        self.function = Some(FunctionState {
+            name: state_name,
+            display: display.clone(),
+            returns: ReturnInfo::default(),
+            locals: Vec::new(),
+            assigned: Some(params.iter().cloned().collect()),
+            scope_base: scope_index,
+        });
+
+        let typed_body = self.analyze_statements(body);
+
+        let state = self.function.take().expect("function state is set");
+        self.function = self.outer_functions.pop();
+        let frame = self.closures.pop().expect("pushed above");
+        self.scopes.truncate(scope_index);
+        self.loop_depth = saved_loop_depth;
+        let typed_body = typed_body?;
+
+        Ok(TypedExpression {
+            kind: TypedExpressionKind::Closure {
+                name: display,
+                params: params.to_vec(),
+                defaults: typed_defaults,
+                captures: frame.captures,
+                locals: state.locals,
+                cells: sorted(frame.cells),
+                body: typed_body,
+            },
+            ty: XeType::Function,
+            span: span.clone(),
         })
     }
 
@@ -1384,6 +1512,53 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn owner_index(&self, index: usize) -> Option<usize> {
+        if self.function.as_ref().is_some_and(|f| f.scope_base <= index) {
+            return Some(self.outer_functions.len());
+        }
+        self.outer_functions.iter().rposition(|f| f.scope_base <= index)
+    }
+
+    fn owner_mut(&mut self, index: usize) -> Option<&mut FunctionState> {
+        let owner = self.owner_index(index)?;
+        if owner == self.outer_functions.len() {
+            self.function.as_mut()
+        } else {
+            self.outer_functions.get_mut(owner)
+        }
+    }
+
+    fn local_key(&mut self, index: usize, name: &str) -> String {
+        match self.owner_mut(index) {
+            Some(function) => format!("{}::{}", function.name, name),
+            None => format!("::{name}"),
+        }
+    }
+
+    fn is_captured(&self, index: usize) -> bool {
+        self.closures.iter().any(|frame| index < frame.scope_index)
+    }
+
+    fn note_capture(&mut self, name: &str, index: usize) {
+        for frame in &mut self.closures {
+            if index < frame.scope_index && !frame.captures.iter().any(|n| n == name) {
+                frame.captures.push(name.to_string());
+            }
+        }
+        match self.closures.iter_mut().rev().find(|frame| frame.scope_index <= index) {
+            Some(frame) => frame.cells.insert(name.to_string()),
+            None => self.unit_cells.insert(name.to_string()),
+        };
+    }
+
+    fn is_visible_variable(&self, name: &str) -> bool {
+        match self.find_variable(name) {
+            Some((VarLocation::Local(index), info)) => info.declared || self.is_captured(index),
+            Some((VarLocation::Global, _)) => true,
+            None => false,
+        }
+    }
+
     fn record_var_type(&mut self, name: &str, ty: &XeType) {
         let key = self.var_key(name);
         self.report.var_types.insert(key, ty.clone());
@@ -1409,20 +1584,22 @@ impl SemanticAnalyzer {
         match location {
             VarLocation::Global => Ok(Some(if info.declared { info.ty } else { XeType::Unknown })),
             VarLocation::Local(index) => {
-                if self.scopes[index].kind == ScopeKind::FunctionLocals
-                    && !self.is_definitely_assigned(name)
-                {
-                    return Err(XeError::new(
-                        XeErrorKind::MaybeUnassigned(name.to_string()),
-                        Some(span.clone()),
-                    ));
-                }
-                for frame in &mut self.lambdas {
-                    if index < frame.scope_index && !frame.captures.iter().any(|(n, _)| n == name) {
-                        frame.captures.push((name.to_string(), info.ty.clone()));
+                if !self.is_captured(index) {
+                    if !info.declared {
+                        return Ok(None);
                     }
+                    if self.scopes[index].kind == ScopeKind::FunctionLocals
+                        && !self.is_definitely_assigned(name)
+                    {
+                        return Err(XeError::new(
+                            XeErrorKind::MaybeUnassigned(name.to_string()),
+                            Some(span.clone()),
+                        ));
+                    }
+                    return Ok(Some(info.ty));
                 }
-                Ok(Some(info.ty))
+                self.note_capture(name, index);
+                Ok(Some(if info.declared { info.ty } else { XeType::Unknown }))
             }
         }
     }
@@ -1456,14 +1633,17 @@ impl SemanticAnalyzer {
                 if checked {
                     let key = match location {
                         VarLocation::Global => format!("::{name}"),
-                        VarLocation::Local(_) => self.var_key(name),
+                        VarLocation::Local(index) => self.local_key(index, name),
                     };
                     self.report.checked_vars.insert(key);
                 }
-                if let VarLocation::Local(index) = location
-                    && self.scopes[index].kind == ScopeKind::FunctionLocals {
+                if let VarLocation::Local(index) = location {
+                    if self.is_captured(index) {
+                        self.note_capture(name, index);
+                    } else if self.scopes[index].kind == ScopeKind::FunctionLocals {
                         self.mark_assigned(name);
                     }
+                }
                 Ok(coerced)
             }
             Some((VarLocation::Global, _)) => {
@@ -1478,7 +1658,24 @@ impl SemanticAnalyzer {
                     .insert(format!("::{name}"), value.ty.clone());
                 Ok(value)
             }
-            Some((VarLocation::Local(_), _)) => unreachable!("locals are always declared"),
+            Some((VarLocation::Local(index), _)) => {
+                if let Some(info) = self.scopes[index].vars.get_mut(name) {
+                    info.ty = value.ty.clone();
+                    info.declared = true;
+                    info.defined_at = span.clone();
+                }
+                let key = self.local_key(index, name);
+                self.report.var_types.insert(key, value.ty.clone());
+                if let Some(owner) = self.owner_mut(index) {
+                    owner.locals.push((name.to_string(), value.ty.clone()));
+                }
+                if self.is_captured(index) {
+                    self.note_capture(name, index);
+                } else {
+                    self.mark_assigned(name);
+                }
+                Ok(value)
+            }
             None => {
                 let value = self.widen_int(value);
                 let info = SymbolInfo {
@@ -1490,7 +1687,8 @@ impl SemanticAnalyzer {
                 match &mut self.function {
                     Some(function) => {
                         function.locals.push((name.to_string(), value.ty.clone()));
-                        self.scopes[0].vars.insert(name.to_string(), info);
+                        let base = function.scope_base;
+                        self.scopes[base].vars.insert(name.to_string(), info);
                         self.mark_assigned(name);
                     }
                     None => {
@@ -1614,7 +1812,7 @@ impl SemanticAnalyzer {
             }
 
             ExpressionKind::FunctionCall { name, args } => {
-                if self.find_variable(name).is_some() {
+                if self.is_visible_variable(name) {
                     let callee = self.analyze_expression(&Expression {
                         kind: ExpressionKind::Identifier(name.clone()),
                         span: span.clone(),
@@ -1714,18 +1912,20 @@ impl SemanticAnalyzer {
                     kind: ScopeKind::Lambda,
                     vars,
                 });
-                self.lambdas.push(LambdaFrame {
+                self.closures.push(ClosureFrame {
                     scope_index: self.scopes.len() - 1,
                     captures: Vec::new(),
+                    cells: HashSet::new(),
                 });
                 let body = self.analyze_expression(body);
-                let frame = self.lambdas.pop().expect("pushed above");
+                let frame = self.closures.pop().expect("pushed above");
                 self.scopes.pop();
                 let body = self.coerce_to_dynamic(body?);
                 (
                     TypedExpressionKind::Lambda {
                         params: params.clone(),
                         captures: frame.captures,
+                        cells: sorted(frame.cells),
                         body: Box::new(body),
                     },
                     XeType::Function,
@@ -2669,7 +2869,8 @@ fn collect_global_names(statements: &[Statement], names: &mut Vec<String>) {
             }
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }
-            | StatementKind::For { body, .. } => collect_global_names(body, names),
+            | StatementKind::For { body, .. }
+            | StatementKind::FunctionDef { body, .. } => collect_global_names(body, names),
             StatementKind::Match { cases, .. } => {
                 for case in cases {
                     collect_global_names(&case.body, names);
@@ -2678,4 +2879,69 @@ fn collect_global_names(statements: &[Statement], names: &mut Vec<String>) {
             _ => {}
         }
     }
+}
+
+fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonlocals: &mut Vec<String>) {
+    fn add(name: &String, names: &mut Vec<String>) {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => add(name, names),
+            StatementKind::Unpack { targets, .. } => {
+                for target in targets {
+                    if let ExpressionKind::Identifier(name) = &target.kind {
+                        add(name, names);
+                    }
+                }
+            }
+            StatementKind::Nonlocal { names: declared } => nonlocals.extend(declared.iter().cloned()),
+            StatementKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_local_names(then_block, names, nonlocals);
+                if let Some(else_block) = else_block {
+                    collect_local_names(else_block, names, nonlocals);
+                }
+            }
+            StatementKind::Try {
+                body,
+                catch_variable,
+                handler,
+                finally,
+            } => {
+                collect_local_names(body, names, nonlocals);
+                if let Some(name) = catch_variable {
+                    add(name, names);
+                }
+                for block in handler.iter().chain(finally.iter()) {
+                    collect_local_names(block, names, nonlocals);
+                }
+            }
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    let mut captured = Vec::new();
+                    case.pattern.capture_names(&mut captured);
+                    for name in &captured {
+                        add(name, names);
+                    }
+                    collect_local_names(&case.body, names, nonlocals);
+                }
+            }
+            StatementKind::While { body, .. }
+            | StatementKind::Repeat { body, .. }
+            | StatementKind::For { body, .. } => collect_local_names(body, names, nonlocals),
+            _ => {}
+        }
+    }
+}
+
+fn sorted(names: HashSet<String>) -> Vec<String> {
+    let mut names: Vec<String> = names.into_iter().collect();
+    names.sort();
+    names
 }

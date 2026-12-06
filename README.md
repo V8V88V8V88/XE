@@ -49,7 +49,7 @@ main()
 ## Key Features
 
 - **Native Performance**: Compiles to native machine code via Rust; no interpreter.
-- **Pythonic Syntax and Semantics**: Indentation-based blocks, Python-style scoping, shared lists and maps, f-strings, comprehensions, unpacking, conditional expressions, default and keyword arguments, `try`/`catch`, `lambda`, slicing and `+=`.
+- **Pythonic Syntax and Semantics**: Indentation-based blocks, Python-style scoping, shared lists and maps, f-strings, comprehensions, unpacking, conditional expressions, default and keyword arguments, `try`/`catch`/`finally`, `lambda` and nested functions with closures, `enum` and `match`, `const`, slicing and `+=`.
 - **Structs with Methods**: Records with default field values and methods; method calls on known structs compile to direct native calls.
 - **Exact Integers**: Whole numbers are 64-bit integers, so `2 ** 53 + 1` is exact and overflow is an error rather than a wrong answer; numbers with a decimal point are 64-bit floats.
 - **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `i64`, `String` and `bool`.
@@ -269,7 +269,8 @@ npm run docs:dev
 - [x] `main()` as the entry point, and `test "name":` blocks
 - [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
 - [x] Top-level code as fast as code in functions
-- [ ] Type annotations, `enum` and `match`
+- [x] `enum` and `match`, `finally`, `const`, nested functions and closures
+- [ ] Type annotations
 - [ ] Native layouts for structs and typed lists
 - [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`
 - [ ] `xe fmt`

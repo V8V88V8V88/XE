@@ -99,17 +99,20 @@ impl Parser {
                 }
                 (self.pos, self.depth) = saved;
             }
-            TokenKind::Global => {
+            TokenKind::Global | TokenKind::Nonlocal => {
+                let is_global = self.check(&TokenKind::Global);
                 self.advance();
                 let mut names = vec![self.expect_identifier()?];
                 while self.match_token(&TokenKind::Comma) {
                     names.push(self.expect_identifier()?);
                 }
                 self.expect_statement_end()?;
-                return Ok(Statement {
-                    kind: StatementKind::Global { names },
-                    span,
-                });
+                let kind = if is_global {
+                    StatementKind::Global { names }
+                } else {
+                    StatementKind::Nonlocal { names }
+                };
+                return Ok(Statement { kind, span });
             }
             _ => {}
         }
@@ -1615,6 +1618,7 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Const => "const",
         TokenKind::Semicolon => ";",
         TokenKind::Global => "global",
+        TokenKind::Nonlocal => "nonlocal",
         TokenKind::None => "none",
         TokenKind::Pass => "pass",
         TokenKind::Try => "try",

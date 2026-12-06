@@ -191,7 +191,7 @@
         },
         {
           "name": "storage.modifier.global.xe",
-          "match": "\\b(global|const)\\b"
+          "match": "\\b(global|const|nonlocal)\\b"
         },
         {
           "name": "storage.type.function.lambda.xe",

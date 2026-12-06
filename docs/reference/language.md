@@ -207,7 +207,8 @@ fun area(width, height):
 - A function without a `return` value returns `none`.
 - `return a, b` returns the list `[a, b]`, which can be unpacked with `x, y = f()`.
 - `fun`, `fn` and `function` are interchangeable.
-- Functions and structs can only be defined at the top level of a module.
+- Structs can only be defined at the top level of a module. Functions can also be defined
+  inside other functions (see [Nested functions and closures](#nested-functions-and-closures)).
 - Functions are values: they can be stored in variables, passed to other functions and
   returned from them.
 
@@ -242,8 +243,39 @@ print(greet(greeting = "Hi", name = "Bob"))
   they are written.
 - Built-in functions and lambdas take positional arguments only.
 
-`lambda params: expression` creates an anonymous function. A lambda can use the
-variables around it; their values are copied when the lambda is created.
+`lambda params: expression` creates an anonymous function. Like nested functions, a
+lambda uses the variables around it by reference (see below).
+
+### Nested functions and closures
+
+A function defined inside another function is a local variable of the outer function.
+It can be called, returned and passed around, and it can call itself:
+
+```xe
+fun make_counter():
+    count = 0
+    fun increment(step = 1):
+        nonlocal count
+        count += step
+        return count
+    return increment
+
+counter = make_counter()
+counter()
+print(counter(10)) # 11
+```
+
+- Nested functions and lambdas use the variables of the enclosing functions by reference:
+  if a variable changes after the function is created, the function sees the new value,
+  and functions created by the same call share the variable.
+- To assign a variable of an enclosing function, declare it with `nonlocal name`.
+  Without `nonlocal`, assigning a name makes it local to the nested function.
+- `for` loop and comprehension variables are fresh in every iteration, so
+  `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2.
+- A default value of a nested function is evaluated in the enclosing function each time
+  it is used.
+- Reading a variable from a closure before the enclosing function has assigned it is a
+  runtime error.
 
 ### Method-call syntax
 
@@ -267,6 +299,8 @@ Scope follows Python:
   names first assigned inside `if`, `while` or `try` blocks.
 - Reading a local before it has been assigned on every path is a compile error.
 - Functions can read module-level variables. To assign one, declare it with `global name`.
+- Nested functions can read the variables of enclosing functions. To assign one, declare
+  it with `nonlocal name`.
 - Names assigned at the top level of a module, including inside blocks, are module-level
   variables. A `for` loop variable belongs to its loop.
 - Local variables, functions and imports can shadow built-in functions.

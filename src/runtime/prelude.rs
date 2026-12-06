@@ -918,7 +918,7 @@ struct XeFunction {
     min_args: usize,
     max_args: Option<usize>,
     params: Vec<&'static str>,
-    defaults: Vec<fn() -> XeValue>,
+    defaults: Vec<Rc<dyn Fn() -> XeValue>>,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
 }
 
@@ -1119,7 +1119,7 @@ fn xe_user_function(
     name: &str,
     params: Vec<&'static str>,
     required: usize,
-    defaults: Vec<fn() -> XeValue>,
+    defaults: Vec<Rc<dyn Fn() -> XeValue>>,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
 ) -> XeValue {
     XeValue::Function(Rc::new(XeFunction {
@@ -1476,6 +1476,27 @@ fn xe_gappend(key: &'static XeGlobal<XeStr>, text: &str) {
 
 fn xe_gset<T: 'static>(key: &'static XeGlobal<T>, value: T) {
     key.with(|cell| *cell.borrow_mut() = Some(value));
+}
+
+type XeCell<T> = Rc<RefCell<Option<T>>>;
+
+fn xe_cell<T>() -> XeCell<T> {
+    Rc::new(RefCell::new(None))
+}
+
+fn xe_cell_of<T>(value: T) -> XeCell<T> {
+    Rc::new(RefCell::new(Some(value)))
+}
+
+fn xe_cget<T: Clone>(cell: &XeCell<T>, name: &str) -> T {
+    match &*cell.borrow() {
+        Some(value) => value.clone(),
+        None => xe_runtime_error(&format!("variable '{}' was used before it was assigned", name)),
+    }
+}
+
+fn xe_cset<T>(cell: &XeCell<T>, value: T) {
+    *cell.borrow_mut() = Some(value);
 }
 
 // ---------------------------------------------------------------------------

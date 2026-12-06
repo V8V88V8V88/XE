@@ -214,9 +214,50 @@ add5 = make_adder(5)
 print(add5(10)) # 15
 ```
 
-A lambda can use variables from around it. Their values are copied when the lambda is created, so later reassignments do not affect it (lists and maps are still shared).
+A lambda can use variables from around it. It uses the variables themselves, not copies of their values, so it sees later changes.
 
-Functions and structs can only be defined at the top level of a module; use a lambda when you need a function inside another one.
+## Nested functions and closures
+
+Functions can be defined inside other functions. A nested function can use the variables of the function around it, even after that function has returned:
+
+```xe
+fun make_greeter(greeting):
+    fun greet(name):
+        return f"{greeting}, {name}!"
+    return greet
+
+hello = make_greeter("Hello")
+print(hello("Ada")) # Hello, Ada!
+```
+
+To change a variable of the enclosing function, declare it with `nonlocal`:
+
+```xe
+fun make_counter():
+    count = 0
+    fun increment():
+        nonlocal count
+        count += 1
+        return count
+    return increment
+
+counter = make_counter()
+counter()
+print(counter()) # 2
+```
+
+Without `nonlocal`, assigning a name inside the nested function creates a new local variable there, just like assigning a module-level name inside a function without `global`.
+
+Each iteration of a `for` loop gets its own loop variable, so closures created in a loop remember the value from their iteration:
+
+```xe
+actions = []
+for i in range(3):
+    actions.append(lambda: i * 10)
+print([action() for action in actions]) # [0, 10, 20]
+```
+
+Structs can only be defined at the top level of a module.
 
 ## Method-call syntax
 

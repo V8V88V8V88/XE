@@ -11,7 +11,8 @@ pub struct CodeGenerator {
     output: String,
     indent_level: usize,
     /// Local variables in scope and their declared types.
-    scopes: Vec<HashMap<String, XeType>>,
+    scopes: Vec<HashMap<String, Local>>,
+    cells: HashSet<String>,
     /// Module-level variables and their storage types.
     globals: HashMap<String, XeType>,
     function_params: HashMap<String, Vec<XeType>>,
@@ -41,6 +42,7 @@ impl CodeGenerator {
             output: String::new(),
             indent_level: 0,
             scopes: Vec::new(),
+            cells: HashSet::new(),
             globals: HashMap::new(),
             function_params: HashMap::new(),
             function_returns: HashMap::new(),
@@ -128,9 +130,10 @@ impl CodeGenerator {
                     params,
                     defaults,
                     locals,
+                    cells,
                     body,
                     return_type,
-                } => self.generate_function(name, params, defaults, locals, body, return_type),
+                } => self.generate_function(name, params, defaults, locals, cells, body, return_type),
                 TypedStatementKind::StructDef {
                     name,
                     fields,
@@ -156,7 +159,13 @@ impl CodeGenerator {
                 default_value(ty)
             ));
         }
-        self.scopes = vec![main_locals.into_iter().collect()];
+        self.cells = program.cells.iter().cloned().collect();
+        self.scopes = vec![
+            main_locals
+                .into_iter()
+                .map(|(name, ty)| (name, Local { ty, cell: false }))
+                .collect(),
+        ];
         for stmt in main_statements {
             self.generate_statement(stmt);
         }
@@ -191,6 +200,7 @@ impl CodeGenerator {
         for (k, default) in defaults.iter().enumerate() {
             let index = required + k;
             let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+            let saved_cells = std::mem::take(&mut self.cells);
             let saved_location = self.current_location;
             self.current_location = self.location_id(&default.span);
             let code = self.expr(default);
@@ -203,25 +213,29 @@ impl CodeGenerator {
                 code
             ));
             self.current_location = saved_location;
+            self.cells = saved_cells;
             self.scopes = saved_scopes;
             values.push(format!(
-                "(|| {}) as fn() -> XeValue",
+                "Rc::new(|| {}) as Rc<dyn Fn() -> XeValue>",
                 convert(&format!("{function}()"), &default.ty, &XeType::Unknown)
             ));
         }
         format!("vec![{}]", values.join(", "))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn generate_function(
         &mut self,
         name: &str,
         params: &[(String, XeType)],
         defaults: &[TypedExpression],
         locals: &[(String, XeType)],
+        cells: &[String],
         body: &[TypedStatement],
         return_type: &XeType,
     ) {
         let default_values = self.generate_defaults(name, params.len(), defaults);
+        let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         let signature = params
             .iter()
             .map(|(p, ty)| format!("mut {}: {}", local_name(p), ty.to_rust_type()))
@@ -238,15 +252,18 @@ impl CodeGenerator {
         // Variables are function-scoped (as in Python), so all of them are declared up
         // front. The defaults are never read: the analyzer rejects reads of variables
         // that might not have been assigned.
-        let mut scope: HashMap<String, XeType> = params.iter().cloned().collect();
+        let mut scope: HashMap<String, Local> = HashMap::new();
+        for (param, ty) in params {
+            if self.cells.contains(param) {
+                let code = self.binding(param, ty, &local_name(param));
+                self.line(&code);
+            }
+            scope.insert(param.clone(), self.local_for(param, ty));
+        }
         for (local, ty) in locals {
-            self.line(&format!(
-                "let mut {}: {} = {};",
-                local_name(local),
-                ty.to_rust_type(),
-                default_value(ty)
-            ));
-            scope.insert(local.clone(), ty.clone());
+            let code = self.declaration(local, ty);
+            self.line(&code);
+            scope.insert(local.clone(), self.local_for(local, ty));
         }
 
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
@@ -268,6 +285,7 @@ impl CodeGenerator {
         self.try_depth = saved_try_depth;
         self.return_type = saved_return;
         self.scopes = saved_scopes;
+        self.cells = saved_cells;
         self.indent_level -= 1;
         self.line("}");
 
@@ -439,6 +457,7 @@ impl CodeGenerator {
             }
             Some(max) => {
                 let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+                let saved_cells = std::mem::take(&mut self.cells);
                 let mut arms = Vec::new();
                 for count in signature.min_args..=max {
                     let mut binds = String::new();
@@ -446,7 +465,10 @@ impl CodeGenerator {
                     for i in 0..count {
                         let name = format!("__xe_arg{i}");
                         binds.push_str(&format!("let {} = __xe_args[{}].clone(); ", local_name(&name), i));
-                        self.scopes[0].insert(name.clone(), XeType::Unknown);
+                        self.scopes[0].insert(name.clone(), Local {
+                            ty: XeType::Unknown,
+                            cell: false,
+                        });
                         let arg = TypedExpression {
                             kind: TypedExpressionKind::Identifier(name),
                             ty: XeType::Unknown,
@@ -472,6 +494,7 @@ impl CodeGenerator {
                     arms.push(format!("{count} => {{ {binds}{code} }}"));
                 }
                 self.scopes = saved_scopes;
+                self.cells = saved_cells;
                 format!(
                     "match __xe_args.len() {{ {}, _ => unreachable!() }}",
                     arms.join(", ")
@@ -794,9 +817,13 @@ impl CodeGenerator {
         if let Some(code) = self.append_code(name, value) {
             return code;
         }
-        if let Some(ty) = self.local_type(name) {
-            let code = self.expr_as(value, &ty);
-            format!("{} = {};", local_name(name), code)
+        if let Some(local) = self.local(name) {
+            let code = self.expr_as(value, &local.ty);
+            if local.cell {
+                format!("xe_cset(&{}, {});", local_name(name), code)
+            } else {
+                format!("{} = {};", local_name(name), code)
+            }
         } else if let Some(ty) = self.globals.get(name).cloned() {
             let code = self.expr_as(value, &ty);
             format!("xe_gset(&{}, {});", global_key(name), code)
@@ -822,7 +849,7 @@ impl CodeGenerator {
             TypedExpressionKind::String(literal) => format!("{literal:?}"),
             _ => self.expr_as(right, &XeType::Text),
         };
-        if self.local_type(name) == Some(XeType::Text) {
+        if self.local(name).is_some_and(|local| local.ty == XeType::Text && !local.cell) {
             return Some(format!(
                 "{{ let __xe_v = {}; {}.push_str(&__xe_v); }}",
                 text,
@@ -909,8 +936,8 @@ impl CodeGenerator {
                 Some(Borrow::Place(format!("*{literal:?}")))
             }
             (TypedExpressionKind::Identifier(name), _) if same_kind(&expr.ty) => {
-                if self.local_type(name).is_some() {
-                    return Some(Borrow::Place(local_name(name)));
+                if let Some(local) = self.local(name) {
+                    return (!local.cell).then(|| Borrow::Place(local_name(name)));
                 }
                 let stored = self.globals.get(name)?;
                 (later_pure && same_kind(stored)).then(|| Borrow::Global {
@@ -958,12 +985,7 @@ impl CodeGenerator {
             }
         };
         let bindings = match variables {
-            [(name, ty)] => format!(
-                "let mut {}: {} = {}; ",
-                local_name(name),
-                ty.to_rust_type(),
-                convert(item, &item_type, ty)
-            ),
+            [(name, ty)] => format!("{} ", self.binding(name, ty, &convert(item, &item_type, ty))),
             _ => {
                 let mut code = format!(
                     "let __xe_parts = xe_unpack({}, {}); ",
@@ -971,12 +993,8 @@ impl CodeGenerator {
                     variables.len()
                 );
                 for (i, (name, ty)) in variables.iter().enumerate() {
-                    code.push_str(&format!(
-                        "let mut {}: {} = {}; ",
-                        local_name(name),
-                        ty.to_rust_type(),
-                        convert(&format!("__xe_parts[{i}].clone()"), &XeType::Unknown, ty)
-                    ));
+                    let value = convert(&format!("__xe_parts[{i}].clone()"), &XeType::Unknown, ty);
+                    code.push_str(&format!("{} ", self.binding(name, ty, &value)));
                 }
                 code
             }
@@ -995,7 +1013,8 @@ impl CodeGenerator {
         let has_variables = !variables.is_empty();
         if has_variables {
             self.line(bindings.trim_end());
-            self.scopes.push(variables.iter().cloned().collect());
+            let scope = self.scope_for(variables);
+            self.scopes.push(scope);
         }
         for s in body {
             self.generate_statement(s);
@@ -1046,7 +1065,13 @@ impl CodeGenerator {
                 ty: XeType::Text,
                 span: Span::new(0, 0),
             };
-            self.scopes.push(HashMap::from([("__xe_message".to_string(), XeType::Text)]));
+            self.scopes.push(HashMap::from([(
+                "__xe_message".to_string(),
+                Local {
+                    ty: XeType::Text,
+                    cell: false,
+                },
+            )]));
             let code = self.assign_code(name, &message);
             self.scopes.pop();
             // `l___xe_message` is the local-name form of the message binding.
@@ -1159,8 +1184,13 @@ impl CodeGenerator {
                 format!("xe_make_map(vec![{entries}])")
             }
             TypedExpressionKind::Identifier(name) => {
-                if self.local_type(name).is_some() {
-                    format!("{}.clone()", local_name(name))
+                if let Some(local) = self.local(name) {
+                    let read = if local.cell {
+                        format!("xe_cget(&{}, {:?})", local_name(name), name)
+                    } else {
+                        format!("{}.clone()", local_name(name))
+                    };
+                    convert(&read, &local.ty, &expr.ty)
                 } else if let Some(ty) = self.globals.get(name).cloned() {
                     let read = format!("xe_gget(&{}, {:?})", global_key(name), display_name(name));
                     convert(&read, &ty, &expr.ty)
@@ -1265,8 +1295,18 @@ impl CodeGenerator {
             TypedExpressionKind::Lambda {
                 params,
                 captures,
+                cells,
                 body,
-            } => self.lambda(params, captures, body),
+            } => self.lambda(params, captures, cells, body),
+            TypedExpressionKind::Closure {
+                name,
+                params,
+                defaults,
+                captures,
+                locals,
+                cells,
+                body,
+            } => self.closure(name, params, defaults, captures, locals, cells, body),
             TypedExpressionKind::Index { object, index } => {
                 let (target, function) = if object.ty == XeType::Text {
                     (XeType::Text, "xe_text_index")
@@ -1362,7 +1402,8 @@ impl CodeGenerator {
                 TypedComprehensionClause::For { variables, iterable } => {
                     let (header, bindings) = self.loop_header(variables, iterable);
                     code.push_str(&format!("{header} {{ {bindings}"));
-                    self.scopes.push(variables.iter().cloned().collect());
+                    let scope = self.scope_for(variables);
+                    self.scopes.push(scope);
                 }
                 TypedComprehensionClause::If(condition) => {
                     let condition = self.expr_as(condition, &XeType::Boolean);
@@ -1391,32 +1432,44 @@ impl CodeGenerator {
         code
     }
 
+    fn capture_environment(&self, params: &[String], captures: &[String]) -> (String, String, HashMap<String, Local>) {
+        let mut copies = String::new();
+        let mut binds = String::new();
+        let mut scope = HashMap::new();
+        for name in captures {
+            if params.contains(name) {
+                continue;
+            }
+            let local = self.local(name).unwrap_or(Local {
+                ty: XeType::Unknown,
+                cell: false,
+            });
+            copies.push_str(&format!("let __xe_c_{} = {}.clone(); ", name, local_name(name)));
+            binds.push_str(&format!("let mut {} = __xe_c_{}.clone(); ", local_name(name), name));
+            scope.insert(name.clone(), local);
+        }
+        (copies, binds, scope)
+    }
+
     fn lambda(
         &mut self,
         params: &[String],
-        captures: &[(String, XeType)],
+        captures: &[String],
+        cells: &[String],
         body: &TypedExpression,
     ) -> String {
-        let copies = captures
-            .iter()
-            .map(|(name, _)| format!("let __xe_c_{} = {}.clone(); ", name, local_name(name)))
-            .collect::<String>();
-
-        let mut scope: HashMap<String, XeType> = captures.iter().cloned().collect();
-        let mut binds = String::new();
+        let (copies, mut binds, mut scope) = self.capture_environment(params, captures);
+        let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         for (i, param) in params.iter().enumerate() {
-            scope.insert(param.clone(), XeType::Unknown);
-            binds.push_str(&format!("let mut {} = __xe_args[{}].clone(); ", local_name(param), i));
-        }
-        for (name, _) in captures {
-            if !params.contains(name) {
-                binds.push_str(&format!("let mut {} = __xe_c_{}.clone(); ", local_name(name), name));
-            }
+            scope.insert(param.clone(), self.local_for(param, &XeType::Unknown));
+            let code = self.binding(param, &XeType::Unknown, &format!("__xe_args[{i}].clone()"));
+            binds.push_str(&format!("{code} "));
         }
 
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
         let body = self.expr_as(body, &XeType::Unknown);
         self.scopes = saved_scopes;
+        self.cells = saved_cells;
 
         format!(
             "{{ {}xe_function(\"<lambda>\", {n}, Some({n}), Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ xe_loc({}); {}{} }})) }}",
@@ -1716,8 +1769,110 @@ impl CodeGenerator {
             }
     }
 
-    fn local_type(&self, name: &str) -> Option<XeType> {
+    #[allow(clippy::too_many_arguments)]
+    fn closure(
+        &mut self,
+        name: &str,
+        params: &[String],
+        defaults: &[TypedExpression],
+        captures: &[String],
+        locals: &[(String, XeType)],
+        cells: &[String],
+        body: &[TypedStatement],
+    ) -> String {
+        let default_values = defaults
+            .iter()
+            .map(|default| {
+                let thunk = self.expr_as(default, &XeType::Unknown);
+                format!(
+                    "{{ let __xe_d = {thunk}; Rc::new(move || xe_call(&__xe_d, Vec::new())) as Rc<dyn Fn() -> XeValue> }}"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (copies, mut header, mut scope) = self.capture_environment(params, captures);
+        let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
+        for (i, param) in params.iter().enumerate() {
+            scope.insert(param.clone(), self.local_for(param, &XeType::Unknown));
+            let code = self.binding(param, &XeType::Unknown, &format!("__xe_args[{i}].clone()"));
+            header.push_str(&format!("{code} "));
+        }
+        for (local, ty) in locals {
+            header.push_str(&format!("{} ", self.declaration(local, ty)));
+            scope.insert(local.clone(), self.local_for(local, ty));
+        }
+
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+        let saved_return = std::mem::replace(&mut self.return_type, XeType::Unknown);
+        let saved_try_depth = std::mem::replace(&mut self.try_depth, 0);
+        let saved_loops = std::mem::take(&mut self.loop_try_depths);
+        let saved_output = std::mem::take(&mut self.output);
+        let saved_indent = std::mem::replace(&mut self.indent_level, 1);
+        for statement in body {
+            self.generate_statement(statement);
+        }
+        self.line("XeValue::None");
+        let body_code = std::mem::replace(&mut self.output, saved_output);
+        self.indent_level = saved_indent;
+        self.loop_try_depths = saved_loops;
+        self.try_depth = saved_try_depth;
+        self.return_type = saved_return;
+        self.scopes = saved_scopes;
+        self.cells = saved_cells;
+
+        let names = params
+            .iter()
+            .map(|param| format!("{param:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{{ {copies}xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}})) }}",
+            params.len() - defaults.len(),
+        )
+    }
+
+    fn local(&self, name: &str) -> Option<Local> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name)).cloned()
+    }
+
+    fn local_for(&self, name: &str, ty: &XeType) -> Local {
+        Local {
+            ty: ty.clone(),
+            cell: self.cells.contains(name),
+        }
+    }
+
+    fn scope_for(&self, variables: &[(String, XeType)]) -> HashMap<String, Local> {
+        variables
+            .iter()
+            .map(|(name, ty)| (name.clone(), self.local_for(name, ty)))
+            .collect()
+    }
+
+    fn binding(&self, name: &str, ty: &XeType, value: &str) -> String {
+        if self.cells.contains(name) {
+            format!(
+                "let {}: XeCell<{}> = xe_cell_of({});",
+                local_name(name),
+                ty.to_rust_type(),
+                value
+            )
+        } else {
+            format!("let mut {}: {} = {};", local_name(name), ty.to_rust_type(), value)
+        }
+    }
+
+    fn declaration(&self, name: &str, ty: &XeType) -> String {
+        if self.cells.contains(name) {
+            format!("let {}: XeCell<{}> = xe_cell();", local_name(name), ty.to_rust_type())
+        } else {
+            format!(
+                "let mut {}: {} = {};",
+                local_name(name),
+                ty.to_rust_type(),
+                default_value(ty)
+            )
+        }
     }
 
     fn line(&mut self, s: &str) {
@@ -1731,6 +1886,12 @@ impl CodeGenerator {
     fn emit(&mut self, s: &str) {
         self.output.push_str(s);
     }
+}
+
+#[derive(Clone)]
+struct Local {
+    ty: XeType,
+    cell: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1773,7 +1934,8 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         | K::Identifier(_)
         | K::FunctionRef(_)
         | K::BuiltinRef(_)
-        | K::Lambda { .. } => false,
+        | K::Lambda { .. }
+        | K::Closure { .. } => false,
         K::List(items) => items.iter().any(has_user_calls),
         K::Map(entries) => entries
             .iter()
@@ -1896,7 +2058,7 @@ fn promoted_globals(program: &TypedProgram) -> HashSet<String> {
             .globals
             .iter()
             .map(|(name, _)| name.clone())
-            .filter(|name| !used_elsewhere.contains(name))
+            .filter(|name| !used_elsewhere.contains(name) && !program.cells.contains(name))
             .collect(),
         assigned: HashSet::new(),
         rejected: HashSet::new(),
@@ -2042,9 +2204,9 @@ impl AssignmentFlow {
                     self.rejected.insert(name.clone());
                 }
             }
-            TypedExpressionKind::Lambda { body, .. } => {
+            TypedExpressionKind::Lambda { .. } | TypedExpressionKind::Closure { .. } => {
                 let mut names = HashSet::new();
-                names_in_expression(body, &mut names);
+                names_in_expression(expression, &mut names);
                 self.rejected.extend(names);
             }
             TypedExpressionKind::Comprehension { kind, clauses } => {
@@ -2183,6 +2345,12 @@ fn pattern_expressions<'a>(pattern: &'a TypedPattern, reads: &mut Vec<&'a TypedE
 
 fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>) {
     match &expression.kind {
+        TypedExpressionKind::Closure { defaults, body, .. } => {
+            for default in defaults {
+                names_in_expression(default, names);
+            }
+            names_in_block(body, names);
+        }
         TypedExpressionKind::Identifier(name) => {
             names.insert(name.clone());
         }
@@ -2253,6 +2421,7 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
             }
         }
         K::Lambda { body, .. } => visit(body),
+        K::Closure { defaults, .. } => defaults.iter().for_each(&mut *visit),
         K::Index { object, index } => {
             visit(object);
             visit(index);

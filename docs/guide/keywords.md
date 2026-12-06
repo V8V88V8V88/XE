@@ -36,6 +36,7 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
 | `none` | Literals | The absence of a value |
 | `return` | Functions | Return a value from a function |
 | `global` | Functions | Let a function assign to a module-level variable |
+| `nonlocal` | Functions | Let a nested function assign to a variable of the function around it |
 | `lambda` | Functions | Create an anonymous function: `lambda x: x * 2` |
 | `import` | Modules | Import an entire module |
 | `from` | Modules | Import specific names from a module |
@@ -61,6 +62,7 @@ Keywords are reserved words that have a special meaning in XE. They cannot be us
       Empty
   ```
 - **`global`**: Inside a function, marks names as module-level variables so assignments update them instead of creating locals. Example: `global count`. See [Functions and Scope](/guide/functions-and-scope).
+- **`nonlocal`**: Inside a nested function, marks names as variables of an enclosing function so assignments update them instead of creating locals. Example: `nonlocal count`. See [Nested functions and closures](/guide/functions-and-scope#nested-functions-and-closures).
 
 ### Control Flow
 

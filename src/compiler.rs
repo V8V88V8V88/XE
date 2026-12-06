@@ -160,7 +160,7 @@ impl ModuleCompiler {
             let program = self.parse_program(&source, &source_name)?;
             validate_import_placement(&program)?;
             for statement in &program.statements {
-                validate_nesting(statement, true)?;
+                validate_nesting(statement, Nesting::TopLevel)?;
             }
 
             let module_id = self.allocate_module_id();
@@ -562,18 +562,7 @@ impl ModuleCompiler {
             unreachable!("rewrite_function_def called on a non-function statement");
         };
 
-        let ctx = FunctionContext::collect(body);
-        for global in &ctx.globals {
-            if params.contains(global) {
-                return Err(XeError::new(
-                    XeErrorKind::InvalidGlobal(format!(
-                        "'{global}' is a parameter of '{name}' and cannot also be declared global"
-                    )),
-                    Some(statement.span.clone()),
-                ));
-            }
-        }
-
+        let ctx = FunctionContext::new(name, params, body, HashSet::new(), 1, &statement.span)?;
         let defaults = self.rewrite_defaults(defaults, resolver)?;
         let mut scopes = vec![HashSet::new(), params.iter().cloned().collect()];
         let rewritten_body = self.rewrite_statement_block(body, resolver, &mut scopes, Some(&ctx))?;
@@ -624,7 +613,8 @@ impl ModuleCompiler {
         scopes: &[HashSet<String>],
         ctx: Option<&FunctionContext>,
     ) -> Result<String, XeError> {
-        if is_in_local_scope(scopes, name) {
+        let base = ctx.map_or(1, |ctx| ctx.scope_base).min(scopes.len());
+        if scopes[base..].iter().any(|scope| scope.contains(name)) {
             return Ok(name.to_string());
         }
         if let Some(ctx) = ctx {
@@ -632,6 +622,12 @@ impl ModuleCompiler {
                 return Ok(self
                     .module_symbol(name, resolver)
                     .unwrap_or_else(|| name.to_string()));
+            }
+            if ctx.nonlocals.contains(name)
+                || ctx.enclosing.contains(name)
+                || is_in_local_scope(&scopes[..base], name)
+            {
+                return Ok(name.to_string());
             }
             if ctx.assigned.contains(name) {
                 // Assigned somewhere in this function, so the name is local everywhere in it.
@@ -773,6 +769,17 @@ impl ModuleCompiler {
             StatementKind::Import { .. } | StatementKind::FromImport { .. } => {
                 statement.kind.clone()
             }
+            StatementKind::Nonlocal { .. } => {
+                if ctx.is_none() {
+                    return Err(XeError::new(
+                        XeErrorKind::InvalidGlobal(
+                            "'nonlocal' can only be used inside a function".to_string(),
+                        ),
+                        Some(statement.span.clone()),
+                    ));
+                }
+                statement.kind.clone()
+            }
             StatementKind::Global { names } => {
                 if ctx.is_none() {
                     return Err(XeError::new(
@@ -886,9 +893,7 @@ impl ModuleCompiler {
                     },
                 }
             }
-            StatementKind::FunctionDef { .. }
-            | StatementKind::StructDef { .. }
-            | StatementKind::EnumDef { .. } => {
+            StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } => {
                 return Err(XeError::new(
                     XeErrorKind::NestedDefinition,
                     Some(statement.span.clone()),
@@ -914,6 +919,30 @@ impl ModuleCompiler {
                 StatementKind::Match {
                     subject,
                     cases: rewritten,
+                }
+            }
+            StatementKind::FunctionDef {
+                name,
+                params,
+                defaults,
+                body,
+            } => {
+                let Some(outer) = ctx else {
+                    return Err(nested_function_error(&statement.span));
+                };
+                let defaults = self.rewrite_expressions(defaults, resolver, scopes, ctx)?;
+                let linked_name = self.resolve_target(name, resolver, scopes, ctx);
+                let mut enclosing = outer.enclosing.clone();
+                enclosing.extend(outer.locals.iter().cloned());
+                let inner = FunctionContext::new(name, params, body, enclosing, scopes.len(), &statement.span)?;
+                scopes.push(params.iter().cloned().collect());
+                let body = self.rewrite_statement_block(body, resolver, scopes, Some(&inner));
+                scopes.truncate(inner.scope_base);
+                StatementKind::FunctionDef {
+                    name: linked_name,
+                    params: params.clone(),
+                    defaults,
+                    body: body?,
                 }
             }
             StatementKind::Return { value } => StatementKind::Return {
@@ -1334,6 +1363,7 @@ fn calls_function(statements: &[Statement], function: &str) -> bool {
         StatementKind::Import { .. }
         | StatementKind::FromImport { .. }
         | StatementKind::Global { .. }
+        | StatementKind::Nonlocal { .. }
         | StatementKind::Break
         | StatementKind::Continue
         | StatementKind::Pass => false,
@@ -1459,63 +1489,91 @@ fn validate_import_placement(program: &Program) -> Result<(), XeError> {
     Ok(())
 }
 
-/// Imports must be at the top level, and functions and structs may not be nested.
-fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeError> {
-    let nested: Vec<&Vec<Statement>> = match &statement.kind {
-        StatementKind::Import { .. } | StatementKind::FromImport { .. } if !is_top_level => {
+#[derive(Clone, Copy, PartialEq)]
+enum Nesting {
+    TopLevel,
+    TopLevelBlock,
+    Function,
+}
+
+fn nested_function_error(span: &Span) -> XeError {
+    XeError::new(
+        XeErrorKind::InvalidOperation(
+            "functions can only be defined at the top level of a module or inside another function"
+                .to_string(),
+        ),
+        Some(span.clone()),
+    )
+}
+
+/// Imports and structs must be at the top level; functions may also be defined inside functions.
+fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeError> {
+    let block_nesting = if nesting == Nesting::TopLevel {
+        Nesting::TopLevelBlock
+    } else {
+        nesting
+    };
+    let (nested, inner): (Vec<&Vec<Statement>>, Nesting) = match &statement.kind {
+        StatementKind::Import { .. } | StatementKind::FromImport { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::ImportNotTopLevel,
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::EnumDef { .. }
-            if !is_top_level =>
-        {
+        StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::NestedDefinition,
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::Test { .. } if !is_top_level => {
+        StatementKind::FunctionDef { .. } if nesting == Nesting::TopLevelBlock => {
+            return Err(nested_function_error(&statement.span));
+        }
+        StatementKind::Test { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::Syntax("test blocks must be at the top level of a file".to_string()),
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::Match { cases, .. } => cases.iter().map(|case| &case.body).collect(),
-        StatementKind::If {
-            then_block,
-            else_block,
-            ..
-        } => std::iter::once(then_block).chain(else_block.as_ref()).collect(),
-        StatementKind::Const { .. } if !is_top_level => {
+        StatementKind::Const { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::Syntax("'const' can only be used at the top level of a module".to_string()),
                 Some(statement.span.clone()),
             ));
         }
+        StatementKind::Match { cases, .. } => (cases.iter().map(|case| &case.body).collect(), block_nesting),
+        StatementKind::If {
+            then_block,
+            else_block,
+            ..
+        } => (
+            std::iter::once(then_block).chain(else_block.as_ref()).collect(),
+            block_nesting,
+        ),
         StatementKind::Try {
             body,
             handler,
             finally,
             ..
-        } => std::iter::once(body).chain(handler.as_ref()).chain(finally.as_ref()).collect(),
+        } => (
+            std::iter::once(body).chain(handler.as_ref()).chain(finally.as_ref()).collect(),
+            block_nesting,
+        ),
         StatementKind::While { body, .. }
         | StatementKind::Repeat { body, .. }
-        | StatementKind::For { body, .. }
-        | StatementKind::FunctionDef { body, .. }
-        | StatementKind::Test { body, .. } => vec![body],
+        | StatementKind::For { body, .. } => (vec![body], block_nesting),
+        StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => (vec![body], Nesting::Function),
         StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
             for method in methods {
-                validate_nesting(method, true)?;
+                validate_nesting(method, Nesting::TopLevel)?;
             }
-            Vec::new()
+            (Vec::new(), nesting)
         }
-        _ => Vec::new(),
+        _ => (Vec::new(), nesting),
     };
     for block in nested {
         for statement in block {
-            validate_nesting(statement, false)?;
+            validate_nesting(statement, inner)?;
         }
     }
     Ok(())
@@ -1568,12 +1626,12 @@ fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports,
     for statement in &program.statements {
         match &statement.kind {
             StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => {
-                declared_globals.extend(collect_global_declarations(body));
+                declared_globals.extend(collect_global_declarations_deep(body));
             }
             StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
                 for method in methods {
                     if let StatementKind::FunctionDef { body, .. } = &method.kind {
-                        declared_globals.extend(collect_global_declarations(body));
+                        declared_globals.extend(collect_global_declarations_deep(body));
                     }
                 }
             }
@@ -1676,13 +1734,24 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
 struct FunctionContext {
     assigned: HashSet<String>,
     globals: HashSet<String>,
+    nonlocals: HashSet<String>,
+    locals: HashSet<String>,
+    enclosing: HashSet<String>,
+    scope_base: usize,
 }
 
 impl FunctionContext {
-    fn collect(body: &[Statement]) -> Self {
+    fn new(
+        name: &str,
+        params: &[String],
+        body: &[Statement],
+        enclosing: HashSet<String>,
+        scope_base: usize,
+        span: &Span,
+    ) -> Result<Self, XeError> {
         let mut assigned = HashSet::new();
         visit_function_body(body, &mut |statement| match &statement.kind {
-            StatementKind::Assignment { name, .. } => {
+            StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => {
                 assigned.insert(name.clone());
             }
             StatementKind::Unpack { targets, .. } => {
@@ -1714,8 +1783,49 @@ impl FunctionContext {
             .into_iter()
             .map(|(name, _)| name)
             .collect();
-        assigned.retain(|name| !globals.contains(name));
-        Self { assigned, globals }
+        for global in &globals {
+            if params.contains(global) {
+                return Err(XeError::new(
+                    XeErrorKind::InvalidGlobal(format!(
+                        "'{global}' is a parameter of '{name}' and cannot also be declared global"
+                    )),
+                    Some(span.clone()),
+                ));
+            }
+        }
+        let mut nonlocals = HashSet::new();
+        for (nonlocal, nonlocal_span) in collect_nonlocal_declarations(body) {
+            let message = if params.contains(&nonlocal) {
+                Some(format!(
+                    "'{nonlocal}' is a parameter of '{name}' and cannot also be declared nonlocal"
+                ))
+            } else if globals.contains(&nonlocal) {
+                Some(format!("'{nonlocal}' cannot be declared both global and nonlocal"))
+            } else if enclosing.is_empty() {
+                Some("'nonlocal' can only be used in a function defined inside another function".to_string())
+            } else if !enclosing.contains(&nonlocal) {
+                Some(format!(
+                    "no variable named '{nonlocal}' in an enclosing function for 'nonlocal'"
+                ))
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                return Err(XeError::new(XeErrorKind::InvalidGlobal(message), Some(nonlocal_span)));
+            }
+            nonlocals.insert(nonlocal);
+        }
+        assigned.retain(|name| !globals.contains(name) && !nonlocals.contains(name));
+        let mut locals = assigned.clone();
+        locals.extend(params.iter().cloned());
+        Ok(Self {
+            assigned,
+            globals,
+            nonlocals,
+            locals,
+            enclosing,
+            scope_base,
+        })
     }
 }
 
@@ -1756,6 +1866,34 @@ fn visit_function_body(statements: &[Statement], visit: &mut dyn FnMut(&Statemen
             _ => {}
         }
     }
+}
+
+fn collect_nonlocal_declarations(statements: &[Statement]) -> Vec<(String, Span)> {
+    let mut nonlocals = Vec::new();
+    visit_function_body(statements, &mut |statement| {
+        if let StatementKind::Nonlocal { names } = &statement.kind {
+            for name in names {
+                nonlocals.push((name.clone(), statement.span.clone()));
+            }
+        }
+    });
+    nonlocals
+}
+
+fn collect_global_declarations_deep(statements: &[Statement]) -> Vec<(String, Span)> {
+    let mut globals = Vec::new();
+    visit_function_body(statements, &mut |statement| match &statement.kind {
+        StatementKind::Global { names } => {
+            for name in names {
+                globals.push((name.clone(), statement.span.clone()));
+            }
+        }
+        StatementKind::FunctionDef { body, .. } => {
+            globals.extend(collect_global_declarations_deep(body));
+        }
+        _ => {}
+    });
+    globals
 }
 
 fn collect_global_declarations(statements: &[Statement]) -> Vec<(String, Span)> {

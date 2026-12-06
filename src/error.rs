@@ -190,7 +190,7 @@ impl XeError {
                 "variable '{name}' might not be assigned yet; assign it on every path before using it"
             ),
             XeErrorKind::NestedDefinition => {
-                "functions and structs can only be defined at the top level of a module; use 'lambda' for inline functions".to_string()
+                "structs can only be defined at the top level of a module".to_string()
             }
             XeErrorKind::InvalidOperation(msg) => msg.clone(),
             XeErrorKind::IoError(msg) => format!("I/O error: {msg}"),
