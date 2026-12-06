@@ -583,14 +583,14 @@ pub enum TypedStatementKind {
     },
     IndexAssignment {
         object: TypedExpression,
-        index: TypedExpression,
-        value: TypedExpression,
+        index: Box<TypedExpression>,
+        value: Box<TypedExpression>,
         op: Option<BinaryOperator>,
     },
     FieldAssignment {
         object: TypedExpression,
         field: String,
-        value: TypedExpression,
+        value: Box<TypedExpression>,
         op: Option<BinaryOperator>,
     },
     Try {

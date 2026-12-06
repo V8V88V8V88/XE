@@ -1174,8 +1174,8 @@ impl SemanticAnalyzer {
         }
         Ok(TypedStatementKind::IndexAssignment {
             object: typed_object,
-            index: self.coerce_to_dynamic(typed_index),
-            value: self.coerce_to_dynamic(typed_value),
+            index: Box::new(self.coerce_to_dynamic(typed_index)),
+            value: Box::new(self.coerce_to_dynamic(typed_value)),
             op,
         })
     }
@@ -1193,7 +1193,7 @@ impl SemanticAnalyzer {
         Ok(TypedStatementKind::FieldAssignment {
             object: typed_object,
             field: field.to_string(),
-            value: self.coerce_to_dynamic(typed_value),
+            value: Box::new(self.coerce_to_dynamic(typed_value)),
             op,
         })
     }
