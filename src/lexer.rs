@@ -238,11 +238,15 @@ impl Lexer {
 
         // String literals
         if c == '"' {
+            if self.peek_next() == '"' && self.peek_at(2) == '"' {
+                return self.scan_triple_string();
+            }
             return self.scan_string();
         }
 
         if (c == 'f' || c == 'F') && self.peek_next() == '"' {
-            return self.scan_fstring();
+            let triple = self.peek_at(2) == '"' && self.peek_at(3) == '"';
+            return self.scan_fstring(triple);
         }
 
         // Numbers
@@ -335,6 +339,63 @@ impl Lexer {
         Ok(self.make_token(TokenKind::String(value), start_line, start_column))
     }
 
+    fn at_triple_quote(&self) -> bool {
+        self.peek() == '"' && self.peek_next() == '"' && self.peek_at(2) == '"'
+    }
+
+    fn advance_line_break(&mut self) {
+        if self.peek() == '\r' && self.peek_next() == '\n' {
+            self.advance();
+        }
+        self.advance();
+        self.line += 1;
+        self.column = 1;
+    }
+
+    fn scan_triple_string(&mut self) -> XeResult<Token> {
+        let start_line = self.line;
+        let start_column = self.column;
+        self.advance();
+        self.advance();
+        self.advance();
+
+        let mut value = String::new();
+        loop {
+            if self.is_at_end() {
+                return Err(XeError::new(
+                    XeErrorKind::UnterminatedString,
+                    Some(self.make_span(start_line, start_column)),
+                ));
+            }
+            if self.at_triple_quote() {
+                self.advance();
+                self.advance();
+                self.advance();
+                break;
+            }
+            match self.peek() {
+                '\n' | '\r' => {
+                    value.push('\n');
+                    self.advance_line_break();
+                }
+                '\\' if matches!(self.peek_next(), '\n' | '\r') => {
+                    self.advance();
+                    self.advance_line_break();
+                }
+                '\\' => {
+                    self.scan_escape(&mut value, start_line, start_column)?;
+                    self.advance();
+                }
+                c => {
+                    value.push(c);
+                    self.advance();
+                }
+            }
+        }
+
+        Ok(self.make_token(TokenKind::String(value), start_line, start_column))
+    }
+
     fn scan_escape(&mut self, value: &mut String, start_line: usize, start_column: usize) -> XeResult<()> {
         self.advance();
         if self.is_at_end() || self.peek() == '\n' || self.peek() == '\r' {
@@ -387,11 +448,15 @@ impl Lexer {
         char::from_u32(code).ok_or_else(|| invalid(format!("'\\u{hex}' is not a valid character")))
     }
 
-    fn scan_fstring(&mut self) -> XeResult<Token> {
+    fn scan_fstring(&mut self, triple: bool) -> XeResult<Token> {
         let start_line = self.line;
         let start_column = self.column;
         self.advance();
         self.advance();
+        if triple {
+            self.advance();
+            self.advance();
+        }
 
         let unterminated = |lexer: &Self| {
             XeError::new(
@@ -403,13 +468,27 @@ impl Lexer {
         let mut parts = Vec::new();
         let mut literal = String::new();
         loop {
-            if self.is_at_end() || self.peek() == '\n' || self.peek() == '\r' {
+            if self.is_at_end() || (!triple && matches!(self.peek(), '\n' | '\r')) {
                 return Err(unterminated(self));
             }
+            if triple && self.at_triple_quote() {
+                self.advance();
+                self.advance();
+                self.advance();
+                break;
+            }
             match self.peek() {
-                '"' => {
+                '"' if !triple => {
                     self.advance();
                     break;
+                }
+                '\n' | '\r' => {
+                    literal.push('\n');
+                    self.advance_line_break();
+                }
+                '\\' if triple && matches!(self.peek_next(), '\n' | '\r') => {
+                    self.advance();
+                    self.advance_line_break();
                 }
                 '\\' => {
                     self.scan_escape(&mut literal, start_line, start_column)?;
@@ -441,7 +520,7 @@ impl Lexer {
                     self.advance();
                     let line = self.line;
                     let column = self.column;
-                    let (source, spec) = self.scan_fstring_expression(start_line, start_column)?;
+                    let (source, spec) = self.scan_fstring_expression(start_line, start_column, triple)?;
                     if source.trim().is_empty() {
                         return Err(XeError::new(
                             XeErrorKind::Syntax("empty expression in f-string".to_string()),
@@ -467,10 +546,17 @@ impl Lexer {
         &mut self,
         start_line: usize,
         start_column: usize,
+        triple: bool,
     ) -> XeResult<(String, Option<String>)> {
         let mut source = String::new();
         let mut depth = 0usize;
         loop {
+            if triple && matches!(self.peek(), '\n' | '\r') {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax("an expression in an f-string must be on one line".to_string()),
+                    Some(self.make_span(self.line, self.column)),
+                ));
+            }
             if self.is_at_end() || self.peek() == '\n' || self.peek() == '\r' {
                 return Err(XeError::new(
                     XeErrorKind::UnterminatedString,
@@ -815,6 +901,10 @@ impl Lexer {
 
     fn peek_next(&self) -> char {
         self.source.get(self.pos + 1).copied().unwrap_or('\0')
+    }
+
+    fn peek_at(&self, offset: usize) -> char {
+        self.source.get(self.pos + offset).copied().unwrap_or('\0')
     }
 
     fn advance(&mut self) {

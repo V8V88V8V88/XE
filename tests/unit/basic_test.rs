@@ -2971,6 +2971,30 @@ print(f(3, 5))
 }
 
 #[test]
+fn test_multiline_strings() {
+    let source = "text = \"\"\"first line\n  second \"quoted\" and \"\"two\"\"\nthird\\tend\\\n joined\"\"\"\nprint(text)\nprint(length(\"\"\"a\nb\"\"\"), \"\"\"\"\"\" == \"\")\nif true:\n    s = \"\"\"\nnot indented\n    still inside\"\"\"\n    print(s)\nprint(\"after\")\nname = \"XE\"\nprint(f\"\"\"Hi {name}\ntotal {1 + 2} {{x}} \"q\" \"\"\")\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "first line\n  second \"quoted\" and \"\"two\"\"\nthird\tend joined\n3 true\n\nnot indented\n    still inside\nafter\nHi XE\ntotal 3 {x} \"q\" \n"
+    );
+}
+
+#[test]
+fn test_multiline_string_errors_and_lines() {
+    let err = run_xe("x = 1\ns = \"\"\"never closed\nprint(1)\n").unwrap_err();
+    assert!(err.contains("line 2, column 5: unterminated string"), "{err}");
+
+    let err = run_xe("s = \"\"\"a\nb\nc\"\"\"\nprint(undefined_name)\n").unwrap_err();
+    assert!(err.contains("line 4, column 7: undefined variable 'undefined_name'"), "{err}");
+
+    let err = run_xe("s = \"\"\"a\nb\"\"\"\nprint(1 / 0)\n").unwrap_err();
+    assert!(err.contains("at line 3: division by zero"), "{err}");
+
+    let err = run_xe("x = f\"\"\"a {1 +\n2} b\"\"\"\n").unwrap_err();
+    assert!(err.contains("must be on one line"), "{err}");
+}
+
+#[test]
 fn test_top_level_variables_keep_their_meaning() {
     let source = r#"
 count = 0

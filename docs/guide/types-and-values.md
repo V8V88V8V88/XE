@@ -90,6 +90,14 @@ print(f"{name} scored {score + 1} points")
 
 Use <code v-pre>{{</code> and <code v-pre>}}</code> for literal braces.
 
+Three quotes make text that spans several lines:
+
+```xe
+poem = """Roses are red,
+violets are blue."""
+print(poem)
+```
+
 `*` repeats text: `"ab" * 3` is `"ababab"`.
 
 Text functions: `upper`, `lower`, `trim`, `replace(text, old, new)`, `split(text)`, `split(text, separator)`, `join(list, separator)`, `starts_with`, `ends_with`, `find(text, part)`. Text cannot be changed in place; these return new text.

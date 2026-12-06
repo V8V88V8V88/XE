@@ -5,6 +5,8 @@
   "fileTypes": ["xe"],
   "patterns": [
     { "include": "#comment" },
+    { "include": "#triple-fstring" },
+    { "include": "#triple-string" },
     { "include": "#fstring" },
     { "include": "#string" },
     { "include": "#number" },
@@ -25,6 +27,72 @@
       "captures": {
         "1": { "name": "punctuation.definition.comment.xe" }
       }
+    },
+    "triple-fstring": {
+      "name": "string.quoted.triple.interpolated.xe",
+      "begin": "([fF])(\"\"\")",
+      "end": "\"\"\"",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.string.xe"
+        },
+        "2": {
+          "name": "punctuation.definition.string.begin.xe"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xe"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.xe",
+          "match": "\\\\.|\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.embedded.interpolation.xe",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.xe"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.xe"
+            }
+          },
+          "contentName": "source.xe",
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
+    "triple-string": {
+      "name": "string.quoted.triple.xe",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.xe"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xe"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.xe",
+          "match": "\\\\."
+        }
+      ]
     },
     "fstring": {
       "name": "string.quoted.double.interpolated.xe",

@@ -137,6 +137,17 @@ print(f"{price:,.2f} | {42:>6} | {0.25:.0%} | {255:#x}")   # 1,234.50 |     42 |
 
 The specification is literal text; `{x:{width}}` is not supported.
 
+Three quotes start text that can span lines. Line breaks are kept, `"` needs no escape,
+and a `\` at the end of a line joins it to the next one:
+
+```xe
+message = """Dear Ada,
+  thanks for the "great" talk.
+Regards"""
+```
+
+f-strings can be triple-quoted too (`f"""..."""`); each expression in `{}` must be on one line.
+
 ## Indexing and slicing
 
 ```xe
