@@ -6,8 +6,8 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 - [x] Add a real 64-bit integer type. All numbers are `f64` now, so numbers above 2^53 lose precision without any error. `print(2 ** 53 + 1)` prints `9007199254740992` instead of `9007199254740993`. Rust has `i64`/`u64`, and Go has `int64`.
   - It is also slow: `%` and `//` on `f64` make `total += i % 7` 25 times slower than Rust (0.50 s vs 0.02 s for 30 million loops), while `total += i * 2` runs as fast as Rust.
-- [ ] Make `==` and map keys agree for floats (integers now agree: `m[3]` and `m[3.0]` are one key). `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
-- [ ] Stop `==` from calling different large floats equal (integers now compare exactly). `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
+- [x] Make `==` and map keys agree for floats (integers now agree: `m[3]` and `m[3.0]` are one key). `0.1 + 0.2 == 0.3` is `true`, but `has_key({0.3: 1}, 0.1 + 0.2)` is `false`, and a map can hold both as separate keys.
+- [x] Stop `==` from calling different large floats equal (integers now compare exactly). `1000000000000000.0 == 1000000000000000.1` is `true`; Rust, Go and Python say `false`.
 - [x] Number literals: `1e5`, `1e-9`, `0x1F`, `0b101` and `1_000_000` are syntax errors. Rust and Go accept all of them.
 - [ ] Math functions (`gcd` and `lcm` are done): `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`.
 
@@ -38,7 +38,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 - [x] Make `s[i]` fast. Each `s[i]` scans the whole text, so looping over a 200,000-character text by index takes 0.58 s, against 0.02 s in Python, and 5.2 s when the text has one non-ASCII character. `length(s)` also counts every character each time.
 - [x] `max("abc")` returns `"abc"`; Python returns `"c"`.
 - [ ] `regex_find_all(pattern, text)` with the arguments swapped returns `[]` without an error. The order is the reverse of Python's `re.findall`.
-- [ ] Hashing and encoding: `md5`, `sha256`, `base64`. Some AoC puzzles need `md5`. Python has `hashlib`, and Go has `crypto/md5`.
+- [x] Hashing and encoding: `md5`, `sha256`, `base64`. Some AoC puzzles need `md5`. Python has `hashlib`, and Go has `crypto/md5`.
 
 ## Speed
 
@@ -51,7 +51,7 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 ## Tooling
 
-- [ ] `assert`, and an `xe test` command, like `go test` and `cargo test`.
+- [x] `assert`, and an `xe test` command, like `go test` and `cargo test`.
 - [ ] `xe fmt`, like `gofmt` and `rustfmt`.
 - [ ] A package manager, like `cargo` and `go mod`.
 - [ ] Threads or goroutines. The runtime is built on `Rc` and `thread_local`, so adding them later needs a redesign. Decide early.
@@ -65,9 +65,22 @@ Gaps found while solving Advent of Code 2026 in XE (v0.3.0). The goal is simple,
 
 These overlap with items above; the review ranked them by how much they protect users from silent mistakes.
 
-- [ ] Floats: fix `==` and map keys first (see Numbers). Silent wrong answers are worse than errors.
+- [x] Floats: fix `==` and map keys first (see Numbers). Silent wrong answers are worse than errors.
 - [ ] Type annotations (see Types), so mistakes are caught before the program runs.
-- [ ] `sha256`, `sha384` and `base64` (see Text). Without them people call `shell("sha256sum ...")`, which invites command injection.
-- [ ] A secure random builtin, such as `secure_random()` and `random_bytes(n)`, read from the operating system. `random()` stays a fast generator that is not for passwords or tokens.
+- [x] `sha256`, `sha384` and `base64` (see Text). Without them people call `shell("sha256sum ...")`, which invites command injection.
+- [x] A secure random builtin, such as `secure_random()` and `random_bytes(n)`, read from the operating system. `random()` stays a fast generator that is not for passwords or tokens.
 - [ ] Decide the concurrency model before the runtime grows further (see Tooling): `Rc` and `thread_local` rule out threads without a redesign.
-- [ ] `assert` and `xe test` (see Tooling), so security fixes get regression tests.
+- [x] `assert` and `xe test` (see Tooling), so security fixes get regression tests.
+
+## Entry point and tests (planned for v0.3.3)
+
+Today importing a module runs its top-level code, so a test that imports `day6.xe` also reads `input.txt` and prints the answers. The workaround is a separate `_lib.xe` file. These two features let a solution, its library code and its tests live in one file, as in Go, Rust and Zig.
+
+- [ ] `fun main()` as the entry point. `xe run file.xe` calls `main()` after the file's top-level code; importing the file never calls it.
+  - A file that already calls `main()` at the top level, like the README example, must not run it twice: skip the automatic call when the file calls `main()` itself.
+  - Top-level code still runs on import, because constants such as `pins = {...}` live there. Keep side effects such as `print` and `read_file` in `main()`. Restricting the top level to declarations, as Go does, would break existing scripts.
+  - Code inside `main()` is function code, so it gets the fast path. Top-level variables and scripts without `main()` stay slow until the top-level speed item under Speed is fixed.
+- [ ] Inline test blocks: `test "name":` followed by an indented block, like Zig's `test "name" {}` and Rust's `#[test]`.
+  - `test` is a keyword only when a text literal follows it, so variables and functions named `test` keep working.
+  - `xe test` runs each block on its own and reports each by name, so one failing block does not hide the others. Blocks in imported modules do not run.
+  - `xe run` and `xe compile` leave test blocks out of the binary.
