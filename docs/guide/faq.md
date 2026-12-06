@@ -1,25 +1,29 @@
 # FAQ
 
-## What exactly is XE?
+## What is XE?
 
-XE is a small programming language designed for learning and rapid prototyping. It features an indentation-based syntax similar to Python but compiles directly into native Rust source code, which is then built into a standalone executable.
+XE is a programming language with Python-like, indentation-based syntax that compiles to native executables. The compiler translates XE into Rust and builds it with `rustc`, so a program runs as a standalone binary, with no interpreter or virtual machine.
 
-## Why compile to Rust instead of using an interpreter?
+## Why compile to Rust?
 
-Compiling to Rust allows XE to leverage one of the world's most powerful compiler backends (LLVM through rustc). This provides massive performance benefits, exhaustive static analysis, and tiny, standalone binaries without requiring a heavy virtual machine or runtime environment.
+`rustc` and LLVM give XE a mature optimizer and native code for every platform Rust supports, without writing a code generator for each one. XE's own compiler parses the program, resolves names across modules and infers types. Where it can infer a type, a value compiles to a plain Rust integer, float, boolean or string. Values whose type can change are stored dynamically and checked while the program runs. See [Types and performance](/reference/language#types-and-performance).
 
-## Do I need Rust installed to use XE?
+## How fast is XE?
 
-Yes, XE requires the Rust toolchain (specifically rustc) to build your programs into binaries. However, the XE compiler itself handles the heavy lifting of code generation and binary invocation automatically.
+Code whose types XE can infer, such as arithmetic in functions, becomes plain Rust: a recursive `fib(32)` runs about 18 times faster than in CPython. Lists, maps and structs are stored as dynamic values, so code built on them runs only somewhat faster than Python today. Giving them native layouts is on the roadmap.
+
+## Do I need Rust installed?
+
+Yes, to build programs. `xe run` and `xe compile -o` call `rustc`, and XE offers to install it with rustup the first time. The programs XE builds do not need Rust or XE to run.
 
 ## Is XE memory safe?
 
-Because XE code is transpiled into high-level Rust code that follows Rust's ownership and safety rules, the resulting binaries benefit from the memory safety guarantees of the Rust language backend.
+XE has no pointers and no manual memory management, and the code it generates is safe Rust. The only exception is one call to the Windows system random number generator. An index out of range, an integer overflow or a division by zero stops the program with an error that names the line, instead of corrupting memory or giving a wrong answer.
 
 ## How does the module system work?
 
-XE uses a naming-mangled module system. When you import a module, the compiler assigns it a unique ID and renames its internal symbols to prevent conflicts, allowing for complex multi-file projects without namespace pollution.
+Each `.xe` file is a module. `import geometry` makes its functions and variables available as `geometry.name`, and `from geometry import area` imports single names. The compiler links every module into one binary and gives each module its own names, so two modules can use the same name without a clash. See [Modules and imports](/reference/language#modules-and-imports).
 
-## Is this ready for production use?
+## Is XE ready for production?
 
-XE is currently in the "Pre-Alpha" stage. It is an excellent platform for learning about compiler design and language theory, but it is not yet intended for mission-critical production systems.
+Not yet. XE is pre-alpha: the language can change between releases, and there are no type annotations, packages or concurrency yet. It works well today for scripts, small command-line tools and puzzle solutions such as Advent of Code. See [Project Status](/reference/status).
