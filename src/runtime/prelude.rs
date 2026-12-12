@@ -2453,6 +2453,20 @@ fn xe_builtin_get(target: &XeValue, key: &XeValue, default: Option<&XeValue>) ->
     }
 }
 
+fn xe_builtin_setdefault(target: &XeValue, key: &XeValue, default: &XeValue) -> XeValue {
+    match target {
+        XeValue::Map(map) => {
+            let key = XeKey::from_value(key);
+            if let Some(value) = map.borrow().get(&key) {
+                return value.clone();
+            }
+            map.borrow_mut().insert(key, default.clone());
+            default.clone()
+        }
+        other => xe_runtime_error(&format!("setdefault() expected a map, got {}", other.type_name())),
+    }
+}
+
 fn xe_builtin_any(items: &XeValue) -> bool {
     match items {
         XeValue::List(items) => items.borrow().iter().any(xe_truthy),
@@ -2513,14 +2527,16 @@ fn xe_builtin_lcm(args: Vec<XeValue>) -> XeNum {
     XeNum::Int(result)
 }
 
-fn xe_builtin_sum(list: &XeValue) -> XeNum {
-    list.list("sum()")
-        .borrow()
-        .iter()
-        .fold(XeNum::Int(0), |total, item| match item {
-            XeValue::Number(n) => total + *n,
-            other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
-        })
+fn xe_builtin_sum(items: &XeValue) -> XeNum {
+    let add = |total: XeNum, item: &XeValue| match item {
+        XeValue::Number(n) => total + *n,
+        other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
+    };
+    match items {
+        XeValue::List(list) => list.borrow().iter().fold(XeNum::Int(0), add),
+        XeValue::Set(_) => xe_iter(items).iter().fold(XeNum::Int(0), add),
+        other => xe_runtime_error(&format!("sum() expected a list or a set, got {}", other.type_name())),
+    }
 }
 
 /// Sorts a list in place and returns it; the items must be all numbers, all text or all lists.

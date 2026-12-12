@@ -261,6 +261,10 @@ pub enum ExpressionKind {
         op: UnaryOperator,
         operand: Box<Expression>,
     },
+    Comparison {
+        first: Box<Expression>,
+        rest: Vec<(BinaryOperator, Expression)>,
+    },
 
     /// Call of a named function or of a variable holding a function: `name(args)`.
     FunctionCall {
@@ -482,6 +486,13 @@ impl BinaryOperator {
             | BinaryOperator::Modulo => 6,
             BinaryOperator::Power => 8,
         }
+    }
+
+    pub fn is_ordering(&self) -> bool {
+        matches!(
+            self,
+            BinaryOperator::Less | BinaryOperator::Greater | BinaryOperator::LessEqual | BinaryOperator::GreaterEqual
+        )
     }
 
     pub fn is_right_associative(&self) -> bool {
@@ -722,6 +733,11 @@ pub enum TypedExpressionKind {
     // Coercion nodes (The "Wrap/Unwrap" nodes)
     Wrap(Box<TypedExpression>),           // Native -> XeValue (Dynamic)
     Unwrap(Box<TypedExpression>, XeType), // Any type -> the given type (runtime-checked)
+    Bind {
+        name: String,
+        value: Box<TypedExpression>,
+        body: Box<TypedExpression>,
+    },
 }
 
 #[derive(Debug, Clone)]

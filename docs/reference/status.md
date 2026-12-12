@@ -31,6 +31,10 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Enums**: `enum Shape:` with plain variants (`Color.Red`) and variants with fields (`Shape.Circle(radius)`), methods and keyword construction. Plain variants can be map keys and set items.
 *   **Pattern Matching**: `match` / `case` with literal, capture, wildcard, dotted-value, enum variant, struct and list patterns (`[first, *rest]`), alternatives (`1 | 2`) and `if` guards. `match`, `case` and `enum` stay ordinary names everywhere else.
 *   **List Built-ins**: `list(items)` makes a list from a list, set, text or map, and `index_of(list, item)` returns the position of an item, or -1.
+*   **Chained Comparisons**: `0 <= r < n` checks both bounds, evaluating `r` once and stopping at the first comparison that is false. `<`, `>`, `<=` and `>=` chain; `==`, `!=`, `in` and `not in` do not.
+*   **Math Built-ins**: `pow(a, b, mod)`, `divmod`, `isqrt`, `hex`, `oct`, `bin`, `log`, `exp`, `sin`, `cos` and the constant `pi`. Programs that already use these names for their own variables, functions, parameters or fields keep working.
+*   **Map and Set Built-ins**: `setdefault(map, key, default)`, and `sum()` of a set.
+*   **Regex Argument Order**: A regex call whose first argument is a literal that is clearly a pattern (with `\\d`, `\\w`, `\\s`, `(?i)`, `.*`, `[a-z]+` and the like), as in `regex_find_all("\\d+", line)`, is now a compile error that shows the right order.
 
 ## New in v0.3.2
 

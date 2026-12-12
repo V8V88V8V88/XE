@@ -1159,6 +1159,13 @@ impl ModuleCompiler {
                 op: *op,
                 operand: Box::new(rewrite(operand)?),
             },
+            ExpressionKind::Comparison { first, rest } => ExpressionKind::Comparison {
+                first: Box::new(rewrite(first)?),
+                rest: rest
+                    .iter()
+                    .map(|(op, operand)| Ok((*op, rewrite(operand)?)))
+                    .collect::<Result<_, XeError>>()?,
+            },
             ExpressionKind::FunctionCall { name, args } => ExpressionKind::FunctionCall {
                 name: self.resolve_read(name, span, resolver, scopes, ctx)?,
                 args: self.rewrite_expressions(args, resolver, scopes, ctx)?,
@@ -1426,6 +1433,9 @@ fn expression_calls(expression: &Expression, function: &str) -> bool {
             expression_calls(left, function) || expression_calls(right, function)
         }
         ExpressionKind::UnaryOp { operand, .. } => expression_calls(operand, function),
+        ExpressionKind::Comparison { first, rest } => {
+            expression_calls(first, function) || rest.iter().any(|(_, operand)| expression_calls(operand, function))
+        }
         ExpressionKind::FunctionCall { name, args } => name == function || any(args),
         ExpressionKind::MethodCall { object, args, .. } => expression_calls(object, function) || any(args),
         ExpressionKind::Call { callee, args } => expression_calls(callee, function) || any(args),

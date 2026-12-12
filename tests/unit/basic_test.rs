@@ -4009,3 +4009,117 @@ fn test_nested_function_errors() {
         assert!(err.contains(expected), "{source}: {err}");
     }
 }
+
+#[test]
+fn test_chained_comparisons() {
+    let source = r#"
+calls = []
+fun f(x):
+    append(calls, x)
+    return x
+print(0 <= 1 < 3, 0 < 0 < 3, 5 > 3 >= 3 > 1, "a" < "b" < "c", 1 < 2.5 < 3)
+print(f(1) < f(2) < f(3), calls)
+calls = []
+print(f(5) < f(2) < f(9), calls)
+fun inside(r, c, h, w):
+    return 0 <= r < h and 0 <= c < w
+print(inside(1, 1, 3, 3), inside(3, 0, 3, 3))
+check = lambda x: 0 < x < 10
+print(check(5), check(10), [x for x in range(10) if 2 < x <= 5])
+fun counter():
+    n = 0
+    fun step():
+        nonlocal n
+        n += 1
+        return 0 < n <= 2
+    return step
+s = counter()
+print(s(), s(), s())
+print(1 < 2 == true, (1 < 2) == true)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "true false true true true\ntrue [1, 2, 3]\nfalse [5, 2]\ntrue false\ntrue false [3, 4, 5]\ntrue true false\ntrue true\n"
+    );
+    let err = run_xe("print((1 < 2) < 3)").unwrap_err();
+    assert!(err.contains("operator '<' is not defined for boolean and number"), "{err}");
+    let err = run_xe("print(1 < \"a\" < 3)").unwrap_err();
+    assert!(err.contains("operator '<' is not defined for number and text"), "{err}");
+}
+
+#[test]
+fn test_math_functions() {
+    let source = r#"
+print(pow(2, 10), pow(2, 10, 1000), pow(3, 200, 1000000007), pow(-2, 3, 5), pow(2, 3, -5), pow(5, 0, 1), pow(2, 0.5))
+print(divmod(7, 2), divmod(-7, 2), divmod(7, -2), divmod(7.5, 2))
+print(isqrt(17), isqrt(0), isqrt(9223372036854775807), isqrt(4503599761588224))
+print(hex(255), hex(-255), bin(5), oct(8), hex(0), hex(-9223372036854775807 - 1))
+print(log(1), log(8, 2), log(1000, 10), exp(0), sin(0), cos(0), round(sin(pi / 2), 6), pi)
+to_hex = hex
+print(to_hex(16), [isqrt(x) for x in [1, 4, 10]])
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1024 24 136318165 2 -2 0 1.4142135623730951\n[3, 1] [-4, 1] [-4, -1] [3, 1.5]\n4 0 3037000499 67108864\n0xff -0xff 0b101 0o10 0x0 -0x8000000000000000\n0 3 3 1 0 1 1 3.141592653589793\n0x10 [1, 2, 3]\n"
+    );
+    let cases = [
+        ("print(pow(2, 3, 0))", "pow() modulus must not be zero"),
+        ("print(pow(2, -1, 5))", "pow() exponent must not be negative"),
+        ("print(isqrt(-1))", "isqrt() of a negative number (-1)"),
+        ("print(log(0))", "log() of a number that is not positive (0)"),
+        ("print(log(8, 1))", "log() base must be positive and not 1"),
+        ("print(hex(1.5))", "hex() argument must be a whole number, got 1.5"),
+        ("print(divmod(1, 0))", "division by zero"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_math_names_stay_usable() {
+    let source = r#"
+log = lambda x: x * 2
+print(log(3))
+fun use_pow(pow):
+    return pow(2)
+print(use_pow(lambda x: x + 100))
+struct Box:
+    log
+b = Box(lambda x: x + 1)
+print(b.log(1))
+m = {"hex": lambda x: x * 3}
+print(m.hex(2))
+pi = 3
+print(pi)
+fun divmod(a, b):
+    return "mine"
+print(divmod(7, 2))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "6\n102\n2\n6\n3\nmine\n");
+}
+
+#[test]
+fn test_sum_of_a_set_and_setdefault() {
+    let source = r#"
+print(sum(set([1, 2, 3])), sum(set()), sum([1.5, 2]))
+m = {}
+print(setdefault(m, "a", []), m)
+append(setdefault(m, "a", []), 1)
+append(m.setdefault("a", []), 2)
+print(m, setdefault(m, "b", 5), m)
+groups = {}
+for w in ["apple", "avocado", "banana"]:
+    append(groups.setdefault(w[0], []), w)
+print(groups)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "6 0 3.5\n[] {\"a\": []}\n{\"a\": [1, 2], \"b\": 5} 5 {\"a\": [1, 2], \"b\": 5}\n{\"a\": [\"apple\", \"avocado\"], \"b\": [\"banana\"]}\n"
+    );
+    let err = run_xe("print(sum(\"abc\"))").unwrap_err();
+    assert!(err.contains("sum() expected a list or a set, got text"), "{err}");
+    let err = run_xe("print(setdefault([], 1, 2))").unwrap_err();
+    assert!(err.contains("expected map, got list"), "{err}");
+}

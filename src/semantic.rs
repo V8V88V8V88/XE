@@ -296,6 +296,7 @@ pub struct SemanticAnalyzer {
     closures: Vec<ClosureFrame>,
     unit_cells: HashSet<String>,
     closure_counter: usize,
+    bind_counter: usize,
     seeds: Seeds,
     report: Report,
 }
@@ -317,6 +318,7 @@ impl SemanticAnalyzer {
             closures: Vec::new(),
             unit_cells: HashSet::new(),
             closure_counter: 0,
+            bind_counter: 0,
             seeds,
             report: Report::default(),
         }
@@ -1744,6 +1746,11 @@ impl SemanticAnalyzer {
                     (TypedExpressionKind::FunctionRef(name.clone()), XeType::Function)
                 } else if let Some(builtin) = Builtin::from_name(name) {
                     (TypedExpressionKind::BuiltinRef(builtin), XeType::Function)
+                } else if name == "pi" {
+                    (
+                        TypedExpressionKind::Number(NumberLiteral::Float(std::f64::consts::PI)),
+                        XeType::Number,
+                    )
                 } else {
                     return Err(XeError::new(
                         XeErrorKind::UndefinedVariable(name.clone()),
@@ -1780,6 +1787,8 @@ impl SemanticAnalyzer {
                 let r = self.analyze_expression(right)?;
                 self.binary_op(l, *op, r, &span)?
             }
+
+            ExpressionKind::Comparison { first, rest } => self.comparison_chain(first, rest, &span)?,
 
             ExpressionKind::UnaryOp { op, operand } => {
                 let o = self.analyze_expression(operand)?;
@@ -2295,6 +2304,68 @@ impl SemanticAnalyzer {
         })
     }
 
+    fn comparison_chain(
+        &mut self,
+        first: &Expression,
+        rest: &[(BinaryOperator, Expression)],
+        span: &Span,
+    ) -> XeResult<(TypedExpressionKind, XeType)> {
+        let mut operands = vec![self.analyze_expression(first)?];
+        for (_, operand) in rest {
+            operands.push(self.analyze_expression(operand)?);
+        }
+        let last = operands.len() - 1;
+        let mut bindings = Vec::with_capacity(last);
+        for operand in operands.iter_mut().take(last) {
+            let simple = matches!(
+                operand.kind,
+                TypedExpressionKind::Number(_)
+                    | TypedExpressionKind::String(_)
+                    | TypedExpressionKind::Boolean(_)
+                    | TypedExpressionKind::Identifier(_)
+            );
+            if simple {
+                bindings.push(None);
+                continue;
+            }
+            self.bind_counter += 1;
+            let name = format!("__xe_chain{}", self.bind_counter);
+            let temp = TypedExpression {
+                kind: TypedExpressionKind::Identifier(name.clone()),
+                ty: operand.ty.clone(),
+                span: operand.span.clone(),
+            };
+            bindings.push(Some((name, std::mem::replace(operand, temp))));
+        }
+        let mut comparisons = Vec::with_capacity(last);
+        for (i, (op, _)) in rest.iter().enumerate() {
+            let (kind, ty) = self.binary_op(operands[i].clone(), *op, operands[i + 1].clone(), span)?;
+            comparisons.push(TypedExpression { kind, ty, span: span.clone() });
+        }
+        let bind = |binding: Option<(String, TypedExpression)>, body: TypedExpression| match binding {
+            None => body,
+            Some((name, value)) => TypedExpression {
+                ty: body.ty.clone(),
+                span: body.span.clone(),
+                kind: TypedExpressionKind::Bind {
+                    name,
+                    value: Box::new(value),
+                    body: Box::new(body),
+                },
+            },
+        };
+        let mut comparisons = comparisons.into_iter().rev();
+        let mut bindings = bindings.into_iter().rev();
+        let mut chain = comparisons.next().expect("a chain has two comparisons");
+        for comparison in comparisons {
+            let (kind, ty) = self.binary_op(comparison, BinaryOperator::And, chain, span)?;
+            let joined = TypedExpression { kind, ty, span: span.clone() };
+            chain = bind(bindings.next().flatten(), joined);
+        }
+        let chain = bind(bindings.next().flatten(), chain);
+        Ok((chain.kind, chain.ty))
+    }
+
     /// Calls `name(receiver?, args...)`: a user function, struct constructor, or builtin.
     fn named_call(
         &mut self,
@@ -2509,6 +2580,7 @@ impl SemanticAnalyzer {
             };
             typed_args.push(typed);
         }
+        check_regex_order(builtin, name, &typed_args)?;
         if let Some(key) = sort_key {
             let typed = self.analyze_expression(key)?;
             if !typed.ty.is_compatible(&XeType::Function) {
@@ -2944,4 +3016,38 @@ fn sorted(names: HashSet<String>) -> Vec<String> {
     let mut names: Vec<String> = names.into_iter().collect();
     names.sort();
     names
+}
+
+fn check_regex_order(builtin: Builtin, name: &str, args: &[TypedExpression]) -> XeResult<()> {
+    let regex = matches!(
+        builtin,
+        Builtin::RegexTest | Builtin::RegexFind | Builtin::RegexFindAll | Builtin::RegexReplace | Builtin::RegexSplit
+    );
+    let [first, second, ..] = args else {
+        return Ok(());
+    };
+    let TypedExpressionKind::String(literal) = &first.kind else {
+        return Ok(());
+    };
+    if !regex || matches!(second.kind, TypedExpressionKind::String(_)) || !looks_like_pattern(literal) {
+        return Ok(());
+    }
+    let rest = if builtin == Builtin::RegexReplace { ", replacement" } else { "" };
+    Err(XeError::new(
+        XeErrorKind::InvalidOperation(format!(
+            "{name}() takes the text first and the pattern second, but the first argument looks like a pattern; write {name}(text, {literal:?}{rest})"
+        )),
+        Some(first.span.clone()),
+    ))
+}
+
+fn looks_like_pattern(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.windows(2).any(|pair| match pair {
+        ['\\', c] => "dDwWsSbB".contains(*c),
+        ['(', '?'] => true,
+        ['.', c] => "+*".contains(*c),
+        [']' | ')', c] => "+*?{".contains(*c),
+        _ => false,
+    })
 }

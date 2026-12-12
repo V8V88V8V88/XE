@@ -61,7 +61,7 @@ print(-7 // 2, -7 % 3)               # -4 2
 
 Division and modulo by zero raise runtime errors instead of silently returning fallback values.
 
-Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `random()`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`.
+Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `pow`, `divmod`, `isqrt`, `log`, `exp`, `sin`, `cos`, `random()`, and the constant `pi`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`. `pow(a, b, mod)` gives `a ** b % mod` without overflow, and `hex`, `oct` and `bin` write a whole number as text in base 16, 8 or 2.
 
 ## Text
 
@@ -182,7 +182,7 @@ print(list("abc"))          # ["a", "b", "c"]
 print(list(set([2, 1])))    # the set's items as a list
 ```
 
-Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
+Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)` (a set works too), `min(list)`, `max(list)`, `range(...)`.
 
 ### Queues and heaps
 
@@ -251,6 +251,15 @@ counts = {}
 for word in split("a b a"):
     counts[word] = get(counts, word, 0) + 1
 print(counts)   # {"a": 2, "b": 1}
+```
+
+`setdefault(map, key, default)` returns the value for `key`, storing `default` first when the key is missing. It groups items without checking for the key:
+
+```xe
+groups = {}
+for word in ["apple", "avocado", "banana"]:
+    append(setdefault(groups, word[0], []), word)
+print(groups)
 ```
 
 A list key is copied when it is stored, so changing the list afterwards does not change the key. This makes lists useful as positions on a grid:

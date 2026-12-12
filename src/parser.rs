@@ -1016,6 +1016,7 @@ impl Parser {
 
     fn parse_binary_chain(&mut self, min_precedence: u8) -> XeResult<Expression> {
         let mut left = self.parse_prefix_expression()?;
+        let mut chainable = false;
 
         while let Some((op, token_count)) = self.peek_binary_operator() {
             let precedence = op.precedence();
@@ -1036,14 +1037,29 @@ impl Parser {
             let right = self.parse_binary_expression(next_precedence)?;
             let span = left.span.clone();
 
-            left = Expression {
-                kind: ExpressionKind::BinaryOp {
+            let kind = if chainable && op.is_ordering() {
+                match left.kind {
+                    ExpressionKind::Comparison { first, mut rest } => {
+                        rest.push((op, right));
+                        ExpressionKind::Comparison { first, rest }
+                    }
+                    ExpressionKind::BinaryOp { left: first, op: first_op, right: second } => {
+                        ExpressionKind::Comparison {
+                            first,
+                            rest: vec![(first_op, *second), (op, right)],
+                        }
+                    }
+                    _ => unreachable!("a chainable comparison is a comparison"),
+                }
+            } else {
+                ExpressionKind::BinaryOp {
                     left: Box::new(left),
                     op,
                     right: Box::new(right),
-                },
-                span,
+                }
             };
+            chainable = op.is_ordering();
+            left = Expression { kind, span };
         }
 
         Ok(left)

@@ -129,6 +129,17 @@ pub enum Builtin {
     All,
     Gcd,
     Lcm,
+    Pow,
+    Divmod,
+    Isqrt,
+    Hex,
+    Oct,
+    Bin,
+    Log,
+    Exp,
+    Sin,
+    Cos,
+    Setdefault,
     Sorted,
     ToList,
     IndexOf,
@@ -159,6 +170,7 @@ pub enum StdModule {
     Net,
     Regex,
     Crypto,
+    Math,
 }
 
 impl StdModule {
@@ -172,6 +184,7 @@ impl StdModule {
             StdModule::Net => include_str!("runtime/std_net.rs"),
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
             StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
+            StdModule::Math => include_str!("runtime/std_math.rs"),
         }
     }
 }
@@ -337,6 +350,17 @@ impl Builtin {
         Builtin::All,
         Builtin::Gcd,
         Builtin::Lcm,
+        Builtin::Pow,
+        Builtin::Divmod,
+        Builtin::Isqrt,
+        Builtin::Hex,
+        Builtin::Oct,
+        Builtin::Bin,
+        Builtin::Log,
+        Builtin::Exp,
+        Builtin::Sin,
+        Builtin::Cos,
+        Builtin::Setdefault,
         Builtin::Sorted,
         Builtin::ToList,
         Builtin::IndexOf,
@@ -491,6 +515,17 @@ impl Builtin {
             Builtin::All => "all",
             Builtin::Gcd => "gcd",
             Builtin::Lcm => "lcm",
+            Builtin::Pow => "pow",
+            Builtin::Divmod => "divmod",
+            Builtin::Isqrt => "isqrt",
+            Builtin::Hex => "hex",
+            Builtin::Oct => "oct",
+            Builtin::Bin => "bin",
+            Builtin::Log => "log",
+            Builtin::Exp => "exp",
+            Builtin::Sin => "sin",
+            Builtin::Cos => "cos",
+            Builtin::Setdefault => "setdefault",
             Builtin::Sorted => "sorted",
             Builtin::ToList => "list",
             Builtin::IndexOf => "index_of",
@@ -589,6 +624,16 @@ impl Builtin {
             | Builtin::Base64Decode
             | Builtin::SecureRandom
             | Builtin::RandomBytes => Some(StdModule::Crypto),
+            Builtin::Pow
+            | Builtin::Divmod
+            | Builtin::Isqrt
+            | Builtin::Hex
+            | Builtin::Oct
+            | Builtin::Bin
+            | Builtin::Log
+            | Builtin::Exp
+            | Builtin::Sin
+            | Builtin::Cos => Some(StdModule::Math),
             _ => None,
         }
     }
@@ -629,7 +674,7 @@ impl Builtin {
             }
             Builtin::Round => sig(1, Some(2), vec![Number, Number], Number),
             Builtin::Min | Builtin::Max => sig(1, None, vec![Unknown], Unknown),
-            Builtin::Sum => sig(1, Some(1), vec![List], Number),
+            Builtin::Sum => sig(1, Some(1), vec![Unknown], Number),
             Builtin::Sort | Builtin::Reverse => sig(1, Some(1), vec![List], List),
             Builtin::Copy => sig(1, Some(1), vec![Unknown], Unknown),
             Builtin::Set => sig(0, Some(1), vec![Unknown], Unknown),
@@ -719,6 +764,12 @@ impl Builtin {
             Builtin::Get => sig(2, Some(3), vec![Unknown, Unknown, Unknown], Unknown),
             Builtin::Any | Builtin::All => sig(1, Some(1), vec![Unknown], Boolean),
             Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
+            Builtin::Pow => sig(2, Some(3), vec![Number, Number, Number], Number),
+            Builtin::Divmod => sig(2, Some(2), vec![Number, Number], List),
+            Builtin::Hex | Builtin::Oct | Builtin::Bin => sig(1, Some(1), vec![Number], Text),
+            Builtin::Log => sig(1, Some(2), vec![Number, Number], Number),
+            Builtin::Isqrt | Builtin::Exp | Builtin::Sin | Builtin::Cos => sig(1, Some(1), vec![Number], Number),
+            Builtin::Setdefault => sig(3, Some(3), vec![Map, Unknown, Unknown], Unknown),
             Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
             Builtin::ToList => sig(0, Some(1), vec![Unknown], List),
             Builtin::IndexOf => sig(2, Some(2), vec![Unknown, Unknown], Number),

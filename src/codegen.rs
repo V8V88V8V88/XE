@@ -1206,6 +1206,18 @@ impl CodeGenerator {
                 format!("{}()", builtin_value_name(*builtin))
             }
             TypedExpressionKind::BinaryOp { left, op, right } => self.binary_op(expr, left, *op, right),
+            TypedExpressionKind::Bind { name, value, body } => {
+                let code = self.expr(value);
+                let mut scope = HashMap::new();
+                scope.insert(name.clone(), Local {
+                    ty: value.ty.clone(),
+                    cell: false,
+                });
+                self.scopes.push(scope);
+                let body = self.expr_as(body, &expr.ty);
+                self.scopes.pop();
+                format!("{{ let {} = {code}; {body} }}", local_name(name))
+            }
             TypedExpressionKind::UnaryOp { op, operand } => match op {
                 UnaryOperator::Negate if operand.ty == XeType::Int => {
                     format!("xe_int_neg({})", self.expr(operand))
@@ -1941,6 +1953,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
             .iter()
             .any(|(key, value)| has_user_calls(key) || has_user_calls(value)),
         K::BinaryOp { left, right, .. } => has_user_calls(left) || has_user_calls(right),
+        K::Bind { value, body, .. } => has_user_calls(value) || has_user_calls(body),
         K::BuiltinCall { args, .. } => args.iter().any(has_user_calls),
         K::Index { object, index } => has_user_calls(object) || has_user_calls(index),
         K::Slice { object, start, end, step } => {
@@ -2400,6 +2413,10 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
             visit(right);
         }
         K::UnaryOp { operand, .. } => visit(operand),
+        K::Bind { value, body, .. } => {
+            visit(value);
+            visit(body);
+        }
         K::FunctionCall { args, .. } | K::BuiltinCall { args, .. } => args.iter().for_each(&mut *visit),
         K::DynamicCall { callee, args, keywords } => {
             visit(callee);

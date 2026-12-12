@@ -14,6 +14,11 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `const` bindings
 - [x] One-line blocks and `;`
 - [x] Multi-line text with triple quotes
+- [x] Chained comparisons: `0 <= r < n`
+- [x] Math: `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `oct`, `isqrt`, `divmod`
+- [x] An error when `regex_find_all` gets its arguments in the wrong order
+- [x] `sum()` of a set
+- [x] `setdefault(map, key, default)`
 
 ## Planned
 
@@ -23,14 +28,17 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Variadic arguments: `fun f(a, *rest)`
 - [ ] Nested structs
 - [ ] Error kinds, so `catch` can tell errors apart
+- [ ] Nested unpacking: `for i, [r, c] in enumerate(points)`
+- [ ] Booleans in arithmetic: `count += x == 0`
+- [ ] Bitwise operators: `&`, `|`, `^`, `<<`, `>>`
 
 ### Standard library
 
-- [ ] Math: `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`
 - [ ] `permutations`, `combinations` and `product`
 - [ ] Local time zones
 - [ ] HTTPS without the system `curl`
-- [ ] An error when `regex_find_all` gets its arguments in the wrong order
+- [ ] Exact fractions
+- [ ] Solving linear equations
 
 ### Speed
 
@@ -38,6 +46,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Typed lists
 - [ ] Fast top-level variables that functions also use
 - [ ] `for x in list` without copying the list
+- [ ] Faster list keys in maps and sets
 
 ### Tooling
 
