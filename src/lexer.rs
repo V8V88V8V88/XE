@@ -76,6 +76,16 @@ pub enum TokenKind {
     Greater,
     LessEqual,
     GreaterEqual,
+    Ampersand,
+    AmpersandEqual,
+    PipeEqual,
+    Caret,
+    CaretEqual,
+    Tilde,
+    ShiftLeft,
+    ShiftLeftEqual,
+    ShiftRight,
+    ShiftRightEqual,
 
     // Delimiters
     LeftParen,
@@ -840,7 +850,10 @@ impl Lexer {
                 TokenKind::RightBrace
             }
             ':' => TokenKind::Colon,
-            '|' => TokenKind::Pipe,
+            '|' => self.with_assign(TokenKind::Pipe, TokenKind::PipeEqual),
+            '&' => self.with_assign(TokenKind::Ampersand, TokenKind::AmpersandEqual),
+            '^' => self.with_assign(TokenKind::Caret, TokenKind::CaretEqual),
+            '~' => TokenKind::Tilde,
             ',' => TokenKind::Comma,
             ';' => TokenKind::Semicolon,
             '.' => TokenKind::Dot,
@@ -857,19 +870,19 @@ impl Lexer {
                 TokenKind::NotEqual
             }
             '<' => {
-                if self.peek() == '=' {
+                if self.peek() == '<' {
                     self.advance();
-                    TokenKind::LessEqual
+                    self.with_assign(TokenKind::ShiftLeft, TokenKind::ShiftLeftEqual)
                 } else {
-                    TokenKind::Less
+                    self.with_assign(TokenKind::Less, TokenKind::LessEqual)
                 }
             }
             '>' => {
-                if self.peek() == '=' {
+                if self.peek() == '>' {
                     self.advance();
-                    TokenKind::GreaterEqual
+                    self.with_assign(TokenKind::ShiftRight, TokenKind::ShiftRightEqual)
                 } else {
-                    TokenKind::Greater
+                    self.with_assign(TokenKind::Greater, TokenKind::GreaterEqual)
                 }
             }
             _ => {

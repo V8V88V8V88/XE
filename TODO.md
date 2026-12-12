@@ -19,6 +19,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] An error when `regex_find_all` gets its arguments in the wrong order
 - [x] `sum()` of a set
 - [x] `setdefault(map, key, default)`
+- [x] Bitwise operators: `&`, `|`, `^`, `<<`, `>>`
 
 ## Planned
 
@@ -30,7 +31,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Error kinds, so `catch` can tell errors apart
 - [ ] Nested unpacking: `for i, [r, c] in enumerate(points)`
 - [ ] Booleans in arithmetic: `count += x == 0`
-- [ ] Bitwise operators: `&`, `|`, `^`, `<<`, `>>`
 
 ### Standard library
 

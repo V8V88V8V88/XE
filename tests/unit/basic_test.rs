@@ -4123,3 +4123,88 @@ print(groups)
     let err = run_xe("print(setdefault([], 1, 2))").unwrap_err();
     assert!(err.contains("expected map, got list"), "{err}");
 }
+
+#[test]
+fn test_bitwise_operators() {
+    let source = r#"
+print(5 & 3, 5 | 3, 5 ^ 3, 1 << 4, 16 >> 2, ~5, ~-1, -16 >> 2, -1 >> 100)
+print(1 | 2 ^ 3 & 4 << 1, 1 + 2 << 3, 2 * 3 & 7, -2 ** 2 & 7, 6 & 3 == 2, 1 << 2 < 5)
+x = 12
+x &= 10
+x |= 1
+x ^= 15
+x <<= 3
+x >>= 1
+print(x)
+xs = [6, 3]
+print(xs[0] & xs[1], xs[0] | 8, ~xs[1], xs[0] << xs[1], 6.0 & 3, 8 / 2 | 1)
+fun popcount(n):
+    count = 0
+    while n:
+        count += n & 1
+        n >>= 1
+    return count
+print(popcount(255), popcount(1023), (1 << 62) - 1)
+print(f"{5 ^ 1} {255:^7} {3 | 4}")
+match 2:
+    case 1 | 2:
+        print("one or two")
+    case _:
+        print("other")
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1 7 6 16 4 -6 0 -4 -1\n3 24 6 4 true true\n24\n2 14 -4 48 2 5\n8 10 4611686018427387903\n4   255   7\none or two\n"
+    );
+    let cases = [
+        ("print(1 << 63)", "integer overflow: 1 << 63 does not fit in 64 bits"),
+        ("print(1 << -1)", "negative shift count: 1 << -1"),
+        ("print(1.5 & 1)", "operator '&' needs whole numbers, got 1.5"),
+        ("xs = [2.5]\nprint(xs[0] ^ 1)", "operator '^' needs whole numbers, got 2.5"),
+        ("print(true & false)", "operator '&' is not defined for boolean and boolean"),
+        ("print(\"a\" | 1)", "operator '|' is not defined for text and number"),
+        ("print(~\"a\")", "expected number, got text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_bitwise_compound_assignment_on_items_and_fields() {
+    let source = r#"
+xs = [1, 2, 3]
+xs[0] |= 4
+xs[1] <<= 3
+xs[2] ^= 1
+m = {"k": 6}
+m["k"] &= 3
+m["k"] >>= 1
+struct P:
+    flags
+p = P(1)
+p.flags |= 8
+p.flags ^= 1
+g = 1
+fun bump():
+    global g
+    g <<= 4
+    g |= 3
+bump()
+fun counter():
+    bits = 0
+    fun setbit(i):
+        nonlocal bits
+        bits |= 1 << i
+        return bits
+    return setbit
+s = counter()
+print(xs, m, p.flags, g, s(0), s(3), s(10))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "[5, 16, 2] {\"k\": 1} 8 19 1 9 1033\n");
+    let err = run_xe("xs = [\"a\"]\nxs[0] |= 1").unwrap_err();
+    assert!(err.contains("operator '|' is not defined for text and number"), "{err}");
+    let err = run_xe("xs = [1]\nxs[0] <<= 64").unwrap_err();
+    assert!(err.contains("integer overflow: 1 << 64 does not fit in 64 bits"), "{err}");
+}

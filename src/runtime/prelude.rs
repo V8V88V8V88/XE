@@ -157,6 +157,59 @@ fn xe_int_neg(a: i64) -> i64 {
     })
 }
 
+fn xe_int_shl(a: i64, n: i64) -> i64 {
+    if n < 0 {
+        xe_runtime_error(&format!("negative shift count: {a} << {n}"));
+    }
+    if a == 0 {
+        return 0;
+    }
+    if n < 64 {
+        let shifted = a << n;
+        if shifted >> n == a {
+            return shifted;
+        }
+    }
+    xe_runtime_error(&format!("integer overflow: {a} << {n} does not fit in 64 bits"))
+}
+
+fn xe_int_shr(a: i64, n: i64) -> i64 {
+    if n < 0 {
+        xe_runtime_error(&format!("negative shift count: {a} >> {n}"));
+    }
+    a >> n.min(63)
+}
+
+fn xe_bit_operand(n: XeNum, op: &str) -> i64 {
+    n.as_whole().unwrap_or_else(|| {
+        xe_runtime_error(&format!("operator '{op}' needs whole numbers, got {n}"))
+    })
+}
+
+fn xe_num_bitand(a: XeNum, b: XeNum) -> i64 {
+    xe_bit_operand(a, "&") & xe_bit_operand(b, "&")
+}
+
+fn xe_num_bitor(a: XeNum, b: XeNum) -> i64 {
+    xe_bit_operand(a, "|") | xe_bit_operand(b, "|")
+}
+
+fn xe_num_bitxor(a: XeNum, b: XeNum) -> i64 {
+    xe_bit_operand(a, "^") ^ xe_bit_operand(b, "^")
+}
+
+fn xe_num_shl(a: XeNum, n: XeNum) -> i64 {
+    xe_int_shl(xe_bit_operand(a, "<<"), xe_bit_operand(n, "<<"))
+}
+
+fn xe_num_shr(a: XeNum, n: XeNum) -> i64 {
+    xe_int_shr(xe_bit_operand(a, ">>"), xe_bit_operand(n, ">>"))
+}
+
+fn xe_num_bitnot(a: XeNum) -> i64 {
+    !xe_bit_operand(a, "~")
+}
+
 /// Floor division, rounding toward negative infinity like Python.
 #[inline]
 fn xe_int_floor_div(a: i64, b: i64) -> i64 {
@@ -1658,6 +1711,11 @@ fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
         "//" => xe_floor_div(a, b),
         "%" => xe_mod(a, b),
         "**" => xe_pow(a, b),
+        "&" => XeNum::Int(xe_num_bitand(a, b)),
+        "|" => XeNum::Int(xe_num_bitor(a, b)),
+        "^" => XeNum::Int(xe_num_bitxor(a, b)),
+        "<<" => XeNum::Int(xe_num_shl(a, b)),
+        ">>" => XeNum::Int(xe_num_shr(a, b)),
         _ => xe_operator_error(op, &left, &right),
     })
 }

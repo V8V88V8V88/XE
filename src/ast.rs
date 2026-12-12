@@ -437,6 +437,12 @@ pub enum BinaryOperator {
     Modulo,
     Power,
 
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
+
     // Comparison
     Equal,
     NotEqual,
@@ -456,6 +462,7 @@ pub enum BinaryOperator {
 pub enum UnaryOperator {
     Negate,
     Not,
+    BitNot,
 }
 
 /// Precedence of the prefix `not` operator: below comparisons, above `and`.
@@ -464,7 +471,7 @@ pub const FSTRING_FORMAT_CALL: &str = "f-string format";
 
 pub const NOT_PRECEDENCE: u8 = 3;
 /// Precedence of unary minus: below `**`, above `*`.
-pub const NEGATE_PRECEDENCE: u8 = 7;
+pub const NEGATE_PRECEDENCE: u8 = 11;
 
 impl BinaryOperator {
     pub fn precedence(&self) -> u8 {
@@ -479,12 +486,16 @@ impl BinaryOperator {
             | BinaryOperator::GreaterEqual
             | BinaryOperator::In
             | BinaryOperator::NotIn => 4,
-            BinaryOperator::Add | BinaryOperator::Subtract => 5,
+            BinaryOperator::BitOr => 5,
+            BinaryOperator::BitXor => 6,
+            BinaryOperator::BitAnd => 7,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => 8,
+            BinaryOperator::Add | BinaryOperator::Subtract => 9,
             BinaryOperator::Multiply
             | BinaryOperator::Divide
             | BinaryOperator::FloorDivide
-            | BinaryOperator::Modulo => 6,
-            BinaryOperator::Power => 8,
+            | BinaryOperator::Modulo => 10,
+            BinaryOperator::Power => 12,
         }
     }
 
@@ -508,6 +519,11 @@ impl BinaryOperator {
             BinaryOperator::FloorDivide => "//",
             BinaryOperator::Modulo => "%",
             BinaryOperator::Power => "**",
+            BinaryOperator::BitAnd => "&",
+            BinaryOperator::BitOr => "|",
+            BinaryOperator::BitXor => "^",
+            BinaryOperator::ShiftLeft => "<<",
+            BinaryOperator::ShiftRight => ">>",
             BinaryOperator::Equal => "==",
             BinaryOperator::NotEqual => "!=",
             BinaryOperator::Less => "<",

@@ -74,10 +74,14 @@ assigned.
 | 2 | `and` |
 | 3 | `not` |
 | 4 | `==` `!=` `<` `>` `<=` `>=` `in` `not in` |
-| 5 | `+` `-` |
-| 6 | `*` `/` `//` `%` |
-| 7 | unary `-` |
-| 8 | `**` (right-associative) |
+| 5 | `\|` |
+| 6 | `^` |
+| 7 | `&` |
+| 8 | `<<` `>>` |
+| 9 | `+` `-` |
+| 10 | `*` `/` `//` `%` |
+| 11 | unary `-` and `~` |
+| 12 | `**` (right-associative) |
 
 As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
@@ -86,6 +90,7 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 - `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
 - `<`, `>`, `<=` and `>=` can be chained: `0 <= r < n` means `0 <= r and r < n`, except that `r` is evaluated only once, and the chain stops at the first comparison that is false. `==`, `!=`, `in` and `not in` do not chain, and parentheses end a chain: `(a < b) < c` compares a boolean with `c`.
+- `&`, `|`, `^`, `<<`, `>>` and `~` work on whole numbers as 64-bit two's-complement integers: `6 & 3` is `2`, `1 << 4` is `16` and `~5` is `-6`. `>>` keeps the sign, so `-16 >> 2` is `-4`. A negative shift count, a fraction, or a `<<` result that does not fit in 64 bits is an error. `&=`, `|=`, `^=`, `<<=` and `>>=` update a variable in place.
 - `==` compares values deeply. Numbers compare exactly, the same way map keys and sets do, so `3 == 3.0` is `true` but `0.1 + 0.2 == 0.3` is `false`, as in Python, Go and Rust. To compare results of float arithmetic, check the difference: `abs(a - b) < 1e-9`.
 - `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.

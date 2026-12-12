@@ -1224,6 +1224,8 @@ impl CodeGenerator {
                 }
                 UnaryOperator::Negate => format!("(-{})", self.expr_as(operand, &XeType::Number)),
                 UnaryOperator::Not => format!("(!{})", self.expr_as(operand, &XeType::Boolean)),
+                UnaryOperator::BitNot if operand.ty == XeType::Int => format!("(!{})", self.expr(operand)),
+                UnaryOperator::BitNot => format!("xe_num_bitnot({})", self.expr_as(operand, &XeType::Number)),
             },
             TypedExpressionKind::FunctionCall { name, args, order } => {
                 let param_types = self.function_params.get(name).cloned().unwrap_or_default();
@@ -1518,6 +1520,8 @@ impl CodeGenerator {
                 BinaryOperator::Modulo => format!("xe_int_mod({l}, {r})"),
                 BinaryOperator::Divide => format!("xe_div(XeNum::Int({l}), XeNum::Int({r}))"),
                 BinaryOperator::Power => format!("xe_pow(XeNum::Int({l}), XeNum::Int({r}))"),
+                BinaryOperator::ShiftLeft => format!("xe_int_shl({l}, {r})"),
+                BinaryOperator::ShiftRight => format!("xe_int_shr({l}, {r})"),
                 _ => format!("({l} {symbol} {r})"),
             };
         }
@@ -1594,6 +1598,11 @@ impl CodeGenerator {
                     BinaryOperator::FloorDivide => format!("xe_floor_div({l}, {r})"),
                     BinaryOperator::Modulo => format!("xe_mod({l}, {r})"),
                     BinaryOperator::Power => format!("xe_pow({l}, {r})"),
+                    BinaryOperator::BitAnd => format!("xe_num_bitand({l}, {r})"),
+                    BinaryOperator::BitOr => format!("xe_num_bitor({l}, {r})"),
+                    BinaryOperator::BitXor => format!("xe_num_bitxor({l}, {r})"),
+                    BinaryOperator::ShiftLeft => format!("xe_num_shl({l}, {r})"),
+                    BinaryOperator::ShiftRight => format!("xe_num_shr({l}, {r})"),
                     BinaryOperator::Equal if both(&Number) => format!("xe_num_eq({l}, {r})"),
                     BinaryOperator::NotEqual if both(&Number) => format!("(!xe_num_eq({l}, {r}))"),
                     BinaryOperator::And => format!("({l} && {r})"),

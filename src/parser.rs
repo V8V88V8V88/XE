@@ -1073,6 +1073,7 @@ impl Parser {
         let (op, operand_precedence) = match self.peek_kind() {
             TokenKind::Not => (UnaryOperator::Not, NOT_PRECEDENCE),
             TokenKind::Minus => (UnaryOperator::Negate, NEGATE_PRECEDENCE),
+            TokenKind::Tilde => (UnaryOperator::BitNot, NEGATE_PRECEDENCE),
             _ => return self.parse_postfix_expression(),
         };
         self.advance();
@@ -1463,6 +1464,11 @@ impl Parser {
             TokenKind::Greater => BinaryOperator::Greater,
             TokenKind::LessEqual => BinaryOperator::LessEqual,
             TokenKind::GreaterEqual => BinaryOperator::GreaterEqual,
+            TokenKind::Ampersand => BinaryOperator::BitAnd,
+            TokenKind::Pipe => BinaryOperator::BitOr,
+            TokenKind::Caret => BinaryOperator::BitXor,
+            TokenKind::ShiftLeft => BinaryOperator::ShiftLeft,
+            TokenKind::ShiftRight => BinaryOperator::ShiftRight,
             TokenKind::In => BinaryOperator::In,
             TokenKind::Not if self.peek_next_kind() == Some(&TokenKind::In) => {
                 return Some((BinaryOperator::NotIn, 2));
@@ -1600,6 +1606,11 @@ fn augmented_operator(kind: &TokenKind) -> Option<BinaryOperator> {
         TokenKind::SlashSlashEqual => BinaryOperator::FloorDivide,
         TokenKind::PercentEqual => BinaryOperator::Modulo,
         TokenKind::StarStarEqual => BinaryOperator::Power,
+        TokenKind::AmpersandEqual => BinaryOperator::BitAnd,
+        TokenKind::PipeEqual => BinaryOperator::BitOr,
+        TokenKind::CaretEqual => BinaryOperator::BitXor,
+        TokenKind::ShiftLeftEqual => BinaryOperator::ShiftLeft,
+        TokenKind::ShiftRightEqual => BinaryOperator::ShiftRight,
         _ => return None,
     })
 }
@@ -1662,6 +1673,16 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Greater => ">",
         TokenKind::LessEqual => "<=",
         TokenKind::GreaterEqual => ">=",
+        TokenKind::Ampersand => "&",
+        TokenKind::AmpersandEqual => "&=",
+        TokenKind::PipeEqual => "|=",
+        TokenKind::Caret => "^",
+        TokenKind::CaretEqual => "^=",
+        TokenKind::Tilde => "~",
+        TokenKind::ShiftLeft => "<<",
+        TokenKind::ShiftLeftEqual => "<<=",
+        TokenKind::ShiftRight => ">>",
+        TokenKind::ShiftRightEqual => ">>=",
         TokenKind::LeftParen => "(",
         TokenKind::RightParen => ")",
         TokenKind::LeftBracket => "[",

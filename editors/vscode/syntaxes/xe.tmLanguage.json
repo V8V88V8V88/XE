@@ -237,7 +237,11 @@
       "patterns": [
         {
           "name": "keyword.operator.assignment.compound.xe",
-          "match": "\\*\\*=|//=|\\+=|-=|\\*=|/=|%="
+          "match": "<<=|>>=|\\*\\*=|//=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^="
+        },
+        {
+          "name": "keyword.operator.bitwise.xe",
+          "match": "<<|>>|&|\\||\\^|~"
         },
         {
           "name": "keyword.operator.comparison.xe",

@@ -1813,6 +1813,19 @@ impl SemanticAnalyzer {
                         },
                         XeType::Boolean,
                     ),
+                    UnaryOperator::BitNot => {
+                        let ty = if o.ty == XeType::Int { XeType::Int } else { XeType::Number };
+                        let o = self
+                            .coerce(o, &ty)
+                            .map_err(|got| type_mismatch("number", got, &span))?;
+                        (
+                            TypedExpressionKind::UnaryOp {
+                                op: *op,
+                                operand: Box::new(o),
+                            },
+                            XeType::Int,
+                        )
+                    }
                 }
             }
 
@@ -2299,6 +2312,22 @@ impl SemanticAnalyzer {
                     return mismatch(&l.ty, &r.ty);
                 }
                 (node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)), Boolean)
+            }
+            BinaryOperator::BitAnd
+            | BinaryOperator::BitOr
+            | BinaryOperator::BitXor
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight => {
+                if !l.ty.is_compatible(&Number) || !r.ty.is_compatible(&Number) {
+                    return mismatch(&l.ty, &r.ty);
+                }
+                if l.ty == Int && r.ty == Int {
+                    (node(l, r), Int)
+                } else {
+                    let l = self.coerce(l, &Number).unwrap_or_else(|_| unreachable!());
+                    let r = self.coerce(r, &Number).unwrap_or_else(|_| unreachable!());
+                    (node(l, r), Int)
+                }
             }
             BinaryOperator::And | BinaryOperator::Or => (node(self.truthy(l), self.truthy(r)), Boolean),
         })
