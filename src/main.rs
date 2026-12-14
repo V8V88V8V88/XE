@@ -124,6 +124,8 @@ fn run_update(current_version: &str) -> Result<(), String> {
         .repo_owner("V8V88V8V88")
         .repo_name("XE")
         .bin_name("xe")
+        .show_output(false)
+        .no_confirm(true)
         .show_download_progress(true)
         .current_version(current_version);
 
@@ -132,10 +134,12 @@ fn run_update(current_version: &str) -> Result<(), String> {
         .and_then(|update| update.get_latest_release())
         .map_err(|e| e.to_string())?;
     let release = releases.latest().ok_or("no XE release was found")?;
+    println!("Current version: {current_version}");
+    println!("Latest version:  {}", release.version());
     if !self_update::version::bump_is_greater(current_version, release.version())
         .map_err(|e| e.to_string())?
     {
-        println!("XE is already up to date (version {current_version}).");
+        println!("XE is already up to date.");
         return Ok(());
     }
 
@@ -150,15 +154,32 @@ fn run_update(current_version: &str) -> Result<(), String> {
     let sums = std::str::from_utf8(&sums).map_err(|_| format!("{RELEASE_SUMS} for {tag} is not text"))?;
     let checksum =
         self_update::Checksum::from_sums_file(sums, asset.name()).map_err(|e| e.to_string())?;
+    println!("Release signature verified.");
 
+    let install_path = env::current_exe().map_err(|e| format!("cannot find the running xe binary: {e}"))?;
+    print!("Install {} to {}? [Y/n] ", release.version(), install_path.display());
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    if !is_yes(&answer) {
+        println!("Update cancelled.");
+        return Ok(());
+    }
+
+    println!("Downloading {}...", asset.name());
     let status = builder
         .release_tag(&tag)
         .verify_checksum(checksum)
         .build()
         .and_then(|update| update.update())
         .map_err(|e| e.to_string())?;
-    println!("Successfully updated to version {}!", status.version());
+    println!("Checksum verified.");
+    println!("Updated XE from {current_version} to {}.", status.version());
     Ok(())
+}
+
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
 }
 
 fn download_release_file(tag: &str, name: &str) -> Result<Vec<u8>, String> {
@@ -1106,7 +1127,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::verify_release_signature;
+    use super::{is_yes, verify_release_signature};
 
     const KEY: &str = "RWRvzb3yqc419eDcThP7ciYXXyJWgiZZr3/Btfs4UcKLcm3ksi0vR6oX";
     const SUMS: &str = "aaaa  xe-x86_64-unknown-linux-gnu.tar.gz\n";
@@ -1115,6 +1136,16 @@ RURvzb3yqc419XiPYzUn7dYGou5+9V9O8MEcPw1vln0vbxYAbbY1VWckuX3PWf0JGSL85GBN+dAyu/RL
 trusted comment: xe v9.9.9
 o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAnWXBaCQ==
 ";
+
+    #[test]
+    fn update_prompt_answers() {
+        for answer in ["\n", "y\n", "Y\n", "yes\n", " YES \n"] {
+            assert!(is_yes(answer), "{answer:?}");
+        }
+        for answer in ["n\n", "no\n", "q\n", "yep\n"] {
+            assert!(!is_yes(answer), "{answer:?}");
+        }
+    }
 
     #[test]
     fn accepts_a_signed_sums_file() {
