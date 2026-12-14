@@ -1,289 +1,138 @@
 <div align="center">
   <img src="./XElogo.png" alt="XE Programming Language" width="120" />
   <h1>The XE Programming Language</h1>
-  <p><strong>A fast, indentation-based programming language compiling to standalone native machine code via Rust.</strong></p>
+  <p><strong>An indentation-based language that compiles to small, fast native binaries.</strong></p>
 
   <p>
-    <a href="https://xe-lang.vercel.app">Website</a> •
-    <a href="https://xe-lang.vercel.app/docs">Documentation</a> •
-    <a href="https://xe-lang.vercel.app/docs/guide/getting-started">Getting Started</a> •
-    <a href="https://github.com/v8v88v8v88/XE/releases">Changelog</a> •
-    <a href="https://github.com/v8v88v8v88/XE/issues">Issues</a>
+    <a href="https://xe-lang.vercel.app">Website</a> ·
+    <a href="https://xe-lang.vercel.app/guide/getting-started.html">Getting started</a> ·
+    <a href="https://xe-lang.vercel.app/reference/language.html">Language reference</a> ·
+    <a href="https://xe-lang.vercel.app/guide/examples.html">Examples</a> ·
+    <a href="https://github.com/v8v88v8v88/XE/releases">Releases</a>
   </p>
 
   <p>
-    <a href="https://github.com/v8v88v8v88/XE/releases/latest"><img src="https://img.shields.io/github/v/release/v8v88v8v88/XE?style=flat-square&color=blue" alt="Latest Release" /></a>
-    <a href="https://github.com/v8v88v8v88/XE/actions"><img src="https://img.shields.io/github/actions/workflow/status/v8v88v8v88/XE/ci.yml?branch=main&style=flat-square" alt="CI Status" /></a>
-    <a href="https://github.com/v8v88v8v88/XE/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License" /></a>
-    <a href="https://xe-lang.vercel.app"><img src="https://img.shields.io/badge/docs-xe--lang.vercel.app-green?style=flat-square" alt="Documentation" /></a>
+    <a href="https://github.com/v8v88v8v88/XE/releases/latest"><img src="https://img.shields.io/github/v/release/v8v88v8v88/XE?style=flat-square&color=blue" alt="Latest release" /></a>
+    <a href="https://github.com/v8v88v8v88/XE/actions"><img src="https://img.shields.io/github/actions/workflow/status/v8v88v8v88/XE/ci.yml?branch=main&style=flat-square" alt="CI status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License" /></a>
   </p>
 </div>
 
----
-
 ## What is XE?
 
-**XE** is an expressive, indentation-based programming language built for developers who want the clean readability of Python with the execution speed and standalone binary output of native code. 
+XE is a programming language that pairs simple, English-like syntax (similar to Python) with the speed of native code. It compiles your code into an executable that you can run or share like any other program, with nothing else to install.
 
-XE compiles source files to Rust and builds them with `rustc` and LLVM into standalone native executables.
+When you build a program, XE translates it to Rust, and the Rust compiler builds that into a standalone executable, optimizing it with LLVM. Values whose type XE can work out, such as whole numbers and text, become native Rust types, which is where most of the speed comes from.
 
-```xe
-# Quick look at XE syntax
-fun fibonacci(n):
-    if n <= 1:
-        return n
-    return fibonacci(n - 1) + fibonacci(n - 2)
+| Area | How XE handles it |
+| :--- | :--- |
+| **Execution** | Compiled ahead of time to a native executable, with no interpreter or virtual machine. |
+| **Typing** | Types are inferred, so you write no annotations. A variable keeps the type it starts with, and giving it a different type later is a compile error. Function parameters and list items can hold any type and are checked at run time. |
+| **Memory** | Managed automatically by reference counting. There is no garbage collector to pause the program: memory is freed as soon as the last reference to it goes away. |
+| **Safety** | Mistakes like an out-of-range index or an integer overflow stop the program with an error that names the line. The generated code is safe Rust. |
+| **Build time** | A small program builds in a second or two, because each build runs `rustc`. `xe run` caches builds, so an unchanged file starts right away the next time. |
+| **Tooling** | One `xe` command builds, runs, tests and updates. The VS Code extension adds highlighting, auto-indent and snippets. |
+| **Platforms** | Linux, macOS (Intel and Apple Silicon), Windows and FreeBSD. |
+
+```python
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+
+fun area(shape):
+    match shape:
+        case Shape.Circle(r):
+            return pi * r ** 2
+        case Shape.Rect(w, h):
+            return w * h
 
 fun main():
-    limit = 10
-    print("Fibonacci sequence up to", limit)
-    
-    for i in range(limit + 1):
-        print(f"fib({i}) = {fibonacci(i)}")
+    shapes = [Shape.Circle(1.5), Shape.Rect(3, 4), Shape.Rect(10, 2)]
+    areas = [area(s) for s in shapes]
+
+    for i, a in enumerate(areas):
+        label = "fits" if 0 < a <= 12 else "too big"
+        print(f"shape {i}: {round(a, 2)} ({label})")
 
 main()
 ```
 
----
+```text
+shape 0: 7.07 (fits)
+shape 1: 12 (fits)
+shape 2: 20 (too big)
+```
+
+> [!NOTE]
+> XE is in pre-alpha. You can use it for learning and small programs, but the language may still change between releases. Breaking changes are listed in the [release notes](https://xe-lang.vercel.app/reference/status.html).
 
 ## Key Features
 
-- **Native Performance**: Compiles to native machine code via Rust; no interpreter.
-- **Pythonic Syntax and Semantics**: Indentation-based blocks, Python-style scoping, shared lists and maps, f-strings, comprehensions, unpacking, conditional expressions, default and keyword arguments, `try`/`catch`/`finally`, `lambda` and nested functions with closures, `enum` and `match`, `const`, slicing and `+=`.
-- **Structs with Methods**: Records with default field values and methods; method calls on known structs compile to direct native calls.
-- **Exact Integers**: Whole numbers are 64-bit integers, so `2 ** 53 + 1` is exact and overflow is an error rather than a wrong answer; numbers with a decimal point are 64-bit floats.
-- **Type Inference**: Numbers, text and booleans with known types, including function parameters and return values, compile to native `i64`, `String` and `bool`.
-- **Multi-File Modules**: Namespaced imports (`import geometry`, `geometry.area(...)`) and `from helpers import format_name`.
-- **Batteries Included**: Built-ins for text and formatting, lists, maps, sets, math, files and directories, JSON, HTTP and TCP, regular expressions, subprocesses, environment variables and time, with no imports needed.
-- **Built-in Tests**: `test "name":` blocks live next to the code they test, and `xe test` runs each on its own. `fun main()` is the entry point, so importing a file never runs its program.
-- **Rich Diagnostics**: Compiler and runtime errors show the file, line and source line.
-- **Built-in CLI**: One tool for running (with a build cache), compiling, installing and self-updating.
+- **Familiar language features.** Structs with methods, enums and `match`, closures, `try`/`catch`/`finally`, slicing, unpacking, and default and keyword arguments.
+- **Exact integers.** Whole numbers are 64-bit, and `2 ** 53 + 1` stays exact. Numbers with a decimal point are 64-bit floats.
+- **Standard library included.** Text, lists, maps, sets, math, files, JSON, HTTP, regex, hashing and subprocesses, all without imports.
+- **Modules.** `import geometry` or `from helpers import format_name`, linked into one binary.
+- **Tests next to the code.** Write `test "name":` blocks in any file and run them with `xe test`.
 
----
+## Install
 
-## Installation
-
-### Quick Install (Linux / macOS / FreeBSD)
+Linux, macOS and FreeBSD:
 
 ```bash
 curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 ```
 
-To install to a custom directory:
-```bash
-XE_INSTALL_DIR="$HOME/bin" curl -fsSL https://xe-lang.vercel.app/install.sh | bash
-```
+On Windows, download the zip from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and put `xe.exe` on your `PATH`.
 
-### Build from Source
+XE uses the Rust toolchain to build programs, so you also need [Rust](https://rustup.rs/) 1.100 or newer. Releases are signed with minisign, and the install script and `xe update` check the signature before installing.
 
-**Prerequisites:** [Rust toolchain](https://rustup.rs/) (`rustc` & `cargo` 1.100+).
+To build XE from source:
 
 ```bash
 git clone https://github.com/V8V88V8V88/XE.git
 cd XE
 cargo build --release
-
-# Install binary to ~/.local/bin
 ./target/release/xe install
 ```
 
----
+## Usage
 
-## Quick Start
+```bash
+xe run hello.xe
+xe compile hello.xe -o hello
+xe test
+```
 
-| Command | Description |
+| Command | What it does |
 | :--- | :--- |
-| `xe run <file.xe>` | Compile and execute an XE program immediately |
-| `xe compile <file.xe> -o <binary>` | Build an optimized standalone native binary |
-| `xe compile <file.xe>` | Emit generated Rust source code to `stdout` |
-| `xe test [path]` | Run the `test "name":` blocks and `*_test.xe` files under a path |
-| `xe update` | Check for and install the latest compiler release |
-| `xe --version` | Display compiler version |
+| `xe run <file>` | Compile and run a program. Builds are cached. |
+| `xe compile <file> -o <out>` | Build an optimized native executable. |
+| `xe compile <file>` | Print the generated Rust code. |
+| `xe test [path]` | Run the test blocks and `*_test.xe` files under a path. |
+| `xe update` | Install the latest release. |
 
-```bash
-# Run a single file
-xe run examples/hello.xe
+## Documentation
 
-# Compile to an optimized binary
-xe compile examples/adventure.xe -o adventure
-./adventure
+- [Getting started](https://xe-lang.vercel.app/guide/getting-started.html): install XE and run your first program
+- [Language basics](https://xe-lang.vercel.app/guide/language-basics.html): variables, types and operators
+- [Control flow](https://xe-lang.vercel.app/guide/control-flow.html): `if`, loops, `match` and errors
+- [Functions and scope](https://xe-lang.vercel.app/guide/functions-and-scope.html): closures, `global`, lambdas and `main`
+- [Language reference](https://xe-lang.vercel.app/reference/language.html): every type, operator and statement
+- [Standard library](https://xe-lang.vercel.app/reference/standard-library.html): every built-in function
+- [CLI reference](https://xe-lang.vercel.app/reference/cli.html): every `xe` command and option
+- [Editor support](https://xe-lang.vercel.app/guide/editor-support.html): the VS Code extension
+- [Release notes](https://xe-lang.vercel.app/reference/status.html): what changed in each version
 
-# Run a multi-module program
-xe run examples/modules/main.xe
-```
+## Contributing
 
----
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change, including the rules for using AI tools. Planned work is tracked in [TODO.md](TODO.md).
 
-## Architecture & Pipeline
+To report a security problem, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
-```mermaid
-graph LR
-    Source[".xe Source"] --> Lexer["Lexer\n(Tokens)"]
-    Lexer --> Parser["Parser\n(AST)"]
-    Parser --> Semantic["Semantic Analyzer\n(Type & Scope Checking)"]
-    Semantic --> IR["Typed IR\n(Hybrid Inference)"]
-    IR --> Codegen["Rust Code Generator"]
-    Codegen --> Rustc["rustc Backend\n(Native Machine Code)"]
-    Rustc --> Binary["Standalone Binary"]
-```
+## Support XE
 
-1. **Lexer (`lexer.rs`)**: Scans tokens, indentation levels, and source spans.
-2. **Parser (`parser.rs`)**: Validates grammar and builds the Abstract Syntax Tree (AST).
-3. **Compiler Linker (`compiler.rs`)**: Resolves module dependency graphs and resolves names across modules.
-4. **Semantic Analyzer (`semantic.rs`)**: Checks names, scopes and types, and infers native types for function parameters and return values.
-5. **Codegen (`codegen.rs`)**: Generates Rust code on top of the runtime in `runtime/prelude.rs`. Built-in functions are defined once in `builtins.rs`.
-6. **Backend (`rustc`)**: Compiles generated Rust directly to native platform binaries.
-
----
-
-## Language Overview
-
-### Variables & Data Types
-```xe
-name = "XE"           # Text (String)
-count = 42            # Number (64-bit integer)
-version = 0.1         # Number (64-bit float)
-is_fast = true        # Boolean (bool)
-items = [1, 2, 3, 4]  # List (shared, like Python)
-user = {"name": "Ada"} # Map
-seen = set([[0, 0]])  # Set (lists can be set items and map keys)
-nothing = none        # None
-```
-
-### Control Flow
-```xe
-score = 85
-count = 3
-
-# If / Elif / Else
-if score >= 90:
-    print("Grade: A")
-elif score >= 80:
-    print("Grade: B")
-else:
-    print("Grade: C")
-
-# For Loops (Lists & Strings)
-for item in [10, 20, 30]:
-    print(item)
-
-for ch in "XE":
-    print(ch)
-
-# While & Repeat Loops
-while count > 0:
-    count = count - 1
-
-repeat 5 times:
-    print("Hello!")
-```
-
-### Functions & Modules
-```xe
-# File: math_utils.xe
-fun square(x):
-    return x * x
-
-# File: main.xe
-from math_utils import square
-
-print("5 squared is", square(5))
-```
-
-### Structs, f-strings & Comprehensions
-```xe
-struct Point:
-    x
-    y = 0
-
-    fun scaled(self, k = 2):
-        return Point(self.x * k, self.y * k)
-
-p = Point(3, y = 4).scaled()
-print(f"p = ({p.x}, {p.y})")
-
-squares = [n * n for n in range(5) if n > 0]
-low, high = min(squares), max(squares)
-print("big" if high > 10 else "small", low, high)
-
-for i, word in enumerate(["xe", "lang"]):
-    print(i, word.upper())
-```
-
----
-
-## Performance Benchmark
-
-A reproducible benchmark comparing XE with CPython on a recursive Fibonacci workload:
-
-```bash
-python3 examples/benchmark.py
-```
-
-On a recursive `fib(32)`, XE runs about 18 times faster than CPython 3.11 (0.021 s vs 0.38 s on the author's machine), because the inferred native types turn it into plain `i64` Rust code.
-
----
-
-## Testing
-
-```bash
-# Run the full automated test suite
-cargo test
-
-# Run linter checks
-cargo clippy --all-targets --all-features
-```
-
-To view or build the documentation locally:
-```bash
-cd docs
-npm install
-npm run docs:dev
-```
-
----
-
-## Roadmap
-
-- [x] Multi-file module dependency resolver & linker
-- [x] Type inference with native types for parameters and return values
-- [x] Python-style scoping, `global`, and shared values
-- [x] Compiler and runtime errors with source locations
-- [x] First-class functions and lambda expressions
-- [x] Standard library: text, lists, maps, math, files, arguments
-- [x] User-defined structs / records
-- [x] `try` / `catch` error handling
-- [x] f-strings, comprehensions, unpacking, default and keyword arguments
-- [x] Struct methods
-- [x] Sorting by key, and comparing lists item by item
-- [x] Sets, and lists as map keys
-- [x] 64-bit integers: exact whole numbers, and fast `%` and `//`
-- [x] Number literals: `1e5`, `0x1F`, `0b101`, `1_000_000`
-- [x] Repeating lists and text: `[0] * n`, `"ab" * 3`
-- [x] `get` with a default, `any`/`all`, `gcd`/`lcm`
-- [x] `sorted`, and `min`/`max` with a key
-- [x] Heap (priority queue), and lists that pop from the front in constant time
-- [x] Fast text: `s[i]` and `length(s)` in constant time, short text stored without allocation
-- [x] `md5`, `sha256` and `base64`, and secure random numbers
-- [x] `assert` and `xe test`
-- [x] `main()` as the entry point, and `test "name":` blocks
-- [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
-- [x] Top-level code as fast as code in functions
-- [x] `enum` and `match`, `finally`, `const`, nested functions and closures
-- [ ] Type annotations
-- [ ] Native layouts for structs and typed lists
-- [ ] Standard library: trigonometry and logarithms, `permutations`/`combinations`
-- [ ] `xe fmt`
-- [ ] Package manager
-- [ ] Concurrency (threads or tasks)
-- [ ] Language Server Protocol (LSP) and VS Code Extension
-
-[View the full TODO list →](TODO.md)
-
----
+XE is built and maintained by one person. If it is useful to you, you can support the work through [GitHub Sponsors](https://github.com/sponsors/v8v88v8v88) or [Ko-fi](https://ko-fi.com/v8v88v8v88).
 
 ## License
 
-The XE compiler is licensed under the **GPL-3.0-or-later** license. See the [LICENSE](LICENSE) file for details.
-
-Programs you compile with XE are yours: the [XE Runtime Library Exception](RUNTIME-EXCEPTION) lets you distribute them under any license you choose, even though they contain parts of the XE runtime.
+The compiler is licensed under [GPL-3.0-or-later](LICENSE). Programs you build with XE are yours to license however you like: the [XE Runtime Library Exception](RUNTIME-EXCEPTION) covers the runtime code that gets compiled into them.
