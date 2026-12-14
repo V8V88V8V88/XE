@@ -1030,6 +1030,7 @@ impl ModuleCompiler {
         let kind = match &pattern.kind {
             PatternKind::Wildcard => PatternKind::Wildcard,
             PatternKind::Capture(name) => {
+                self.check_not_constant(name, resolver, scopes, &pattern.span)?;
                 PatternKind::Capture(self.resolve_target(name, resolver, scopes, ctx))
             }
             PatternKind::Literal(value) => PatternKind::Literal(value.clone()),
@@ -1056,10 +1057,14 @@ impl ModuleCompiler {
                     .iter()
                     .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
                     .collect::<Result<_, XeError>>()?,
-                rest: rest.as_ref().map(|name| {
-                    name.as_ref()
-                        .map(|name| self.resolve_target(name, resolver, scopes, ctx))
-                }),
+                rest: match rest {
+                    Some(Some(name)) => {
+                        self.check_not_constant(name, resolver, scopes, &pattern.span)?;
+                        Some(Some(self.resolve_target(name, resolver, scopes, ctx)))
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                },
                 after: after
                     .iter()
                     .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))

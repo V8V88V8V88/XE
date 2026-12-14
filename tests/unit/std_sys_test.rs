@@ -583,3 +583,21 @@ fn xe_test_runs_each_test_block_on_its_own() {
     assert!(String::from_utf8_lossy(&single.stdout).contains("2 passed; 1 failed"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_discovery_accepts_any_spacing_before_the_test_name() {
+    let dir = scratch_dir();
+    std::fs::write(dir.join("day.xe"), "test  \"spaced\":\n    assert(false)\n").unwrap();
+    std::fs::write(dir.join("tabbed.xe"), "test\t\"tabbed\":\n    assert(true)\n").unwrap();
+    std::fs::write(dir.join("plain.xe"), "tests = 1\ntest_value = \"x\"\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+        .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+        .arg("test")
+        .arg(&dir)
+        .output()
+        .expect("run xe test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("day.xe: spaced"), "{stdout}");
+    assert!(stdout.contains("1 passed; 1 failed"), "{stdout}");
+}

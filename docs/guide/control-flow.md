@@ -147,7 +147,7 @@ match command:
         print("unknown command")
 ```
 
-Patterns can be literals (`0`, `"hi"`, `none`), `_` for anything, a name that captures the value, dotted names like `Color.Red`, enum variants and structs with field patterns (`Shape.Circle(r)`, `Point(x, 0)`), lists (`[first, *rest]`) and alternatives (`1 | 2 | 3`). A `case` can add a guard with `if`. When no case matches, nothing happens.
+Patterns can be literals (`0`, `"hi"`, `none`), `_` for anything, a name that captures the value, dotted names like `Color.Red`, enum variants and structs with field patterns (`Shape.Circle(r)`, `Point(x, 0)`), lists (`[first, *rest]`) and alternatives (`1 | 2 | 3`). A `case` can add a guard with `if`; the pattern's captures are assigned before the guard runs, so they keep their values even when the guard is false. When no case matches, nothing else happens.
 
 Matching on an enum reads naturally:
 

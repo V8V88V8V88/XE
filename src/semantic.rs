@@ -383,6 +383,7 @@ impl SemanticAnalyzer {
                         variants.iter().map(|v| (v.name.clone(), v.fields.clone())).collect(),
                     );
                     let method_names = self.register_methods(name, XeType::Enum(name.clone()), "enum value", methods)?;
+                    check_unique_names(&method_names, &stmt.span)?;
                     for method in &method_names {
                         if field_names.contains(method) || variant_names.contains(method) {
                             return Err(XeError::new(
@@ -1661,6 +1662,7 @@ impl SemanticAnalyzer {
                 Ok(value)
             }
             Some((VarLocation::Local(index), _)) => {
+                let value = self.widen_int(value);
                 if let Some(info) = self.scopes[index].vars.get_mut(name) {
                     info.ty = value.ty.clone();
                     info.declared = true;
@@ -2348,17 +2350,14 @@ impl SemanticAnalyzer {
         for operand in operands.iter_mut().take(last) {
             let simple = matches!(
                 operand.kind,
-                TypedExpressionKind::Number(_)
-                    | TypedExpressionKind::String(_)
-                    | TypedExpressionKind::Boolean(_)
-                    | TypedExpressionKind::Identifier(_)
+                TypedExpressionKind::Number(_) | TypedExpressionKind::String(_) | TypedExpressionKind::Boolean(_)
             );
             if simple {
                 bindings.push(None);
                 continue;
             }
             self.bind_counter += 1;
-            let name = format!("__xe_chain{}", self.bind_counter);
+            let name = format!("{}chain", self.bind_counter);
             let temp = TypedExpression {
                 kind: TypedExpressionKind::Identifier(name.clone()),
                 ty: operand.ty.clone(),

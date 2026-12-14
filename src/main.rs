@@ -868,11 +868,15 @@ fn is_test_file(path: &Path, name: &str) -> bool {
         return true;
     }
     name.ends_with(".xe")
-        && fs::read_to_string(path).is_ok_and(|source| {
-            source
-                .lines()
-                .any(|line| line.starts_with("test \"") || line.starts_with("test '"))
-        })
+        && fs::read_to_string(path).map_or(true, |source| source.lines().any(starts_test_block))
+}
+
+fn starts_test_block(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("test") else {
+        return false;
+    };
+    let after = rest.trim_start_matches([' ', '\t']);
+    after.len() < rest.len() && after.starts_with(['"', '\''])
 }
 
 fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {

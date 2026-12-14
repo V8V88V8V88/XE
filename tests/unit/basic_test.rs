@@ -4208,3 +4208,70 @@ print(xs, m, p.flags, g, s(0), s(3), s(10))
     let err = run_xe("xs = [1]\nxs[0] <<= 64").unwrap_err();
     assert!(err.contains("integer overflow: 1 << 64 does not fit in 64 bits"), "{err}");
 }
+
+#[test]
+fn test_integer_locals_can_become_floats() {
+    let source = r#"
+fun a():
+    n = 1
+    n = n / 2
+    return n
+fun b():
+    x = 0
+    x += 0.5
+    return x
+fun c():
+    best = 0
+    best = max(best, 2.5)
+    return best
+fun d():
+    t = 0
+    for v in [1, 2.5]:
+        t = t + v
+    return t
+fun outer():
+    fun inner():
+        y = 1
+        y = y * 0.5
+        return y
+    return inner()
+fun main():
+    z = 2
+    z = z / 4
+    print(a(), b(), c(), d(), outer(), z)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "0.5 0.5 2.5 3.5 0.5 0.5\n");
+}
+
+#[test]
+fn test_chained_comparison_reads_operands_in_order() {
+    let source = r#"
+x = 1
+fun change():
+    global x
+    x = 10
+    return 2
+print(x < change() < 3)
+fun f():
+    __xe_chain1 = 5
+    return 0 < __xe_chain1 - 1 < __xe_chain1
+print(f())
+"#;
+    assert_eq!(run_xe(source).unwrap(), "true\ntrue\n");
+}
+
+#[test]
+fn test_pattern_captures_and_duplicate_enum_methods_are_checked() {
+    let cases = [
+        ("const X = 1\nmatch 2:\n    case X:\n        pass", "cannot assign to constant 'X'"),
+        ("const R = 1\nmatch [1, 2]:\n    case [a, *R]:\n        pass", "cannot assign to constant 'R'"),
+        (
+            "enum E:\n    A\n    fun f(self):\n        return 1\n    fun f(self):\n        return 2\nprint(E.A.f())",
+            "duplicate parameter or field name 'f'",
+        ),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}

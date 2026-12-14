@@ -32,7 +32,7 @@ fun run(shapes, command):
     match command:
         case Command.Add(shape):
             shapes.append(shape)
-        case Command.Remove(index) if index < length(shapes):
+        case Command.Remove(index) if -length(shapes) <= index < length(shapes):
             pop(shapes, index)
         case Command.Remove(index):
             print(f"no shape at {index}")
