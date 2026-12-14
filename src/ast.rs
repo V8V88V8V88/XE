@@ -22,6 +22,7 @@ pub enum XeType {
     List,
     Map,
     Struct(String),
+    Enum(String),
     Function,
     Void,
     Unknown,
@@ -56,7 +57,12 @@ impl XeType {
     pub fn is_dynamic(&self) -> bool {
         matches!(
             self,
-            XeType::Unknown | XeType::List | XeType::Map | XeType::Struct(_) | XeType::Function
+            XeType::Unknown
+                | XeType::List
+                | XeType::Map
+                | XeType::Struct(_)
+                | XeType::Enum(_)
+                | XeType::Function
         )
     }
 
@@ -95,6 +101,7 @@ impl fmt::Display for XeType {
             XeType::List => write!(f, "list"),
             XeType::Map => write!(f, "map"),
             XeType::Struct(name) => write!(f, "struct {name}"),
+            XeType::Enum(name) => write!(f, "enum {name}"),
             XeType::Function => write!(f, "function"),
             XeType::Void => write!(f, "none"),
             XeType::Unknown => write!(f, "unknown"),
@@ -138,6 +145,9 @@ pub enum StatementKind {
     Global {
         names: Vec<String>,
     },
+    Nonlocal {
+        names: Vec<String>,
+    },
     Assignment {
         name: String,
         value: Expression,
@@ -176,6 +186,15 @@ pub enum StatementKind {
         targets: Vec<Expression>,
         value: Expression,
     },
+    EnumDef {
+        name: String,
+        variants: Vec<EnumVariant>,
+        methods: Vec<Statement>,
+    },
+    Match {
+        subject: Expression,
+        cases: Vec<MatchCase>,
+    },
     /// `object[index] = value`, or `object[index] op= value` when `op` is set.
     IndexAssignment {
         object: Expression,
@@ -193,7 +212,16 @@ pub enum StatementKind {
     Try {
         body: Vec<Statement>,
         catch_variable: Option<String>,
-        handler: Vec<Statement>,
+        handler: Option<Vec<Statement>>,
+        finally: Option<Vec<Statement>>,
+    },
+    Const {
+        name: String,
+        value: Expression,
+    },
+    Test {
+        name: String,
+        body: Vec<Statement>,
     },
     Return {
         value: Option<Expression>,
@@ -233,6 +261,10 @@ pub enum ExpressionKind {
         op: UnaryOperator,
         operand: Box<Expression>,
     },
+    Comparison {
+        first: Box<Expression>,
+        rest: Vec<(BinaryOperator, Expression)>,
+    },
 
     /// Call of a named function or of a variable holding a function: `name(args)`.
     FunctionCall {
@@ -266,6 +298,7 @@ pub enum ExpressionKind {
         object: Box<Expression>,
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
+        step: Option<Box<Expression>>,
     },
 
     // Field access: obj.field
@@ -287,6 +320,95 @@ pub enum ExpressionKind {
         name: String,
         value: Box<Expression>,
     },
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Option<Vec<String>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchCase {
+    pub pattern: Pattern,
+    pub guard: Option<Expression>,
+    pub body: Vec<Statement>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatternKind {
+    Wildcard,
+    Capture(String),
+    Literal(Expression),
+    Value(Expression),
+    Class {
+        path: Expression,
+        positional: Vec<Pattern>,
+        keywords: Vec<(String, Pattern)>,
+    },
+    List {
+        before: Vec<Pattern>,
+        rest: Option<Option<String>>,
+        after: Vec<Pattern>,
+    },
+    Or(Vec<Pattern>),
+}
+
+impl Pattern {
+    pub fn is_irrefutable(&self) -> bool {
+        match &self.kind {
+            PatternKind::Wildcard | PatternKind::Capture(_) => true,
+            PatternKind::Or(alternatives) => alternatives.iter().any(Pattern::is_irrefutable),
+            _ => false,
+        }
+    }
+
+    pub fn capture_names(&self, names: &mut Vec<String>) {
+        match &self.kind {
+            PatternKind::Capture(name) => names.push(name.clone()),
+            PatternKind::Class {
+                positional, keywords, ..
+            } => {
+                for pattern in positional {
+                    pattern.capture_names(names);
+                }
+                for (_, pattern) in keywords {
+                    pattern.capture_names(names);
+                }
+            }
+            PatternKind::List { before, rest, after } => {
+                for pattern in before {
+                    pattern.capture_names(names);
+                }
+                if let Some(Some(name)) = rest {
+                    names.push(name.clone());
+                }
+                for pattern in after {
+                    pattern.capture_names(names);
+                }
+            }
+            PatternKind::Or(alternatives) => {
+                if let Some(first) = alternatives.first() {
+                    first.capture_names(names);
+                }
+            }
+            PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Value(_) => {}
+        }
+    }
+}
+
+pub fn match_is_exhaustive(cases: &[MatchCase]) -> bool {
+    cases
+        .iter()
+        .any(|case| case.guard.is_none() && case.pattern.is_irrefutable())
 }
 
 #[derive(Debug, Clone)]
@@ -315,6 +437,12 @@ pub enum BinaryOperator {
     Modulo,
     Power,
 
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
+
     // Comparison
     Equal,
     NotEqual,
@@ -334,6 +462,7 @@ pub enum BinaryOperator {
 pub enum UnaryOperator {
     Negate,
     Not,
+    BitNot,
 }
 
 /// Precedence of the prefix `not` operator: below comparisons, above `and`.
@@ -342,7 +471,7 @@ pub const FSTRING_FORMAT_CALL: &str = "f-string format";
 
 pub const NOT_PRECEDENCE: u8 = 3;
 /// Precedence of unary minus: below `**`, above `*`.
-pub const NEGATE_PRECEDENCE: u8 = 7;
+pub const NEGATE_PRECEDENCE: u8 = 11;
 
 impl BinaryOperator {
     pub fn precedence(&self) -> u8 {
@@ -357,13 +486,24 @@ impl BinaryOperator {
             | BinaryOperator::GreaterEqual
             | BinaryOperator::In
             | BinaryOperator::NotIn => 4,
-            BinaryOperator::Add | BinaryOperator::Subtract => 5,
+            BinaryOperator::BitOr => 5,
+            BinaryOperator::BitXor => 6,
+            BinaryOperator::BitAnd => 7,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => 8,
+            BinaryOperator::Add | BinaryOperator::Subtract => 9,
             BinaryOperator::Multiply
             | BinaryOperator::Divide
             | BinaryOperator::FloorDivide
-            | BinaryOperator::Modulo => 6,
-            BinaryOperator::Power => 8,
+            | BinaryOperator::Modulo => 10,
+            BinaryOperator::Power => 12,
         }
+    }
+
+    pub fn is_ordering(&self) -> bool {
+        matches!(
+            self,
+            BinaryOperator::Less | BinaryOperator::Greater | BinaryOperator::LessEqual | BinaryOperator::GreaterEqual
+        )
     }
 
     pub fn is_right_associative(&self) -> bool {
@@ -379,6 +519,11 @@ impl BinaryOperator {
             BinaryOperator::FloorDivide => "//",
             BinaryOperator::Modulo => "%",
             BinaryOperator::Power => "**",
+            BinaryOperator::BitAnd => "&",
+            BinaryOperator::BitOr => "|",
+            BinaryOperator::BitXor => "^",
+            BinaryOperator::ShiftLeft => "<<",
+            BinaryOperator::ShiftRight => ">>",
             BinaryOperator::Equal => "==",
             BinaryOperator::NotEqual => "!=",
             BinaryOperator::Less => "<",
@@ -400,6 +545,7 @@ pub struct TypedProgram {
     pub statements: Vec<TypedStatement>,
     /// Module-level variables and their storage types.
     pub globals: Vec<(String, XeType)>,
+    pub cells: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -438,6 +584,7 @@ pub enum TypedStatementKind {
         defaults: Vec<TypedExpression>,
         /// Variables assigned in the body (excluding parameters and loop variables).
         locals: Vec<(String, XeType)>,
+        cells: Vec<String>,
         body: Vec<TypedStatement>,
         return_type: XeType,
     },
@@ -452,22 +599,32 @@ pub enum TypedStatementKind {
         count: usize,
         assignments: Vec<TypedStatement>,
     },
+    EnumDef {
+        name: String,
+        variants: Vec<(String, Option<Vec<String>>)>,
+        methods: Vec<(String, String)>,
+    },
+    Match {
+        subject: TypedExpression,
+        cases: Vec<TypedMatchCase>,
+    },
     IndexAssignment {
         object: TypedExpression,
-        index: TypedExpression,
-        value: TypedExpression,
+        index: Box<TypedExpression>,
+        value: Box<TypedExpression>,
         op: Option<BinaryOperator>,
     },
     FieldAssignment {
         object: TypedExpression,
         field: String,
-        value: TypedExpression,
+        value: Box<TypedExpression>,
         op: Option<BinaryOperator>,
     },
     Try {
         body: Vec<TypedStatement>,
         catch_variable: Option<String>,
-        handler: Vec<TypedStatement>,
+        handler: Option<Vec<TypedStatement>>,
+        finally: Option<Vec<TypedStatement>>,
     },
     Return {
         value: Option<TypedExpression>,
@@ -545,9 +702,18 @@ pub enum TypedExpressionKind {
     UnpackItem(usize),
     Lambda {
         params: Vec<String>,
-        /// Enclosing local variables the body uses, copied when the lambda is created.
-        captures: Vec<(String, XeType)>,
+        captures: Vec<String>,
+        cells: Vec<String>,
         body: Box<TypedExpression>,
+    },
+    Closure {
+        name: String,
+        params: Vec<String>,
+        defaults: Vec<TypedExpression>,
+        captures: Vec<String>,
+        locals: Vec<(String, XeType)>,
+        cells: Vec<String>,
+        body: Vec<TypedStatement>,
     },
 
     // Index access
@@ -559,6 +725,7 @@ pub enum TypedExpressionKind {
         object: Box<TypedExpression>,
         start: Option<Box<TypedExpression>>,
         end: Option<Box<TypedExpression>>,
+        step: Option<Box<TypedExpression>>,
     },
 
     // Field access
@@ -582,6 +749,37 @@ pub enum TypedExpressionKind {
     // Coercion nodes (The "Wrap/Unwrap" nodes)
     Wrap(Box<TypedExpression>),           // Native -> XeValue (Dynamic)
     Unwrap(Box<TypedExpression>, XeType), // Any type -> the given type (runtime-checked)
+    Bind {
+        name: String,
+        value: Box<TypedExpression>,
+        body: Box<TypedExpression>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct TypedMatchCase {
+    pub pattern: TypedPattern,
+    pub capture_count: usize,
+    pub captures: Vec<TypedStatement>,
+    pub guard: Option<TypedExpression>,
+    pub body: Vec<TypedStatement>,
+}
+
+#[derive(Debug, Clone)]
+pub enum TypedPattern {
+    Wildcard,
+    Capture(usize),
+    Equal(TypedExpression),
+    Fields {
+        name: String,
+        fields: Vec<(usize, TypedPattern)>,
+    },
+    List {
+        before: Vec<TypedPattern>,
+        rest: Option<Option<usize>>,
+        after: Vec<TypedPattern>,
+    },
+    Or(Vec<TypedPattern>),
 }
 
 #[derive(Debug, Clone)]
@@ -603,8 +801,20 @@ pub fn method_symbol(struct_symbol: &str, method: &str) -> String {
     format!("xe_s_{}{}_{}", struct_symbol.len(), struct_symbol, method)
 }
 
+pub fn variant_symbol(enum_symbol: &str, variant: &str) -> String {
+    format!("xe_v_{}{}_{}", enum_symbol.len(), enum_symbol, variant)
+}
+
 pub fn split_method_symbol(symbol: &str) -> Option<(&str, &str)> {
-    let rest = symbol.strip_prefix("xe_s_")?;
+    split_member_symbol(symbol, "xe_s_")
+}
+
+pub fn split_variant_symbol(symbol: &str) -> Option<(&str, &str)> {
+    split_member_symbol(symbol, "xe_v_")
+}
+
+fn split_member_symbol<'a>(symbol: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let rest = symbol.strip_prefix(prefix)?;
     let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let length: usize = rest[..digits].parse().ok()?;
     let rest = &rest[digits..];
@@ -622,8 +832,17 @@ pub fn block_always_returns(statements: &[Statement]) -> bool {
             else_block: Some(else_block),
             ..
         } => block_always_returns(then_block) && block_always_returns(else_block),
-        StatementKind::Try { body, handler, .. } => {
-            block_always_returns(body) && block_always_returns(handler)
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => {
+            finally.as_deref().is_some_and(block_always_returns)
+                || (block_always_returns(body) && handler.as_deref().is_none_or(block_always_returns))
+        }
+        StatementKind::Match { cases, .. } => {
+            match_is_exhaustive(cases) && cases.iter().all(|case| block_always_returns(&case.body))
         }
         _ => false,
     })

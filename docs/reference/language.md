@@ -14,6 +14,7 @@ For a complete list of reserved words, see the [Keyword Reference](/guide/keywor
 | `map` | `{"a": 1, 2: "b"}` | Keys are numbers, text, booleans or lists of these; keeps insertion order |
 | `set` | `set([1, 2])` | Each item once, keeps insertion order; items follow the map key rules |
 | `struct` | `Point(1, 2)` | User-defined records with named fields |
+| `enum` | `Color.Red`, `Shape.Circle(2)` | One of a fixed set of variants, optionally with fields |
 | `function` | `double`, `lambda x: x * 2` | Functions are values |
 
 ### Numbers
@@ -73,10 +74,14 @@ assigned.
 | 2 | `and` |
 | 3 | `not` |
 | 4 | `==` `!=` `<` `>` `<=` `>=` `in` `not in` |
-| 5 | `+` `-` |
-| 6 | `*` `/` `//` `%` |
-| 7 | unary `-` |
-| 8 | `**` (right-associative) |
+| 5 | `\|` |
+| 6 | `^` |
+| 7 | `&` |
+| 8 | `<<` `>>` |
+| 9 | `+` `-` |
+| 10 | `*` `/` `//` `%` |
+| 11 | unary `-` and `~` |
+| 12 | `**` (right-associative) |
 
 As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
@@ -84,6 +89,8 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 - `*` multiplies numbers, and repeats a list or text: `[0] * 3` is `[0, 0, 0]` and `"ab" * 2` is `"abab"`. The count must be a whole number from 0 up. A repeated list holds the same items, so `[[0] * w] * h` makes `h` references to one row; build a grid with `[[0] * w for y in range(h)]`.
 - `/` divides, giving an integer only when two integers divide exactly; `//` divides and rounds down; `%` takes the sign of the divisor, so `-7 % 3` is `2`.
 - `<`, `>`, `<=`, `>=` compare two numbers, two texts (alphabetically) or two lists (item by item; a shorter list that matches the start of a longer one comes first).
+- `<`, `>`, `<=` and `>=` can be chained: `0 <= r < n` means `0 <= r and r < n`, except that `r` is evaluated only once, and the chain stops at the first comparison that is false. `==`, `!=`, `in` and `not in` do not chain, and parentheses end a chain: `(a < b) < c` compares a boolean with `c`.
+- `&`, `|`, `^`, `<<`, `>>` and `~` work on whole numbers as 64-bit two's-complement integers: `6 & 3` is `2`, `1 << 4` is `16` and `~5` is `-6`. `>>` keeps the sign, so `-16 >> 2` is `-4`. A negative shift count, a fraction, or a `<<` result that does not fit in 64 bits is an error. `&=`, `|=`, `^=`, `<<=` and `>>=` update a variable in place.
 - `==` compares values deeply. Numbers compare exactly, the same way map keys and sets do, so `3 == 3.0` is `true` but `0.1 + 0.2 == 0.3` is `false`, as in Python, Go and Rust. To compare results of float arithmetic, check the difference: `abs(a - b) < 1e-9`.
 - `in` checks list membership, substrings in text, items in sets, and keys in maps and structs.
 - `and`, `or` and `not` accept any value and use its truthiness.
@@ -93,6 +100,11 @@ As in Python, `not a == b` means `not (a == b)` and `-2 ** 2` is `-4`.
 
 `false`, `none`, `0`, `""`, `[]` and `{}` are false. Every other value is true. Conditions
 in `if`, `elif` and `while` accept any value.
+
+`const NAME = value` defines a module-level constant. It can only be used at the top
+level of a module, and any later assignment to the name is a compile error, including
+from other modules (`geo.PI = 3`). A constant cannot be rebound, but a constant list or
+map can still be changed in place (`TAGS.append("x")`).
 
 ### Assignment
 
@@ -137,6 +149,17 @@ print(f"{price:,.2f} | {42:>6} | {0.25:.0%} | {255:#x}")   # 1,234.50 |     42 |
 
 The specification is literal text; `{x:{width}}` is not supported.
 
+Three quotes start text that can span lines. Line breaks are kept, `"` needs no escape,
+and a `\` at the end of a line joins it to the next one:
+
+```xe
+message = """Dear Ada,
+  thanks for the "great" talk.
+Regards"""
+```
+
+f-strings can be triple-quoted too (`f"""..."""`); each expression in `{}` must be on one line.
+
 ## Indexing and slicing
 
 ```xe
@@ -144,10 +167,14 @@ items = [10, 20, 30, 40]
 print(items[0], items[-1])   # 10 40
 print(items[1:3], items[:2]) # [20, 30] [10, 20]
 print("hello"[1:-1])         # ell
+print(items[::2], items[::-1]) # [10, 30] [40, 30, 20, 10]
+print("hello"[::-1])         # olleh
 ```
 
 Slices return new lists or texts. Slice bounds outside the sequence are clamped; index
-access outside it is a runtime error.
+access outside it is a runtime error. A third number is the step: `items[start:end:step]`
+takes every `step`-th item, and a negative step walks backwards. A step of 0 is a runtime
+error.
 
 ## Control flow
 
@@ -158,7 +185,10 @@ access outside it is a runtime error.
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
 - `break`, `continue`, `pass`
-- `try:` / `catch name:` (see [Errors](#errors))
+- `try:` / `catch name:` / `finally:` (see [Errors](#errors))
+- A block can also be simple statements on the same line as its header: `if x > 0: print(x)`.
+- `;` separates simple statements on one line: `a = 1; b = 2`.
+- `match value:` with `case pattern:` blocks (see [Match](#match))
 
 ## Comprehensions
 
@@ -183,7 +213,8 @@ fun area(width, height):
 - A function without a `return` value returns `none`.
 - `return a, b` returns the list `[a, b]`, which can be unpacked with `x, y = f()`.
 - `fun`, `fn` and `function` are interchangeable.
-- Functions and structs can only be defined at the top level of a module.
+- Structs can only be defined at the top level of a module. Functions can also be defined
+  inside other functions (see [Nested functions and closures](#nested-functions-and-closures)).
 - Functions are values: they can be stored in variables, passed to other functions and
   returned from them.
 
@@ -218,8 +249,39 @@ print(greet(greeting = "Hi", name = "Bob"))
   they are written.
 - Built-in functions and lambdas take positional arguments only.
 
-`lambda params: expression` creates an anonymous function. A lambda can use the
-variables around it; their values are copied when the lambda is created.
+`lambda params: expression` creates an anonymous function. Like nested functions, a
+lambda uses the variables around it by reference (see below).
+
+### Nested functions and closures
+
+A function defined inside another function is a local variable of the outer function.
+It can be called, returned and passed around, and it can call itself:
+
+```xe
+fun make_counter():
+    count = 0
+    fun increment(step = 1):
+        nonlocal count
+        count += step
+        return count
+    return increment
+
+counter = make_counter()
+counter()
+print(counter(10)) # 11
+```
+
+- Nested functions and lambdas use the variables of the enclosing functions by reference:
+  if a variable changes after the function is created, the function sees the new value,
+  and functions created by the same call share the variable.
+- To assign a variable of an enclosing function, declare it with `nonlocal name`.
+  Without `nonlocal`, assigning a name makes it local to the nested function.
+- `for` loop and comprehension variables are fresh in every iteration, so
+  `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2.
+- A default value of a nested function is evaluated in the enclosing function each time
+  it is used.
+- Reading a variable from a closure before the enclosing function has assigned it is a
+  runtime error.
 
 ### Method-call syntax
 
@@ -243,6 +305,8 @@ Scope follows Python:
   names first assigned inside `if`, `while` or `try` blocks.
 - Reading a local before it has been assigned on every path is a compile error.
 - Functions can read module-level variables. To assign one, declare it with `global name`.
+- Nested functions can read the variables of enclosing functions. To assign one, declare
+  it with `nonlocal name`.
 - Names assigned at the top level of a module, including inside blocks, are module-level
   variables. A `for` loop variable belongs to its loop.
 - Local variables, functions and imports can shadow built-in functions.
@@ -295,6 +359,84 @@ When the compiler knows a value is a struct, calling its method is a direct nati
 Otherwise the method is looked up when the program runs. Method names must differ from
 field names.
 
+## Enums
+
+An enum lists the variants a value can be. A variant can carry fields:
+
+```xe
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Empty
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3.14159 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+light = Color.Red
+c = Shape.Circle(2)
+r = Shape.Rect(width = 2, height = 3)
+print(light, c, c.radius, r.area())   # Color.Red Shape.Circle(radius: 2) 2 6
+```
+
+- A variant without parentheses is a value (`Color.Red`); a variant with fields is a
+  constructor that takes positional or keyword arguments (`Shape.Circle(2)`).
+- Enum values print as `Color.Red` and `Shape.Circle(radius: 2)`, and `type()` returns `"enum"`.
+- `==` compares the variant and its fields. Variants without fields can be map keys.
+- Fields are read with `value.field`. Enum values cannot be changed.
+- Functions inside the enum body are methods, as in structs.
+- Using a variant the enum does not declare, such as `Color.Purple`, is a compile error.
+
+## Match
+
+`match` compares a value against patterns. The first `case` whose pattern matches runs;
+if no case matches, nothing happens.
+
+```xe
+fun describe(value):
+    match value:
+        case 0:
+            return "zero"
+        case 1 | 2 | 3:
+            return "small"
+        case n if type(n) == "number" and n > 100:
+            return f"big ({n})"
+        case Shape.Circle(r):
+            return f"circle of radius {r}"
+        case Point(x, 0):
+            return f"on the x axis at {x}"
+        case [first, *rest]:
+            return f"list starting with {first}"
+        case _:
+            return "something else"
+```
+
+| Pattern | Matches |
+| --- | --- |
+| `0`, `-1`, `"hi"`, `true`, `none` | A value equal to the literal |
+| `_` | Anything |
+| `name` | Anything, and assigns it to `name` |
+| `Color.Red`, `config.LIMIT` | A value equal to the dotted name |
+| `Shape.Rect(w, 0)`, `Shape.Rect(height = h)` | An enum variant whose fields match |
+| `Point(x, y)`, `Point(y = 0)` | A struct whose fields match (positional fields in declaration order) |
+| `[]`, `[a, b]`, `[first, *rest]`, `[*_, last]` | A list of that length; `*name` collects the remaining items |
+| `1 \| 2 \| 3` | Any of the alternatives (each must assign the same names) |
+
+- `case pattern if condition:` only runs when the condition is also true.
+- Names assigned by a pattern are ordinary variables, so they are still set after the `match`.
+- `match` and `case` are only keywords at the start of a `match` statement, so they can
+  still be used as variable names.
+
 ## Modules and imports
 
 XE modules are other `.xe` files, resolved relative to the importing file
@@ -310,6 +452,40 @@ from geometry import area, unit as one
 - `from m import name` binds individual functions, structs or variables.
 - Imports must appear at the top level, before executable statements.
 - A module's top-level code runs once, before the code of the module that imports it.
+
+## Entry point and tests
+
+If the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the
+file's top-level code. Importing the file never calls it, so a module can hold a whole
+program and still be imported by another file or by its tests.
+
+```xe
+limit = 10
+
+fun main():
+    for i in range(limit):
+        print(i)
+```
+
+- A file that calls `main()` itself, anywhere in its top-level code, runs it only that once.
+- `main` cannot have parameters without default values; use `args()` for command-line arguments.
+- Keep side effects such as `print` and `read_file` in `main()`, and constants at the top level.
+
+`test "name":` followed by an indented block is a test. `xe test` runs each test on its own
+after the file's top-level code (see [`xe test`](/reference/cli#test)); `xe run` and
+`xe compile` leave tests out of the program.
+
+```xe
+fun double(x):
+    return x * 2
+
+test "double works on negative numbers":
+    assert_equal(double(-3), -6)
+```
+
+- Tests are allowed only at the top level of a file, and two tests in one file cannot share a name.
+- A test can read the file's top-level variables; variables it assigns are its own.
+- `test` is a keyword only when a text literal follows it, so `test` still works as a name.
 
 ## Built-in functions
 
@@ -331,10 +507,13 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `sort(list)`, `sort(list, key = f)` | Sort in place, by `f(item)` if a key is given; return the list |
 | `sorted(items)`, `sorted(items, key = f)` | A new sorted list of the items of a list, set, text or map (its keys) |
 | `reverse(list)` | Reverse in place; return the list |
+| `list()`, `list(items)` | A new list, empty or with the items of a list, set, text (its characters) or map (its keys) |
+| `index_of(list, item)`, `index_of(text, part)` | Position of the first equal item, or of `part` in text; -1 if absent |
 | `heap_push(list, item)`, `heap_pop(list)` | Use a list as a min-heap: add an item, or remove and return the smallest |
 | `copy(value)` | Shallow copy of a list, map, set or struct |
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
 | `get(map, key)`, `get(map, key, default)` | The value for `key`, or `default` (`none` if not given) when it is missing |
+| `setdefault(map, key, default)` | The value for `key`; when it is missing, `default` is stored first and returned |
 | `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set |
 | `add(set, item)` | Add an item; `true` when it was not already there |
 | `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | A new set from two sets, lists or texts |
@@ -346,8 +525,13 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `upper`, `lower`, `trim`, `replace(text, old, new)` | Text transforms |
 | `starts_with`, `ends_with`, `find(text, part)` | Text search (`find` returns -1 if absent) |
 | `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)` | Math (`round` rounds halves away from zero) |
-| `min(...)`, `max(...)`, `sum(list)` | `min`/`max` take several values, or one list, set, text or map; `key = f` compares by `f(item)` and returns the first best item |
+| `min(...)`, `max(...)`, `sum(items)` | `min`/`max` take several values, or one list, set, text or map; `key = f` compares by `f(item)` and returns the first best item |
 | `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
+| `pow(a, b)`, `pow(a, b, mod)` | `a ** b`; with `mod`, `a ** b % mod` computed without overflow, for whole numbers |
+| `divmod(a, b)` | `[a // b, a % b]` |
+| `isqrt(n)` | The whole square root of a whole number from 0 up, rounded down and exact for every 64-bit integer |
+| `hex(n)`, `oct(n)`, `bin(n)` | Text of a whole number in base 16, 8 or 2: `hex(255)` is `"0xff"` and `bin(-5)` is `"-0b101"` |
+| `log(x)`, `log(x, base)`, `exp(x)`, `sin(x)`, `cos(x)`, `pi` | Natural or base-`base` logarithm, `e ** x`, sine and cosine in radians, and the constant π; `pi` can still be used as a variable name |
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
 | `random()` | Pseudo-random number in [0, 1); for passwords, tokens or keys use `secure_random()` |
 | `args()` | Command-line arguments as a list of text |
@@ -377,6 +561,18 @@ try:
 catch err:
     print("not a number:", err)
     value = 0
+```
+
+A `finally:` block runs after the `try` (and `catch`) blocks however they end: normally,
+with an error, or through `return`, `break` or `continue`. An error that is not caught
+continues after the `finally` block. A `try` needs a `catch`, a `finally`, or both.
+
+```xe
+fun read_config(path):
+    try:
+        return read_file(path)
+    finally:
+        print("done reading", path)
 ```
 
 ## Formatting

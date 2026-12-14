@@ -103,7 +103,9 @@ else:
     print("Keep going")
 ```
 
-Comparison operators: `==`, `!=`, `<`, `>`, `<=`, `>=` (numbers, or text alphabetically), and `in` / `not in` for membership.
+Comparison operators: `==`, `!=`, `<`, `>`, `<=`, `>=` (numbers, or text alphabetically), and `in` / `not in` for membership. Ordering comparisons chain, so `0 <= r < rows` checks both bounds at once.
+
+Bitwise operators on whole numbers: `&`, `|`, `^`, `<<`, `>>` and `~`, with `&=`, `|=`, `^=`, `<<=` and `>>=`.
 
 Logical operators: `and`, `or`, `not`. As in Python, `not x == 5` means `not (x == 5)`.
 

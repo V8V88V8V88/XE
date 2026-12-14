@@ -13,6 +13,7 @@ XE infers types. Numbers, text and booleans whose types are known are compiled t
 | `list` | `[1, 2, 3]` | Ordered, mutable, zero-based |
 | `map` | `{"a": 1, "b": 2}` | Key-value pairs in insertion order |
 | `struct` | `Point(10, 20)` | User-defined records with named fields |
+| `enum` | `Color.Red`, `Shape.Circle(2)` | One of a fixed set of variants |
 | `function` | `print`, `lambda x: x + 1` | Functions are values |
 
 Check a value's runtime type with `type(...)`:
@@ -60,7 +61,7 @@ print(-7 // 2, -7 % 3)               # -4 2
 
 Division and modulo by zero raise runtime errors instead of silently returning fallback values.
 
-Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `random()`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`.
+Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `pow`, `divmod`, `isqrt`, `log`, `exp`, `sin`, `cos`, `random()`, and the constant `pi`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`. `pow(a, b, mod)` gives `a ** b % mod` without overflow, and `hex`, `oct` and `bin` write a whole number as text in base 16, 8 or 2.
 
 ## Text
 
@@ -89,6 +90,14 @@ print(f"{name} scored {score + 1} points")
 ```
 
 Use <code v-pre>{{</code> and <code v-pre>}}</code> for literal braces.
+
+Three quotes make text that spans several lines:
+
+```xe
+poem = """Roses are red,
+violets are blue."""
+print(poem)
+```
 
 `*` repeats text: `"ab" * 3` is `"ababab"`.
 
@@ -121,6 +130,8 @@ print(result == none) # true
 items = [10, 20, 30]
 print(items[0], items[-1]) # 10 30
 print(items[1:])           # [20, 30]
+print(items[::-1])         # [30, 20, 10]
+print(index_of(items, 20)) # 1 (-1 if absent)
 print(length(items))
 
 items[1] = 99
@@ -164,7 +175,14 @@ grid = [[0] * 4 for y in range(3)]        # 3 separate rows
 print(any([x > 3 for x in [1, 5]]), all([x > 3 for x in [1, 5]]))   # true false
 ```
 
-Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)`, `min(list)`, `max(list)`, `range(...)`.
+`list()` makes a new list from the items of anything you can loop over:
+
+```xe
+print(list("abc"))          # ["a", "b", "c"]
+print(list(set([2, 1])))    # the set's items as a list
+```
+
+Other list functions: `remove(list, value)`, `reverse(list)`, `copy(list)`, `sum(list)` (a set works too), `min(list)`, `max(list)`, `range(...)`.
 
 ### Queues and heaps
 
@@ -233,6 +251,15 @@ counts = {}
 for word in split("a b a"):
     counts[word] = get(counts, word, 0) + 1
 print(counts)   # {"a": 2, "b": 1}
+```
+
+`setdefault(map, key, default)` returns the value for `key`, storing `default` first when the key is missing. It groups items without checking for the key:
+
+```xe
+groups = {}
+for word in ["apple", "avocado", "banana"]:
+    append(setdefault(groups, word[0], []), word)
+print(groups)
 ```
 
 A list key is copied when it is stored, so changing the list afterwards does not change the key. This makes lists useful as positions on a grid:
@@ -306,6 +333,23 @@ a = Account("Ada")
 a.deposit(30).deposit(12)
 print(a.describe()) # Ada: 42
 ```
+
+## Enums
+
+An enum is a type with a fixed set of variants. Variants can have fields:
+
+```xe
+enum Status:
+    Active
+    Banned(reason)
+
+user = Status.Banned("spam")
+print(user)          # Status.Banned(reason: "spam")
+print(user.reason)   # spam
+print(Status.Active == Status.Active) # true
+```
+
+Enum values cannot be changed. Variants without fields can be used as map keys, and an enum can have methods just like a struct. Use [`match`](/guide/control-flow#match) to handle each variant.
 
 ## Conversion rules
 

@@ -129,6 +129,41 @@ total = sum(n for n in range(101))             # 5050
 
 The loop variables of a comprehension are only visible inside it.
 
+## `match`
+
+`match` picks the first `case` whose pattern fits the value:
+
+```xe
+command = ["move", 3, 4]
+
+match command:
+    case ["quit"]:
+        print("bye")
+    case ["move", x, y]:
+        print(f"moving to {x}, {y}")
+    case [name, *args] if length(args) > 2:
+        print(f"{name} has too many arguments")
+    case _:
+        print("unknown command")
+```
+
+Patterns can be literals (`0`, `"hi"`, `none`), `_` for anything, a name that captures the value, dotted names like `Color.Red`, enum variants and structs with field patterns (`Shape.Circle(r)`, `Point(x, 0)`), lists (`[first, *rest]`) and alternatives (`1 | 2 | 3`). A `case` can add a guard with `if`; the pattern's captures are assigned before the guard runs, so they keep their values even when the guard is false. When no case matches, nothing else happens.
+
+Matching on an enum reads naturally:
+
+```xe
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+
+fun area(shape):
+    match shape:
+        case Shape.Circle(r):
+            return 3.14159 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+```
+
 ## `break`
 
 `break` exits the nearest loop immediately.
@@ -190,6 +225,24 @@ print(safe_divide(1, 0))
 ```
 
 Raise your own errors with `error("message")`.
+
+## `finally`
+
+A `finally` block always runs when the `try` statement ends, whether the body finished, an error was caught, an error was not caught, or `return`, `break` or `continue` left the block. Use it for clean-up:
+
+```xe
+fun process(items):
+    print("start")
+    try:
+        for item in items:
+            if item < 0:
+                return "negative found"
+        return "all good"
+    finally:
+        print("finished")
+```
+
+`catch` is optional when there is a `finally` block; an error that is not caught keeps going after `finally` runs.
 
 ## Scope inside control-flow blocks
 

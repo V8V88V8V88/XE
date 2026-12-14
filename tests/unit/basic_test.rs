@@ -2971,6 +2971,330 @@ print(f(3, 5))
 }
 
 #[test]
+fn test_multiline_strings() {
+    let source = "text = \"\"\"first line\n  second \"quoted\" and \"\"two\"\"\nthird\\tend\\\n joined\"\"\"\nprint(text)\nprint(length(\"\"\"a\nb\"\"\"), \"\"\"\"\"\" == \"\")\nif true:\n    s = \"\"\"\nnot indented\n    still inside\"\"\"\n    print(s)\nprint(\"after\")\nname = \"XE\"\nprint(f\"\"\"Hi {name}\ntotal {1 + 2} {{x}} \"q\" \"\"\")\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "first line\n  second \"quoted\" and \"\"two\"\"\nthird\tend joined\n3 true\n\nnot indented\n    still inside\nafter\nHi XE\ntotal 3 {x} \"q\" \n"
+    );
+}
+
+#[test]
+fn test_multiline_string_errors_and_lines() {
+    let err = run_xe("x = 1\ns = \"\"\"never closed\nprint(1)\n").unwrap_err();
+    assert!(err.contains("line 2, column 5: unterminated string"), "{err}");
+
+    let err = run_xe("s = \"\"\"a\nb\nc\"\"\"\nprint(undefined_name)\n").unwrap_err();
+    assert!(err.contains("line 4, column 7: undefined variable 'undefined_name'"), "{err}");
+
+    let err = run_xe("s = \"\"\"a\nb\"\"\"\nprint(1 / 0)\n").unwrap_err();
+    assert!(err.contains("at line 3: division by zero"), "{err}");
+
+    let err = run_xe("x = f\"\"\"a {1 +\n2} b\"\"\"\n").unwrap_err();
+    assert!(err.contains("must be on one line"), "{err}");
+}
+
+#[test]
+fn test_finally() {
+    let source = r#"
+fun pick(x):
+    try:
+        if x > 0:
+            return "positive"
+        return "other"
+    finally:
+        print("finally", x)
+
+print(pick(1))
+print(pick(-1))
+
+fun override():
+    try:
+        return 1
+    finally:
+        return 2
+print(override())
+
+for i in range(5):
+    try:
+        if i == 1:
+            continue
+        if i == 3:
+            break
+        print("loop", i)
+    finally:
+        print("cleanup", i)
+
+try:
+    try:
+        error("inner")
+    finally:
+        print("inner finally")
+catch e:
+    print("caught", e)
+
+try:
+    error("first")
+catch e:
+    print("handler", e)
+finally:
+    print("after handler")
+
+fun swallow():
+    for i in range(3):
+        try:
+            error("x")
+        finally:
+            continue
+    return "swallowed"
+print(swallow())
+
+fun assigned():
+    try:
+        v = 1
+    finally:
+        w = 2
+    return v + w
+print(assigned())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "finally 1\npositive\nfinally -1\nother\n2\nloop 0\ncleanup 0\ncleanup 1\nloop 2\ncleanup 2\ncleanup 3\ninner finally\ncaught inner\nhandler first\nafter handler\nswallowed\n3"
+    );
+}
+
+#[test]
+fn test_finally_with_uncaught_errors() {
+    let source = "fun f():\n    try:\n        error(\"deep\")\n    finally:\n        print(\"cleanup\")\n        x = 1\nf()\n";
+    let output = xe_command_output(source);
+    assert!(output.0.contains("cleanup"), "{output:?}");
+    assert!(output.1.contains("at line 3: deep"), "{output:?}");
+
+    let source = "try:\n    error(\"a\")\ncatch e:\n    error(\"handler \" + e)\nfinally:\n    print(\"fin\")\n";
+    let output = xe_command_output(source);
+    assert!(output.0.contains("fin"), "{output:?}");
+    assert!(output.1.contains("at line 4: handler a"), "{output:?}");
+}
+
+fn xe_command_output(source: &str) -> (String, String) {
+    let id = get_unique_id();
+    let temp_dir = std::env::temp_dir().join(format!("xe_output_test_{id}"));
+    let _ = fs::create_dir_all(&temp_dir);
+    let xe_file = temp_dir.join("input.xe");
+    fs::write(&xe_file, source).unwrap();
+    let output = xe_command().arg("run").arg(&xe_file).output().unwrap();
+    let _ = fs::remove_dir_all(&temp_dir);
+    (
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn test_try_errors() {
+    let err = run_xe("try:\n    pass\nprint(1)\n").unwrap_err();
+    assert!(err.contains("expected 'catch' or 'finally'"), "{err}");
+    let err = run_xe("fun f():\n    try:\n        v = 1\n    finally:\n        print(v)\n").unwrap_err();
+    assert!(err.contains("might not be assigned"), "{err}");
+}
+
+#[test]
+fn test_constants() {
+    let source = r#"
+const LIMIT = 3
+const NAMES = ["a", "b"]
+NAMES.append("c")
+fun double():
+    return LIMIT * 2
+fun shadow(LIMIT):
+    LIMIT = LIMIT + 1
+    return LIMIT
+print(LIMIT, NAMES, double(), shadow(10), [LIMIT for LIMIT in range(2)], LIMIT)
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "3 [\"a\", \"b\", \"c\"] 6 11 [0, 1] 3");
+    let rust_code = compile_xe("const PI = 3.14\nprint(PI)\n").unwrap();
+    assert!(rust_code.contains("let mut l_xe_m0_PI: XeNum"), "{rust_code}");
+}
+
+#[test]
+fn test_constant_errors() {
+    let cases = [
+        "const X = 1\nX = 2",
+        "const X = 1\nX += 2",
+        "const X = 1\nX, y = 1, 2",
+        "const X = 1\nfor X in range(2):\n    print(X)",
+        "const X = 1\nfun f():\n    global X\n    X = 3",
+        "const X = 1\nfun f():\n    X = 3",
+        "const X = 1\ntry:\n    error(\"e\")\ncatch X:\n    pass",
+        "const X = 1\nconst X = 2",
+    ];
+    for source in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("cannot assign to constant 'X'"), "{source}: {err}");
+    }
+    for source in ["fun f():\n    const Y = 1", "if true:\n    const Y = 1"] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("'const' can only be used at the top level"), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_constants_across_modules() {
+    let geo = "const PI = 3.14\nconst TAGS = [\"x\"]\nfun area(r):\n    return PI * r * r\n";
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                "import geo\nfrom geo import PI, TAGS\nTAGS.append(\"y\")\nprint(geo.PI, PI, geo.area(1), TAGS)\n",
+            ),
+            ("geo.xe", geo),
+        ],
+    )
+    .unwrap();
+    assert_eq!(output.trim(), "3.14 3.14 3.14 [\"x\", \"y\"]");
+
+    for main in [
+        "import geo\ngeo.PI = 3\n",
+        "import geo\ngeo.PI += 1\n",
+        "import geo\na, geo.PI = 1, 2\n",
+        "from geo import PI\nfun f():\n    PI = 3\n",
+    ] {
+        let err = run_xe_project("main.xe", &[("main.xe", main), ("geo.xe", geo)]).unwrap_err();
+        assert!(err.contains("cannot assign to constant 'PI'"), "{main}: {err}");
+    }
+}
+
+#[test]
+fn test_one_line_blocks_and_semicolons() {
+    let source = r#"
+x = 3
+if x > 2: print("big")
+elif x > 1: print("medium")
+else: print("small")
+fun sq(n): return n * n
+print(sq(4))
+n = 3
+while n > 0: n -= 1
+print(n)
+a = 1; b = 2; print(a + b);
+for v in [1, 2]: print("v", v); print("w", v)
+repeat 2 times: print("rep")
+try: error("q")
+catch e: print("caught", e)
+finally: print("done")
+struct P:
+    x
+    fun get(self): return self.x
+print(P(9).get())
+fun early(): return; print("unreachable")
+print(early())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "big\n16\n0\n3\nv 1\nw 1\nv 2\nw 2\nrep\nrep\ncaught q\ndone\n9\nnone"
+    );
+    for source in ["if true: if true: print(1)", "x = 1; if x: print(1)", "if true: for i in []: pass"] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("must start on its own line"), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_top_level_variables_keep_their_meaning() {
+    let source = r#"
+count = 0
+fun bump():
+    global count
+    count += 1
+limit = 3
+fun reads():
+    return limit * 2
+bump()
+bump()
+limit = 10
+k = 2
+f = lambda v: v * k
+k = 5
+total = 0
+for i in range(5):
+    total += i
+words = []
+n = 0
+while true:
+    n += 1
+    if n > 2:
+        break
+    append(words, f"w{n}")
+a, b = 1, 2
+a, b = b, a
+if total > 3:
+    q = "big"
+else:
+    q = "small"
+try:
+    t = 1
+    error("boom")
+catch e:
+    t = 2
+print(count, reads(), f(3), total, words, n, a, b, q, t, e)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "2 20 15 10 [\"w1\", \"w2\"] 3 2 1 big 2 boom\n");
+    for source in [
+        "print(x)\nx = 1\n",
+        "if length(args()) > 5:\n    y = 2\nprint(y)\n",
+        "while false:\n    w = 1\nprint(w)\n",
+        "try:\n    error(\"x\")\n    c = 3\ncatch e:\n    pass\nprint(c)\n",
+    ] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains("was used before it was assigned"), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_slices_with_a_step() {
+    let source = r#"
+xs = [0, 1, 2, 3, 4, 5, 6]
+print(xs[::-1], xs[::2], xs[1::3], xs[5:1:-2], xs[-1:-8:-3], xs[:3:], xs[9:0:-1], xs[2:5:-1])
+print("héllo"[::-1], "abcdef"[1::2], "abc"[::])
+fun flip(text):
+    return text[::-1]
+fun evens(items, step = 2):
+    return items[::step]
+print(flip("xe"), evens(xs), evens(xs, -3))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[6, 5, 4, 3, 2, 1, 0] [0, 2, 4, 6] [1, 4] [5, 3] [6, 3, 0] [0, 1, 2] [6, 5, 4, 3, 2, 1] []\nolléh bdf abc\nex [0, 2, 4, 6] [6, 3, 0]\n"
+    );
+    let err = run_xe("n = 0\nprint([1, 2][::n])").unwrap_err();
+    assert!(err.contains("slice step cannot be zero"), "{err}");
+    let err = run_xe("print([1, 2][::0.5])").unwrap_err();
+    assert!(err.contains("slice step"), "{err}");
+}
+
+#[test]
+fn test_list_and_index_of() {
+    let source = r#"
+print(list("abc"), list(), list(set([3])), list({"a": 1, "b": 2}), list(range(3)))
+xs = [5, [1, 2], "x", 5]
+copied = list(xs)
+append(copied, 9)
+print(length(xs), length(copied))
+print(index_of(xs, 5), index_of(xs, [1, 2]), index_of(xs, "y"), xs.index_of("x"), index_of("héllo", "l"))
+find_it = index_of
+print(find_it([1, 2], 2))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[\"a\", \"b\", \"c\"] [] [3] [\"a\", \"b\"] [0, 1, 2]\n4 5\n0 1 -1 2 2\n1\n"
+    );
+    assert_eq!(run_xe("list = [1]\nfun size(list):\n    return length(list)\nprint(list, size(list))").unwrap(), "[1] 1\n");
+    let err = run_xe("print(index_of(5, 1))").unwrap_err();
+    assert!(err.contains("index_of() expected a list or text, got number"), "{err}");
+}
+
+#[test]
 fn test_sorted_and_min_max_with_key() {
     let source = r#"
 xs = [3, 1, 2]
@@ -3122,4 +3446,832 @@ print(length(m), abs(x - 0.3) < 1e-9)
                     2 true\n";
     assert_eq!(run_xe(source).unwrap(), expected);
     assert_eq!(compile_and_run_binary(source).unwrap(), expected);
+}
+
+
+#[test]
+fn test_enums() {
+    let source = r#"
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Empty
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+    fun describe(self):
+        return f"{self} has area {self.area()}"
+
+print(Color.Red, Color.Red == Color.Red, Color.Red == Color.Blue, type(Color.Red))
+c = Shape.Circle(2)
+r = Shape.Rect(width = 2, height = 3)
+print(c, r, Shape.Empty, c.radius, r.height)
+print(c.area(), r.area(), Shape.Empty.area())
+print(Shape.Circle(2) == c, Shape.Circle(3) == c, c == Color.Red)
+lights = {Color.Red: "stop", Color.Green: "go"}
+print(lights[Color.Red], lights, keys(lights))
+print([s.describe() for s in [c, r, Shape.Empty]])
+make = Shape.Circle
+print(make(5), make(radius = 6))
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "Color.Red true false enum\n\
+Shape.Circle(radius: 2) Shape.Rect(width: 2, height: 3) Shape.Empty 2 3\n\
+12 6 0\n\
+true false false\n\
+stop {Color.Red: \"stop\", Color.Green: \"go\"} [Color.Red, Color.Green]\n\
+[\"Shape.Circle(radius: 2) has area 12\", \"Shape.Rect(width: 2, height: 3) has area 6\", \"Shape.Empty has area 0\"]\n\
+Shape.Circle(radius: 5) Shape.Circle(radius: 6)"
+    );
+}
+
+#[test]
+fn test_enum_methods_with_match() {
+    let source = r#"
+enum Shape:
+    Circle(radius)
+    Square(side)
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Square(s):
+                return s * s
+            case _:
+                return 0
+
+print(Shape.Square(3).area())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "9");
+}
+
+#[test]
+fn test_enum_errors() {
+    let shapes = "enum Color:\n    Red\n    Green\nenum Shape:\n    Circle(radius)\n    Rect(width, height)\n";
+    let cases = [
+        ("print(Color.Purple)", "enum 'Color' has no variant 'Purple'"),
+        ("x = Color", "enum 'Color' cannot be used as a value"),
+        ("c = Shape.Circle(1)\nc.radius = 2", "enum values cannot be changed"),
+        ("fun f(s):\n    s.radius = 5\nf(Shape.Circle(1))", "enum values cannot be changed"),
+        ("print(Color.Red())", "'Color.Red' has no fields"),
+        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 arguments, got 0"),
+        ("print(Shape.Rect(width = 1, depth = 2))", "variant 'Shape.Rect' has no field named 'depth'"),
+        ("m = {Shape.Circle(1): 1}", "Shape.Circle has fields, so it cannot be used as a map key"),
+        ("fun f(s):\n    return s.width\nprint(f(Shape.Circle(1)))", "Shape.Circle has no field 'width'"),
+        ("print(Shape.Circle(1).depth)", "Shape.depth"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(&format!("{shapes}{source}\n")).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    let definitions = [
+        ("enum E:\n    A\n    A", "duplicate parameter or field name 'A'"),
+        ("enum E:\n    A(x)\n    fun x(self):\n        return 1", "duplicate parameter or field name 'x'"),
+        ("enum E:\n    pass", "needs at least one variant"),
+        ("enum E:\n    A\nstruct E:\n    x", "'E' is already defined"),
+        ("enum E:\n    A\n    fun f():\n        return 1", "must take the enum value as its first parameter"),
+        ("fun f():\n    enum E:\n        A", "top level"),
+    ];
+    for (source, expected) in definitions {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_match_patterns() {
+    let source = r#"
+enum Color:
+    Red
+    Blue
+
+fun classify(x):
+    match x:
+        case 0:
+            return "zero"
+        case -1:
+            return "minus one"
+        case 1 | 2 | 3:
+            return "small"
+        case n if type(n) == "number" and n > 100:
+            return f"big {n}"
+        case "hi" | "hello":
+            return "greeting"
+        case true:
+            return "yes"
+        case none:
+            return "nothing"
+        case []:
+            return "empty list"
+        case [only]:
+            return f"one item {only}"
+        case [first, *rest]:
+            return f"first {first}, rest {rest}"
+        case Color.Red:
+            return "red"
+        case _:
+            return "other"
+
+for v in [0, -1, 2, 500, 50, "hi", true, none, [], [7], [1, 2, 3], Color.Red, Color.Blue]:
+    print(classify(v))
+
+match [1, [2, 3]]:
+    case [a, [b, c]]:
+        print("nested", a, b, c)
+
+match [1, 2, 3, 4]:
+    case [first, *middle, last]:
+        print(first, middle, last)
+
+match [1, 2]:
+    case [*_, 2]:
+        print("ends with 2")
+
+match 42:
+    case "nope":
+        print("no")
+print("after no match")
+
+value = 7
+match value:
+    case n:
+        captured = n * 2
+print(captured, n)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "zero\nminus one\nsmall\nbig 500\nother\ngreeting\nyes\nnothing\nempty list\none item 7\n\
+first 1, rest [2, 3]\nred\nother\nnested 1 2 3\n1 [2, 3] 4\nends with 2\nafter no match\n14 7"
+    );
+}
+
+#[test]
+fn test_match_struct_patterns_and_control_flow() {
+    let source = r#"
+struct Point:
+    x
+    y
+
+fun where(p):
+    match p:
+        case Point(0, 0):
+            return "origin"
+        case Point(x, 0):
+            return f"on x axis at {x}"
+        case Point(y = 1 | 2, x = x):
+            return f"low at {x}"
+        case Point(x, y):
+            return f"at {x}, {y}"
+        case _:
+            return "not a point"
+
+print(where(Point(0, 0)), where(Point(3, 0)), where(Point(4, 2)), where(Point(2, 5)), where(5))
+
+for i in range(5):
+    match i:
+        case 3:
+            break
+        case 1:
+            continue
+    print(i)
+
+fun pick(x):
+    match x:
+        case 1:
+            y = "one"
+        case _:
+            y = "many"
+    return y
+
+print(pick(1), pick(9))
+
+try:
+    match 1:
+        case 1:
+            error("boom")
+catch e:
+    print("caught", e)
+
+match = 3
+print(match)
+fun twice(match):
+    return match * 2
+print(twice(4))
+enum = 5
+print(enum)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "origin on x axis at 3 low at 4 at 2, 5 not a point\n0\n2\none many\ncaught boom\n3\n8\n5"
+    );
+}
+
+#[test]
+fn test_match_errors() {
+    let cases = [
+        ("enum C:\n    Red\nmatch C.Red:\n    case C.Red():\n        print(1)", "use 'case C.Red:'"),
+        ("enum C:\n    Red\nmatch 1:\n    case C.Purple:\n        print(1)", "enum 'C' has no variant 'Purple'"),
+        ("match 1:\n    case foo(a):\n        print(1)", "needs a struct or an enum variant"),
+        ("struct P:\n    x\nmatch 1:\n    case P(a, b):\n        print(1)", "'P' has 1 fields, but the pattern matches 2"),
+        ("struct P:\n    x\nmatch 1:\n    case P(z = 1):\n        print(1)", "'P' has no field 'z'"),
+        ("match 1:\n    case [a] | b:\n        print(1)", "must bind the same names"),
+        ("match [1, 2]:\n    case [a, a]:\n        print(1)", "'a' is bound more than once"),
+        ("match [1]:\n    case [*a, *b]:\n        print(1)", "only have one '*' item"),
+        ("match 1:\n    print(1)", "expected 'case'"),
+        ("match 1:\nprint(1)", "indented block of 'case' clauses"),
+        (
+            "fun f(x):\n    match x:\n        case 1:\n            y = 1\n    return y\nprint(f(1))",
+            "might not be assigned",
+        ),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_enums_and_match_across_modules() {
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                r#"import shapes
+from shapes import Shape, Light
+
+s = shapes.Shape.Circle(2)
+t = Shape.Rect(width = 2, height = 5)
+print(s, t, s.area(), t.area(), Light.Red)
+
+fun name(shape):
+    match shape:
+        case shapes.Shape.Circle(r):
+            return f"circle {r}"
+        case Shape.Rect(height = h):
+            return f"rect of height {h}"
+        case _:
+            return "?"
+
+print(name(s), name(t), shapes.describe(Light.Green))
+match shapes.LIMIT:
+    case shapes.LIMIT:
+        print("limit matched")
+"#,
+            ),
+            (
+                "shapes.xe",
+                r#"LIMIT = 10
+
+enum Light:
+    Red
+    Green
+
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+
+fun describe(light):
+    match light:
+        case Light.Red:
+            return "stop"
+        case Light.Green:
+            return "go"
+"#,
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        output.trim(),
+        "Shape.Circle(radius: 2) Shape.Rect(width: 2, height: 5) 12 10 Light.Red\ncircle 2 rect of height 5 go\nlimit matched"
+    );
+}
+
+#[test]
+fn test_enums_with_sets_json_and_one_line_cases() {
+    let source = r#"
+enum Color:
+    Red
+    Green
+enum Shape:
+    Circle(radius)
+    Empty
+seen = set([Color.Red, Color.Red, Color.Green])
+grid = {[1, 2]: Color.Red, Color.Green: "g"}
+print(length(seen), Color.Red in seen, grid[[1, 2]], grid[Color.Green], has_key(grid, Color.Red))
+match 1.0:
+    case 1: print("one")
+    case _: print("other")
+total = 0
+for v in [Shape.Circle(2), Shape.Empty, 7, [1, 2, 3]]:
+    match v:
+        case Shape.Circle(r): total += r
+        case Shape.Empty: total += 100
+        case [first, *rest]: total += first + length(rest)
+        case n if n > 5: total += n
+match [1, 2]:
+    case [a, b]:
+        pair = a + b
+print(total, pair)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "2 true Color.Red g false\none\n112 3\n");
+    let err = run_xe("enum Color:\n    Red\nprint(to_json(Color.Red))\n").unwrap_err();
+    assert!(err.contains("cannot convert the enum value Color.Red to JSON"), "{err}");
+    let err = run_xe("enum S:\n    C(r)\ns = set([S.C(1)])\n").unwrap_err();
+    assert!(err.contains("S.C has fields, so it cannot be used as a map key or set item"), "{err}");
+}
+
+
+#[test]
+fn test_closures_capture_by_reference() {
+    let source = r#"
+fun make_counter():
+    count = 0
+    fun increment(step = 1):
+        nonlocal count
+        count += step
+        return count
+    return increment
+
+c = make_counter()
+c()
+c()
+other = make_counter()
+print(c(10), other(), c())
+
+fun late():
+    x = 1
+    get = lambda: x
+    x = 2
+    return get()
+
+fun shared():
+    total = 0
+    fun add(n):
+        nonlocal total
+        total += n
+    fun read():
+        return total
+    add(5)
+    add(7)
+    return read()
+
+fun make_adder(n):
+    fun add(x):
+        return x + n
+    return add
+
+add5 = make_adder(5)
+print(late(), shared(), add5(1), make_adder(10)(1))
+
+fun forward():
+    fun helper():
+        return total * 2
+    total = 21
+    return helper()
+
+fun shadow():
+    x = "outer"
+    fun inner():
+        x = "inner"
+        return x
+    return inner() + " " + x
+
+fun deep():
+    level = 1
+    fun middle():
+        fun innermost():
+            nonlocal level
+            level += 1
+            return level
+        return innermost
+    g = middle()
+    g()
+    return g()
+
+print(forward(), shadow(), deep())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "12 1 13\n2 12 6 11\n42 inner outer 3");
+}
+
+#[test]
+fn test_nested_functions() {
+    let source = r#"
+fun fact_of(n):
+    fun fact(k):
+        if k <= 1:
+            return 1
+        return k * fact(k - 1)
+    return fact(n)
+
+fun parity(n):
+    fun is_even(k):
+        if k == 0:
+            return true
+        return is_odd(k - 1)
+    fun is_odd(k):
+        if k == 0:
+            return false
+        return is_even(k - 1)
+    return is_even(n)
+
+struct Account:
+    balance = 0
+    fun history(self):
+        log = []
+        fun record(kind, amount):
+            log.append(f"{kind} {amount}")
+            self.balance += amount
+        record("deposit", 10)
+        record("bonus", 5)
+        return log
+
+fun defaults():
+    base = 100
+    fun f(a, b = base, c = 3):
+        return a + b + c
+    base = 200
+    return [f(1), f(1, c = 0), f(b = 1, a = 1)]
+
+fun named():
+    fun inner():
+        pass
+    return inner
+
+fun early():
+    fun get():
+        return value
+    try:
+        get()
+    catch e:
+        print(e)
+    value = 3
+    return get()
+
+a = Account()
+print(fact_of(10), parity(10), parity(7))
+print(a.history(), a.balance, defaults())
+print(named(), early())
+"#;
+    assert_eq!(
+        run_xe(source).unwrap().trim(),
+        "3628800 true false\n[\"deposit 10\", \"bonus 5\"] 15 [204, 201, 5]\nvariable 'value' was used before it was assigned\n<function named.inner> 3"
+    );
+}
+
+#[test]
+fn test_closures_over_loop_variables_bind_per_iteration() {
+    let source = r#"
+fs = []
+for i in range(3):
+    fs.append(lambda: i)
+print([f() for f in fs])
+print([g(10) for g in [lambda v: v + i for i in range(3)]])
+
+fun loops():
+    out = []
+    for i in range(3):
+        fun show():
+            return i * 10
+        out.append(show)
+    return [f() for f in out]
+print(loops())
+"#;
+    assert_eq!(run_xe(source).unwrap().trim(), "[0, 1, 2]\n[10, 11, 12]\n[0, 10, 20]");
+}
+
+#[test]
+fn test_captured_variables_keep_native_types() {
+    let source = r#"
+fun fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fun make_adder(n):
+    return lambda x: x + n
+
+print(fib(20), make_adder(2)(3))
+"#;
+    let rust_code = compile_xe(source).unwrap();
+    assert!(rust_code.contains("fn xe_m0_fib(mut l_n: i64) -> i64"), "{}", rust_code);
+    assert!(rust_code.contains("let l_n: XeCell<i64> = xe_cell_of(l_n);"), "{}", rust_code);
+    assert_eq!(run_xe(source).unwrap().trim(), "6765 5");
+}
+
+#[test]
+fn test_nested_function_errors() {
+    let cases = [
+        ("nonlocal x", "'nonlocal' can only be used inside a function"),
+        ("fun f():\n    nonlocal x\n    x = 1", "defined inside another function"),
+        (
+            "fun f():\n    y = 1\n    fun g():\n        nonlocal x\n        x = 2\n    g()",
+            "no variable named 'x' in an enclosing function",
+        ),
+        (
+            "fun f():\n    x = 1\n    fun g(x):\n        nonlocal x\n    g(1)",
+            "'x' is a parameter of 'g' and cannot also be declared nonlocal",
+        ),
+        (
+            "fun f():\n    x = 1\n    fun g():\n        global x\n        nonlocal x\n    g()",
+            "both global and nonlocal",
+        ),
+        ("fun f():\n    struct P:\n        x\n    return 1", "structs can only be defined at the top level"),
+        ("if true:\n    fun f():\n        return 1", "inside another function"),
+        ("fun f():\n    for i in range(3):\n        fun g():\n            break\n    return 1", "break can only be used inside a loop"),
+        ("fun f():\n    fun g(a, b):\n        return a\n    return g(1)\nf()", "function 'f.g' expects 2 arguments, got 1"),
+        ("fun outer():\n    fun inner(n):\n        return 10 / n\n    return inner(0)\nouter()", "at line 3: division by zero"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_chained_comparisons() {
+    let source = r#"
+calls = []
+fun f(x):
+    append(calls, x)
+    return x
+print(0 <= 1 < 3, 0 < 0 < 3, 5 > 3 >= 3 > 1, "a" < "b" < "c", 1 < 2.5 < 3)
+print(f(1) < f(2) < f(3), calls)
+calls = []
+print(f(5) < f(2) < f(9), calls)
+fun inside(r, c, h, w):
+    return 0 <= r < h and 0 <= c < w
+print(inside(1, 1, 3, 3), inside(3, 0, 3, 3))
+check = lambda x: 0 < x < 10
+print(check(5), check(10), [x for x in range(10) if 2 < x <= 5])
+fun counter():
+    n = 0
+    fun step():
+        nonlocal n
+        n += 1
+        return 0 < n <= 2
+    return step
+s = counter()
+print(s(), s(), s())
+print(1 < 2 == true, (1 < 2) == true)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "true false true true true\ntrue [1, 2, 3]\nfalse [5, 2]\ntrue false\ntrue false [3, 4, 5]\ntrue true false\ntrue true\n"
+    );
+    let err = run_xe("print((1 < 2) < 3)").unwrap_err();
+    assert!(err.contains("operator '<' is not defined for boolean and number"), "{err}");
+    let err = run_xe("print(1 < \"a\" < 3)").unwrap_err();
+    assert!(err.contains("operator '<' is not defined for number and text"), "{err}");
+}
+
+#[test]
+fn test_math_functions() {
+    let source = r#"
+print(pow(2, 10), pow(2, 10, 1000), pow(3, 200, 1000000007), pow(-2, 3, 5), pow(2, 3, -5), pow(5, 0, 1), pow(2, 0.5))
+print(divmod(7, 2), divmod(-7, 2), divmod(7, -2), divmod(7.5, 2))
+print(isqrt(17), isqrt(0), isqrt(9223372036854775807), isqrt(4503599761588224))
+print(hex(255), hex(-255), bin(5), oct(8), hex(0), hex(-9223372036854775807 - 1))
+print(log(1), log(8, 2), log(1000, 10), exp(0), sin(0), cos(0), round(sin(pi / 2), 6), pi)
+to_hex = hex
+print(to_hex(16), [isqrt(x) for x in [1, 4, 10]])
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1024 24 136318165 2 -2 0 1.4142135623730951\n[3, 1] [-4, 1] [-4, -1] [3, 1.5]\n4 0 3037000499 67108864\n0xff -0xff 0b101 0o10 0x0 -0x8000000000000000\n0 3 3 1 0 1 1 3.141592653589793\n0x10 [1, 2, 3]\n"
+    );
+    let cases = [
+        ("print(pow(2, 3, 0))", "pow() modulus must not be zero"),
+        ("print(pow(2, -1, 5))", "pow() exponent must not be negative"),
+        ("print(isqrt(-1))", "isqrt() of a negative number (-1)"),
+        ("print(log(0))", "log() of a number that is not positive (0)"),
+        ("print(log(8, 1))", "log() base must be positive and not 1"),
+        ("print(hex(1.5))", "hex() argument must be a whole number, got 1.5"),
+        ("print(divmod(1, 0))", "division by zero"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_math_names_stay_usable() {
+    let source = r#"
+log = lambda x: x * 2
+print(log(3))
+fun use_pow(pow):
+    return pow(2)
+print(use_pow(lambda x: x + 100))
+struct Box:
+    log
+b = Box(lambda x: x + 1)
+print(b.log(1))
+m = {"hex": lambda x: x * 3}
+print(m.hex(2))
+pi = 3
+print(pi)
+fun divmod(a, b):
+    return "mine"
+print(divmod(7, 2))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "6\n102\n2\n6\n3\nmine\n");
+}
+
+#[test]
+fn test_sum_of_a_set_and_setdefault() {
+    let source = r#"
+print(sum(set([1, 2, 3])), sum(set()), sum([1.5, 2]))
+m = {}
+print(setdefault(m, "a", []), m)
+append(setdefault(m, "a", []), 1)
+append(m.setdefault("a", []), 2)
+print(m, setdefault(m, "b", 5), m)
+groups = {}
+for w in ["apple", "avocado", "banana"]:
+    append(groups.setdefault(w[0], []), w)
+print(groups)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "6 0 3.5\n[] {\"a\": []}\n{\"a\": [1, 2], \"b\": 5} 5 {\"a\": [1, 2], \"b\": 5}\n{\"a\": [\"apple\", \"avocado\"], \"b\": [\"banana\"]}\n"
+    );
+    let err = run_xe("print(sum(\"abc\"))").unwrap_err();
+    assert!(err.contains("sum() expected a list or a set, got text"), "{err}");
+    let err = run_xe("print(setdefault([], 1, 2))").unwrap_err();
+    assert!(err.contains("expected map, got list"), "{err}");
+}
+
+#[test]
+fn test_bitwise_operators() {
+    let source = r#"
+print(5 & 3, 5 | 3, 5 ^ 3, 1 << 4, 16 >> 2, ~5, ~-1, -16 >> 2, -1 >> 100)
+print(1 | 2 ^ 3 & 4 << 1, 1 + 2 << 3, 2 * 3 & 7, -2 ** 2 & 7, 6 & 3 == 2, 1 << 2 < 5)
+x = 12
+x &= 10
+x |= 1
+x ^= 15
+x <<= 3
+x >>= 1
+print(x)
+xs = [6, 3]
+print(xs[0] & xs[1], xs[0] | 8, ~xs[1], xs[0] << xs[1], 6.0 & 3, 8 / 2 | 1)
+fun popcount(n):
+    count = 0
+    while n:
+        count += n & 1
+        n >>= 1
+    return count
+print(popcount(255), popcount(1023), (1 << 62) - 1)
+print(f"{5 ^ 1} {255:^7} {3 | 4}")
+match 2:
+    case 1 | 2:
+        print("one or two")
+    case _:
+        print("other")
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1 7 6 16 4 -6 0 -4 -1\n3 24 6 4 true true\n24\n2 14 -4 48 2 5\n8 10 4611686018427387903\n4   255   7\none or two\n"
+    );
+    let cases = [
+        ("print(1 << 63)", "integer overflow: 1 << 63 does not fit in 64 bits"),
+        ("print(1 << -1)", "negative shift count: 1 << -1"),
+        ("print(1.5 & 1)", "operator '&' needs whole numbers, got 1.5"),
+        ("xs = [2.5]\nprint(xs[0] ^ 1)", "operator '^' needs whole numbers, got 2.5"),
+        ("print(true & false)", "operator '&' is not defined for boolean and boolean"),
+        ("print(\"a\" | 1)", "operator '|' is not defined for text and number"),
+        ("print(~\"a\")", "expected number, got text"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_bitwise_compound_assignment_on_items_and_fields() {
+    let source = r#"
+xs = [1, 2, 3]
+xs[0] |= 4
+xs[1] <<= 3
+xs[2] ^= 1
+m = {"k": 6}
+m["k"] &= 3
+m["k"] >>= 1
+struct P:
+    flags
+p = P(1)
+p.flags |= 8
+p.flags ^= 1
+g = 1
+fun bump():
+    global g
+    g <<= 4
+    g |= 3
+bump()
+fun counter():
+    bits = 0
+    fun setbit(i):
+        nonlocal bits
+        bits |= 1 << i
+        return bits
+    return setbit
+s = counter()
+print(xs, m, p.flags, g, s(0), s(3), s(10))
+"#;
+    assert_eq!(run_xe(source).unwrap(), "[5, 16, 2] {\"k\": 1} 8 19 1 9 1033\n");
+    let err = run_xe("xs = [\"a\"]\nxs[0] |= 1").unwrap_err();
+    assert!(err.contains("operator '|' is not defined for text and number"), "{err}");
+    let err = run_xe("xs = [1]\nxs[0] <<= 64").unwrap_err();
+    assert!(err.contains("integer overflow: 1 << 64 does not fit in 64 bits"), "{err}");
+}
+
+#[test]
+fn test_integer_locals_can_become_floats() {
+    let source = r#"
+fun a():
+    n = 1
+    n = n / 2
+    return n
+fun b():
+    x = 0
+    x += 0.5
+    return x
+fun c():
+    best = 0
+    best = max(best, 2.5)
+    return best
+fun d():
+    t = 0
+    for v in [1, 2.5]:
+        t = t + v
+    return t
+fun outer():
+    fun inner():
+        y = 1
+        y = y * 0.5
+        return y
+    return inner()
+fun main():
+    z = 2
+    z = z / 4
+    print(a(), b(), c(), d(), outer(), z)
+"#;
+    assert_eq!(run_xe(source).unwrap(), "0.5 0.5 2.5 3.5 0.5 0.5\n");
+}
+
+#[test]
+fn test_chained_comparison_reads_operands_in_order() {
+    let source = r#"
+x = 1
+fun change():
+    global x
+    x = 10
+    return 2
+print(x < change() < 3)
+fun f():
+    __xe_chain1 = 5
+    return 0 < __xe_chain1 - 1 < __xe_chain1
+print(f())
+"#;
+    assert_eq!(run_xe(source).unwrap(), "true\ntrue\n");
+}
+
+#[test]
+fn test_pattern_captures_and_duplicate_enum_methods_are_checked() {
+    let cases = [
+        ("const X = 1\nmatch 2:\n    case X:\n        pass", "cannot assign to constant 'X'"),
+        ("const R = 1\nmatch [1, 2]:\n    case [a, *R]:\n        pass", "cannot assign to constant 'R'"),
+        (
+            "enum E:\n    A\n    fun f(self):\n        return 1\n    fun f(self):\n        return 2\nprint(E.A.f())",
+            "duplicate parameter or field name 'f'",
+        ),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
 }

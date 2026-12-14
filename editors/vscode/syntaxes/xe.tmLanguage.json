@@ -5,11 +5,15 @@
   "fileTypes": ["xe"],
   "patterns": [
     { "include": "#comment" },
+    { "include": "#triple-fstring" },
+    { "include": "#triple-string" },
     { "include": "#fstring" },
     { "include": "#string" },
     { "include": "#number" },
     { "include": "#function-definition" },
     { "include": "#struct-definition" },
+    { "include": "#enum-definition" },
+    { "include": "#match-statement" },
     { "include": "#keyword" },
     { "include": "#constant" },
     { "include": "#builtin-call" },
@@ -25,6 +29,72 @@
       "captures": {
         "1": { "name": "punctuation.definition.comment.xe" }
       }
+    },
+    "triple-fstring": {
+      "name": "string.quoted.triple.interpolated.xe",
+      "begin": "([fF])(\"\"\")",
+      "end": "\"\"\"",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.string.xe"
+        },
+        "2": {
+          "name": "punctuation.definition.string.begin.xe"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xe"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.xe",
+          "match": "\\\\.|\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.embedded.interpolation.xe",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.xe"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.xe"
+            }
+          },
+          "contentName": "source.xe",
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
+    "triple-string": {
+      "name": "string.quoted.triple.xe",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.xe"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xe"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.xe",
+          "match": "\\\\."
+        }
+      ]
     },
     "fstring": {
       "name": "string.quoted.double.interpolated.xe",
@@ -92,11 +162,28 @@
         "2": { "name": "entity.name.type.struct.xe" }
       }
     },
+    "enum-definition": {
+      "match": "^\\s*(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:)",
+      "captures": {
+        "1": { "name": "storage.type.enum.xe" },
+        "2": { "name": "entity.name.type.enum.xe" }
+      }
+    },
+    "match-statement": {
+      "match": "^\\s*(match|case)\\b(?!\\s*[=.(\\[,)]|\\s*$)",
+      "captures": {
+        "1": { "name": "keyword.control.flow.xe" }
+      }
+    },
     "keyword": {
       "patterns": [
         {
           "name": "keyword.control.flow.xe",
-          "match": "\\b(if|elif|else|while|for|repeat|times|return|break|continue|pass|try|catch)\\b"
+          "match": "\\b(if|elif|else|while|for|repeat|times|return|break|continue|pass|try|catch|finally)\\b"
+        },
+        {
+          "name": "keyword.other.test.xe",
+          "match": "^test(?=\\s+[\"'])"
         },
         {
           "name": "keyword.control.import.xe",
@@ -104,7 +191,7 @@
         },
         {
           "name": "storage.modifier.global.xe",
-          "match": "\\bglobal\\b"
+          "match": "\\b(global|const|nonlocal)\\b"
         },
         {
           "name": "storage.type.function.lambda.xe",
@@ -129,7 +216,7 @@
       ]
     },
     "builtin-call": {
-      "match": "(?<![.\\w])(print|input|length|type|convert|append|pop|insert|remove|keys|values|has_key|contains|split|join|range|upper|lower|trim|replace|starts_with|ends_with|find|abs|round|floor|ceil|sqrt|min|max|sum|sort|reverse|copy|set|add|union|intersection|difference|random|args|exit|read_file|write_file|append_file|file_exists|error|assert|assert_equal|items|enumerate|zip|write|eprint|read_line|read_all|env|run|shell|cwd|platform|time|clock|sleep|date|format_date|timestamp|read_lines|read_bytes|write_bytes|append_bytes|list_dir|make_dir|remove_file|remove_dir|rename|copy_file|is_file|is_dir|file_size|file_modified|path_join|path_name|path_parent|path_stem|path_extension|absolute_path|temp_dir|ord|chr|pad_left|pad_right|format|is_digit|is_alpha|is_space|trim_start|trim_end|count|parse_int|to_bytes|from_bytes|to_json|from_json|http_get|http_post|http_request|url_encode|url_decode|sha256|sha384|md5|base64_encode|base64_decode|secure_random|random_bytes|tcp_connect|tcp_listen|tcp_accept|tcp_send|tcp_receive|tcp_receive_line|tcp_close|regex_test|regex_find|regex_find_all|regex_replace|regex_split|get|any|all|gcd|lcm|sorted|heap_push|heap_pop)\\s*(?=\\()",
+      "match": "(?<![.\\w])(print|input|length|type|convert|append|pop|insert|remove|keys|values|has_key|contains|split|join|range|upper|lower|trim|replace|starts_with|ends_with|find|abs|round|floor|ceil|sqrt|min|max|sum|sort|reverse|copy|set|add|union|intersection|difference|random|args|exit|read_file|write_file|append_file|file_exists|error|assert|assert_equal|items|enumerate|zip|write|eprint|read_line|read_all|env|run|shell|cwd|platform|time|clock|sleep|date|format_date|timestamp|read_lines|read_bytes|write_bytes|append_bytes|list_dir|make_dir|remove_file|remove_dir|rename|copy_file|is_file|is_dir|file_size|file_modified|path_join|path_name|path_parent|path_stem|path_extension|absolute_path|temp_dir|ord|chr|pad_left|pad_right|format|is_digit|is_alpha|is_space|trim_start|trim_end|count|parse_int|to_bytes|from_bytes|to_json|from_json|http_get|http_post|http_request|url_encode|url_decode|sha256|sha384|md5|base64_encode|base64_decode|secure_random|random_bytes|tcp_connect|tcp_listen|tcp_accept|tcp_send|tcp_receive|tcp_receive_line|tcp_close|regex_test|regex_find|regex_find_all|regex_replace|regex_split|get|any|all|gcd|lcm|pow|divmod|isqrt|hex|oct|bin|log|exp|sin|cos|setdefault|sorted|list|index_of|heap_push|heap_pop)\\s*(?=\\()",
       "captures": {
         "1": { "name": "support.function.builtin.xe" }
       }
@@ -150,7 +237,11 @@
       "patterns": [
         {
           "name": "keyword.operator.assignment.compound.xe",
-          "match": "\\*\\*=|//=|\\+=|-=|\\*=|/=|%="
+          "match": "<<=|>>=|\\*\\*=|//=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^="
+        },
+        {
+          "name": "keyword.operator.bitwise.xe",
+          "match": "<<|>>|&|\\||\\^|~"
         },
         {
           "name": "keyword.operator.comparison.xe",

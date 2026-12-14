@@ -519,3 +519,18 @@ invalid regular expression \"(?:(?:(?:a*)*){1000}){1000}\": the pattern is too l
 invalid regular expression \"(?:(?:(?:a?){1000}){100}){100}\": the pattern is too large once its repetitions are expanded\n"
     );
 }
+
+#[test]
+fn test_regex_arguments_in_the_wrong_order() {
+    let cases = [
+        ("line = \"x 12\"\nprint(regex_find_all(\"\\\\d+\", line))", "regex_find_all() takes the text first and the pattern second"),
+        ("p = \"x\"\nprint(regex_replace(\"[a-z]+\", p, \"y\"))", "write regex_replace(text, \"[a-z]+\", replacement)"),
+        ("p = \"x\"\nprint(regex_test(\"(?i)a\", p))", "regex_test() takes the text first"),
+    ];
+    for (source, expected) in cases {
+        let err = error_of(source);
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    let source = "print(regex_find_all(\"a.c\", \"abc\"))\np = \"a+\"\nprint(regex_test(\"(555) 123\", p))\nline = \"x 12 y 345\"\nprint(regex_find_all(line, \"\\\\d+\"), line.regex_find_all(\"[a-z]+\"))";
+    assert_eq!(output_of(source), "[]\nfalse\n[[\"12\"], [\"345\"]] [[\"x\"], [\"y\"]]\n");
+}

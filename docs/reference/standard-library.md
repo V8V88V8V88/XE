@@ -265,6 +265,8 @@ while true:
 | `regex_replace(text, pattern, replacement)` | Replace every match; `$0`, `$1`, `${1}` and `$$` work in `replacement` |
 | `regex_split(text, pattern)` | Pieces of the text between matches |
 
+The text always comes first. A call whose first argument is a literal that is clearly a pattern, such as `regex_find_all("\\d+", line)`, is a compile error that shows the right order.
+
 Patterns use the familiar Perl and Python syntax: `.`, `\d \w \s`, `[a-z]`, `[^...]`,
 `^ $ \b`, groups `( )` and `(?: )`, `|`, the quantifiers `* + ? {n,m}` and their lazy
 forms, and the flags `(?i)`, `(?m)` and `(?s)` at the start of the pattern. Without `(?m)`,

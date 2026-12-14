@@ -87,6 +87,8 @@ print(parse_number("42"), parse_number("abc"))
 
 The name after `catch` is optional and receives the error message as text. `return`, `break` and `continue` work inside both blocks.
 
+Add a `finally:` block for code that must run however the `try` ends. If an error is not caught, it is reported with its original line after the `finally` block has run.
+
 ## Indexing rules
 
 Index access works on lists and text, and on maps by key:
@@ -124,10 +126,8 @@ print(convert([1, 2], "number"))
 
 ## Current limitations worth knowing
 
-- no constants
 - no threads or async (networking calls block until they finish)
-- functions and structs must be defined at the top level (use `lambda` inside functions)
-- lambdas copy the variables they use when they are created
+- structs must be defined at the top level of a module
 
 Knowing these limits makes it easier to write correct XE programs and to explain the language honestly.
 
@@ -137,7 +137,7 @@ When something goes wrong:
 
 1. start with `xe compile file.xe` and inspect the generated Rust if needed
 2. reduce the program to the smallest failing example
-3. check scope first: a name assigned anywhere in a function is local to it unless declared `global`
+3. check scope first: a name assigned anywhere in a function is local to it unless declared `global` (or `nonlocal` in a nested function)
 4. check whether a conversion or index access is failing at runtime
 
 ## Next steps

@@ -115,6 +115,10 @@ impl XeJsonWriter {
             }
             XeValue::Text(s) => return self.text(s),
             XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
+            XeValue::Struct(object) if object.borrow().is_enum => xe_runtime_error(&format!(
+                "cannot convert the enum value {} to JSON; convert it to text or a map first",
+                object.borrow().name
+            )),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
             XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(VecDeque::from(xe_iter(value))))),

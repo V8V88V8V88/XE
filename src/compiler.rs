@@ -45,21 +45,37 @@ struct ImportScope {
     modules: HashMap<String, usize>,
 }
 
-pub fn compile_path(entry_path: &Path) -> Result<String, Box<CompilationFailure>> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileMode {
+    Program,
+    Tests,
+}
+
+pub struct CompiledProgram {
+    pub code: String,
+    pub tests: Vec<String>,
+}
+
+pub const TEST_BLOCK_VARIABLE: &str = "XE_TEST_BLOCK";
+
+pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
     let mut compiler = ModuleCompiler::new();
     let entry_id = compiler
         .load_entry_module(entry_path)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
 
-    let linked_program = compiler
-        .link_program(entry_id)
+    let (linked_program, tests) = compiler
+        .link_program(entry_id, mode)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
 
     let typed_program = crate::semantic::analyze_program(&linked_program)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
-    Ok(codegen.generate(&typed_program))
+    Ok(CompiledProgram {
+        code: codegen.generate(&typed_program),
+        tests,
+    })
 }
 
 struct ModuleCompiler {
@@ -70,6 +86,7 @@ struct ModuleCompiler {
     sources: HashMap<String, String>,
     /// Linked symbols of every module-level variable (as opposed to functions and structs).
     variable_symbols: HashSet<String>,
+    const_symbols: HashSet<String>,
 }
 
 /// Everything name resolution needs while rewriting one module.
@@ -87,6 +104,7 @@ impl ModuleCompiler {
             loading_stack: Vec::new(),
             sources: HashMap::new(),
             variable_symbols: HashSet::new(),
+            const_symbols: HashSet::new(),
         }
     }
 
@@ -142,11 +160,14 @@ impl ModuleCompiler {
             let program = self.parse_program(&source, &source_name)?;
             validate_import_placement(&program)?;
             for statement in &program.statements {
-                validate_nesting(statement, true)?;
+                validate_nesting(statement, Nesting::TopLevel)?;
             }
 
             let module_id = self.allocate_module_id();
-            let (exports, variables) = collect_exports(module_id, &program)?;
+            let (exports, variables, consts) = collect_exports(module_id, &program)?;
+            for name in &consts {
+                self.const_symbols.insert(exports[name].clone());
+            }
             for variable in &variables {
                 self.variable_symbols.insert(exports[variable].clone());
             }
@@ -237,8 +258,9 @@ impl ModuleCompiler {
         ))
     }
 
-    fn link_program(&self, entry_id: usize) -> Result<Program, XeError> {
+    fn link_program(&self, entry_id: usize, mode: CompileMode) -> Result<(Program, Vec<String>), XeError> {
         let mut statements = Vec::new();
+        let mut tests: Vec<(String, String)> = Vec::new();
         let mut module_ids = self.modules.keys().copied().collect::<Vec<_>>();
         module_ids.sort_unstable();
 
@@ -278,6 +300,46 @@ impl ModuleCompiler {
                             })
                             .collect::<Result<_, XeError>>()?,
                     },
+                    StatementKind::Test { name, body } if mode == CompileMode::Tests && *module_id == entry_id => {
+                        if tests.iter().any(|(existing, _)| existing == name) {
+                            return Err(XeError::new(
+                                XeErrorKind::Syntax(format!("duplicate test name \"{name}\"")),
+                                Some(statement.span.clone()),
+                            ));
+                        }
+                        let symbol = format!("xe_t{}_{}", entry_id, tests.len());
+                        let function = Statement {
+                            kind: StatementKind::FunctionDef {
+                                name: format!("test \"{name}\""),
+                                params: Vec::new(),
+                                defaults: Vec::new(),
+                                body: body.clone(),
+                            },
+                            span: statement.span.clone(),
+                        };
+                        tests.push((name.clone(), symbol.clone()));
+                        self.rewrite_function_def(&function, symbol, &resolver)?
+                    }
+                    StatementKind::EnumDef {
+                        name,
+                        variants,
+                        methods,
+                    } => StatementKind::EnumDef {
+                        name: module.exports[name].clone(),
+                        variants: variants.clone(),
+                        methods: methods
+                            .iter()
+                            .map(|method| {
+                                let StatementKind::FunctionDef { name, .. } = &method.kind else {
+                                    unreachable!("enum methods are function definitions");
+                                };
+                                Ok(Statement {
+                                    kind: self.rewrite_function_def(method, name.clone(), &resolver)?,
+                                    span: method.span.clone(),
+                                })
+                            })
+                            .collect::<Result<_, XeError>>()?,
+                    },
                     _ => continue,
                 };
                 statements.push(Statement {
@@ -305,6 +367,8 @@ impl ModuleCompiler {
                         | StatementKind::FromImport { .. }
                         | StatementKind::FunctionDef { .. }
                         | StatementKind::StructDef { .. }
+                        | StatementKind::Test { .. }
+                        | StatementKind::EnumDef { .. }
                 ) {
                     continue;
                 }
@@ -312,7 +376,56 @@ impl ModuleCompiler {
             }
         }
 
-        Ok(Program { statements })
+        let entry = &self.modules[&entry_id];
+        let end = entry
+            .program
+            .statements
+            .last()
+            .map(|statement| statement.span.clone())
+            .unwrap_or_else(|| Span::new(1, 1));
+        let call = |name: String, args: Vec<Expression>| Expression {
+            kind: ExpressionKind::FunctionCall { name, args },
+            span: end.clone(),
+        };
+        match mode {
+            CompileMode::Program => {
+                if let Some(main) = entry_main(&entry.program)? && !calls_function(&entry.program.statements, "main") {
+                    statements.push(Statement {
+                        kind: StatementKind::Expression(call(entry.exports[main].clone(), Vec::new())),
+                        span: end.clone(),
+                    });
+                }
+            }
+            CompileMode::Tests => {
+                for (index, (_, symbol)) in tests.iter().enumerate() {
+                    let text = |value: String| Expression {
+                        kind: ExpressionKind::String(value),
+                        span: end.clone(),
+                    };
+                    let selected = call("env".to_string(), vec![text(TEST_BLOCK_VARIABLE.to_string())]);
+                    statements.push(Statement {
+                        kind: StatementKind::If {
+                            condition: Expression {
+                                kind: ExpressionKind::BinaryOp {
+                                    left: Box::new(selected),
+                                    op: BinaryOperator::Equal,
+                                    right: Box::new(text(index.to_string())),
+                                },
+                                span: end.clone(),
+                            },
+                            then_block: vec![Statement {
+                                kind: StatementKind::Expression(call(symbol.clone(), Vec::new())),
+                                span: end.clone(),
+                            }],
+                            else_block: None,
+                        },
+                        span: end.clone(),
+                    });
+                }
+            }
+        }
+
+        Ok((Program { statements }, tests.into_iter().map(|(name, _)| name).collect()))
     }
 
     fn build_import_scope(&self, module: &ModuleRecord) -> Result<ImportScope, XeError> {
@@ -394,6 +507,32 @@ impl ModuleCompiler {
     }
 
     /// Resolves a module-level name (own export or `from` import) to its linked symbol.
+    fn check_not_constant(
+        &self,
+        name: &str,
+        resolver: &Resolver,
+        scopes: &[HashSet<String>],
+        span: &Span,
+    ) -> Result<(), XeError> {
+        if is_in_local_scope(scopes, name) {
+            return Ok(());
+        }
+        match self.module_symbol(name, resolver) {
+            Some(symbol) => self.check_symbol_not_constant(&symbol, name, span),
+            None => Ok(()),
+        }
+    }
+
+    fn check_symbol_not_constant(&self, symbol: &str, name: &str, span: &Span) -> Result<(), XeError> {
+        if self.const_symbols.contains(symbol) {
+            return Err(XeError::new(
+                XeErrorKind::InvalidAssignmentTarget(format!("cannot assign to constant '{name}'")),
+                Some(span.clone()),
+            ));
+        }
+        Ok(())
+    }
+
     fn module_symbol(&self, name: &str, resolver: &Resolver) -> Option<String> {
         resolver
             .module
@@ -423,18 +562,7 @@ impl ModuleCompiler {
             unreachable!("rewrite_function_def called on a non-function statement");
         };
 
-        let ctx = FunctionContext::collect(body);
-        for global in &ctx.globals {
-            if params.contains(global) {
-                return Err(XeError::new(
-                    XeErrorKind::InvalidGlobal(format!(
-                        "'{global}' is a parameter of '{name}' and cannot also be declared global"
-                    )),
-                    Some(statement.span.clone()),
-                ));
-            }
-        }
-
+        let ctx = FunctionContext::new(name, params, body, HashSet::new(), 1, &statement.span)?;
         let defaults = self.rewrite_defaults(defaults, resolver)?;
         let mut scopes = vec![HashSet::new(), params.iter().cloned().collect()];
         let rewritten_body = self.rewrite_statement_block(body, resolver, &mut scopes, Some(&ctx))?;
@@ -485,7 +613,8 @@ impl ModuleCompiler {
         scopes: &[HashSet<String>],
         ctx: Option<&FunctionContext>,
     ) -> Result<String, XeError> {
-        if is_in_local_scope(scopes, name) {
+        let base = ctx.map_or(1, |ctx| ctx.scope_base).min(scopes.len());
+        if scopes[base..].iter().any(|scope| scope.contains(name)) {
             return Ok(name.to_string());
         }
         if let Some(ctx) = ctx {
@@ -493,6 +622,12 @@ impl ModuleCompiler {
                 return Ok(self
                     .module_symbol(name, resolver)
                     .unwrap_or_else(|| name.to_string()));
+            }
+            if ctx.nonlocals.contains(name)
+                || ctx.enclosing.contains(name)
+                || is_in_local_scope(&scopes[..base], name)
+            {
+                return Ok(name.to_string());
             }
             if ctx.assigned.contains(name) {
                 // Assigned somewhere in this function, so the name is local everywhere in it.
@@ -634,6 +769,17 @@ impl ModuleCompiler {
             StatementKind::Import { .. } | StatementKind::FromImport { .. } => {
                 statement.kind.clone()
             }
+            StatementKind::Nonlocal { .. } => {
+                if ctx.is_none() {
+                    return Err(XeError::new(
+                        XeErrorKind::InvalidGlobal(
+                            "'nonlocal' can only be used inside a function".to_string(),
+                        ),
+                        Some(statement.span.clone()),
+                    ));
+                }
+                statement.kind.clone()
+            }
             StatementKind::Global { names } => {
                 if ctx.is_none() {
                     return Err(XeError::new(
@@ -652,6 +798,14 @@ impl ModuleCompiler {
                 }
             }
             StatementKind::Assignment { name, value } => {
+                self.check_not_constant(name, resolver, scopes, &statement.span)?;
+                let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
+                StatementKind::Assignment {
+                    name: self.resolve_target(name, resolver, scopes, ctx),
+                    value,
+                }
+            }
+            StatementKind::Const { name, value } => {
                 let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
                 StatementKind::Assignment {
                     name: self.resolve_target(name, resolver, scopes, ctx),
@@ -694,6 +848,9 @@ impl ModuleCompiler {
                         Some(statement.span.clone()),
                     ));
                 }
+                for variable in variables {
+                    self.check_not_constant(variable, resolver, scopes, &statement.span)?;
+                }
                 let iterable = self.rewrite_expression(iterable, resolver, scopes, ctx)?;
                 scopes.push(variables.iter().cloned().collect());
                 let body = self.rewrite_statement_block(body, resolver, scopes, ctx);
@@ -716,18 +873,77 @@ impl ModuleCompiler {
                 body,
                 catch_variable,
                 handler,
-            } => StatementKind::Try {
-                body: self.rewrite_statement_block(body, resolver, scopes, ctx)?,
-                catch_variable: catch_variable
-                    .as_ref()
-                    .map(|name| self.resolve_target(name, resolver, scopes, ctx)),
-                handler: self.rewrite_statement_block(handler, resolver, scopes, ctx)?,
-            },
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } => {
+                finally,
+            } => {
+                if let Some(name) = catch_variable {
+                    self.check_not_constant(name, resolver, scopes, &statement.span)?;
+                }
+                StatementKind::Try {
+                    body: self.rewrite_statement_block(body, resolver, scopes, ctx)?,
+                    catch_variable: catch_variable
+                        .as_ref()
+                        .map(|name| self.resolve_target(name, resolver, scopes, ctx)),
+                    handler: match handler {
+                        Some(block) => Some(self.rewrite_statement_block(block, resolver, scopes, ctx)?),
+                        None => None,
+                    },
+                    finally: match finally {
+                        Some(block) => Some(self.rewrite_statement_block(block, resolver, scopes, ctx)?),
+                        None => None,
+                    },
+                }
+            }
+            StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } => {
                 return Err(XeError::new(
                     XeErrorKind::NestedDefinition,
                     Some(statement.span.clone()),
                 ));
+            }
+            StatementKind::Match { subject, cases } => {
+                let subject = self.rewrite_expression(subject, resolver, scopes, ctx)?;
+                let mut rewritten = Vec::with_capacity(cases.len());
+                for case in cases {
+                    let pattern = self.rewrite_pattern(&case.pattern, resolver, scopes, ctx)?;
+                    let guard = match &case.guard {
+                        Some(guard) => Some(self.rewrite_expression(guard, resolver, scopes, ctx)?),
+                        None => None,
+                    };
+                    let body = self.rewrite_statement_block(&case.body, resolver, scopes, ctx)?;
+                    rewritten.push(MatchCase {
+                        pattern,
+                        guard,
+                        body,
+                        span: case.span.clone(),
+                    });
+                }
+                StatementKind::Match {
+                    subject,
+                    cases: rewritten,
+                }
+            }
+            StatementKind::FunctionDef {
+                name,
+                params,
+                defaults,
+                body,
+            } => {
+                let Some(outer) = ctx else {
+                    return Err(nested_function_error(&statement.span));
+                };
+                let defaults = self.rewrite_expressions(defaults, resolver, scopes, ctx)?;
+                let linked_name = self.resolve_target(name, resolver, scopes, ctx);
+                let mut enclosing = outer.enclosing.clone();
+                enclosing.extend(outer.locals.iter().cloned());
+                let inner = FunctionContext::new(name, params, body, enclosing, scopes.len(), &statement.span)?;
+                scopes.push(params.iter().cloned().collect());
+                let body = self.rewrite_statement_block(body, resolver, scopes, Some(&inner));
+                scopes.truncate(inner.scope_base);
+                StatementKind::FunctionDef {
+                    name: linked_name,
+                    params: params.clone(),
+                    defaults,
+                    body: body?,
+                }
             }
             StatementKind::Return { value } => StatementKind::Return {
                 value: match value {
@@ -740,6 +956,7 @@ impl ModuleCompiler {
             StatementKind::Break => StatementKind::Break,
             StatementKind::Continue => StatementKind::Continue,
             StatementKind::Pass => StatementKind::Pass,
+            StatementKind::Test { .. } => unreachable!("test blocks are linked as functions"),
             StatementKind::Expression(expression) => StatementKind::Expression(
                 self.rewrite_expression(expression, resolver, scopes, ctx)?,
             ),
@@ -765,6 +982,7 @@ impl ModuleCompiler {
                 if let Some((module_id, rest)) = self.split_module_access(object, resolver, scopes)
                     && rest.is_empty() {
                         let symbol = self.module_member_symbol(module_id, field, &statement.span)?;
+                        self.check_symbol_not_constant(&symbol, field, &statement.span)?;
                         let value = match op {
                             Some(op) => Expression {
                                 span: value.span.clone(),
@@ -802,6 +1020,69 @@ impl ModuleCompiler {
         })
     }
 
+    fn rewrite_pattern(
+        &self,
+        pattern: &Pattern,
+        resolver: &Resolver,
+        scopes: &mut Vec<HashSet<String>>,
+        ctx: Option<&FunctionContext>,
+    ) -> Result<Pattern, XeError> {
+        let kind = match &pattern.kind {
+            PatternKind::Wildcard => PatternKind::Wildcard,
+            PatternKind::Capture(name) => {
+                self.check_not_constant(name, resolver, scopes, &pattern.span)?;
+                PatternKind::Capture(self.resolve_target(name, resolver, scopes, ctx))
+            }
+            PatternKind::Literal(value) => PatternKind::Literal(value.clone()),
+            PatternKind::Value(value) => {
+                PatternKind::Value(self.rewrite_expression(value, resolver, scopes, ctx)?)
+            }
+            PatternKind::Class {
+                path,
+                positional,
+                keywords,
+            } => PatternKind::Class {
+                path: self.rewrite_expression(path, resolver, scopes, ctx)?,
+                positional: positional
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+                keywords: keywords
+                    .iter()
+                    .map(|(name, p)| Ok((name.clone(), self.rewrite_pattern(p, resolver, scopes, ctx)?)))
+                    .collect::<Result<_, XeError>>()?,
+            },
+            PatternKind::List { before, rest, after } => PatternKind::List {
+                before: before
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+                rest: match rest {
+                    Some(Some(name)) => {
+                        self.check_not_constant(name, resolver, scopes, &pattern.span)?;
+                        Some(Some(self.resolve_target(name, resolver, scopes, ctx)))
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                },
+                after: after
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+            },
+            PatternKind::Or(alternatives) => PatternKind::Or(
+                alternatives
+                    .iter()
+                    .map(|p| self.rewrite_pattern(p, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+            ),
+        };
+        Ok(Pattern {
+            kind,
+            span: pattern.span.clone(),
+        })
+    }
+
     fn rewrite_target(
         &self,
         target: &Expression,
@@ -811,13 +1092,16 @@ impl ModuleCompiler {
     ) -> Result<Expression, XeError> {
         let kind = match &target.kind {
             ExpressionKind::Identifier(name) => {
+                self.check_not_constant(name, resolver, scopes, &target.span)?;
                 ExpressionKind::Identifier(self.resolve_target(name, resolver, scopes, ctx))
             }
             ExpressionKind::FieldAccess { object, field } => {
                 match self.split_module_access(object, resolver, scopes) {
-                    Some((module_id, rest)) if rest.is_empty() => ExpressionKind::Identifier(
-                        self.module_member_symbol(module_id, field, &target.span)?,
-                    ),
+                    Some((module_id, rest)) if rest.is_empty() => {
+                        let symbol = self.module_member_symbol(module_id, field, &target.span)?;
+                        self.check_symbol_not_constant(&symbol, field, &target.span)?;
+                        ExpressionKind::Identifier(symbol)
+                    }
                     _ => ExpressionKind::FieldAccess {
                         object: Box::new(self.rewrite_expression(object, resolver, scopes, ctx)?),
                         field: field.clone(),
@@ -880,6 +1164,13 @@ impl ModuleCompiler {
                 op: *op,
                 operand: Box::new(rewrite(operand)?),
             },
+            ExpressionKind::Comparison { first, rest } => ExpressionKind::Comparison {
+                first: Box::new(rewrite(first)?),
+                rest: rest
+                    .iter()
+                    .map(|(op, operand)| Ok((*op, rewrite(operand)?)))
+                    .collect::<Result<_, XeError>>()?,
+            },
             ExpressionKind::FunctionCall { name, args } => ExpressionKind::FunctionCall {
                 name: self.resolve_read(name, span, resolver, scopes, ctx)?,
                 args: self.rewrite_expressions(args, resolver, scopes, ctx)?,
@@ -921,10 +1212,14 @@ impl ModuleCompiler {
                 object: Box::new(rewrite(object)?),
                 index: Box::new(rewrite(index)?),
             },
-            ExpressionKind::Slice { object, start, end } => ExpressionKind::Slice {
+            ExpressionKind::Slice { object, start, end, step } => ExpressionKind::Slice {
                 object: Box::new(rewrite(object)?),
                 start: match start {
                     Some(start) => Some(Box::new(rewrite(start)?)),
+                    None => None,
+                },
+                step: match step {
+                    Some(step) => Some(Box::new(rewrite(step)?)),
                     None => None,
                 },
                 end: match end {
@@ -1045,6 +1340,147 @@ impl ModuleCompiler {
     }
 }
 
+fn entry_main(program: &Program) -> Result<Option<&String>, XeError> {
+    for statement in &program.statements {
+        if let StatementKind::FunctionDef { name, params, defaults, .. } = &statement.kind
+            && name == "main"
+        {
+            if params.len() > defaults.len() {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax(
+                        "main() is called with no arguments, so its parameters need default values".to_string(),
+                    ),
+                    Some(statement.span.clone()),
+                ));
+            }
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+fn calls_function(statements: &[Statement], function: &str) -> bool {
+    statements.iter().any(|statement| match &statement.kind {
+        StatementKind::FunctionDef { .. }
+        | StatementKind::StructDef { .. }
+        | StatementKind::EnumDef { .. }
+        | StatementKind::Test { .. } => false,
+        StatementKind::Match { subject, cases } => {
+            expression_calls(subject, function)
+                || cases.iter().any(|case| {
+                    case.guard.as_ref().is_some_and(|guard| expression_calls(guard, function))
+                        || calls_function(&case.body, function)
+                })
+        }
+        StatementKind::Import { .. }
+        | StatementKind::FromImport { .. }
+        | StatementKind::Global { .. }
+        | StatementKind::Nonlocal { .. }
+        | StatementKind::Break
+        | StatementKind::Continue
+        | StatementKind::Pass => false,
+        StatementKind::Assignment { value, .. } => expression_calls(value, function),
+        StatementKind::If {
+            condition,
+            then_block,
+            else_block,
+        } => {
+            expression_calls(condition, function)
+                || calls_function(then_block, function)
+                || else_block.as_ref().is_some_and(|block| calls_function(block, function))
+        }
+        StatementKind::While { condition, body } => {
+            expression_calls(condition, function) || calls_function(body, function)
+        }
+        StatementKind::Repeat { count, body } => expression_calls(count, function) || calls_function(body, function),
+        StatementKind::For { iterable, body, .. } => {
+            expression_calls(iterable, function) || calls_function(body, function)
+        }
+        StatementKind::Unpack { targets, value } => {
+            targets.iter().any(|target| expression_calls(target, function)) || expression_calls(value, function)
+        }
+        StatementKind::IndexAssignment {
+            object, index, value, ..
+        } => {
+            expression_calls(object, function) || expression_calls(index, function) || expression_calls(value, function)
+        }
+        StatementKind::FieldAssignment { object, value, .. } => {
+            expression_calls(object, function) || expression_calls(value, function)
+        }
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => {
+            calls_function(body, function)
+                || handler.iter().chain(finally).any(|block| calls_function(block, function))
+        }
+        StatementKind::Const { value, .. } => expression_calls(value, function),
+        StatementKind::Return { value } => value.as_ref().is_some_and(|value| expression_calls(value, function)),
+        StatementKind::Expression(expression) => expression_calls(expression, function),
+    })
+}
+
+fn expression_calls(expression: &Expression, function: &str) -> bool {
+    let any = |items: &[Expression]| items.iter().any(|item| expression_calls(item, function));
+    match &expression.kind {
+        ExpressionKind::Number(_)
+        | ExpressionKind::String(_)
+        | ExpressionKind::Boolean(_)
+        | ExpressionKind::None
+        | ExpressionKind::Identifier(_) => false,
+        ExpressionKind::List(items) => any(items),
+        ExpressionKind::Map(entries) => entries
+            .iter()
+            .any(|(key, value)| expression_calls(key, function) || expression_calls(value, function)),
+        ExpressionKind::BinaryOp { left, right, .. } => {
+            expression_calls(left, function) || expression_calls(right, function)
+        }
+        ExpressionKind::UnaryOp { operand, .. } => expression_calls(operand, function),
+        ExpressionKind::Comparison { first, rest } => {
+            expression_calls(first, function) || rest.iter().any(|(_, operand)| expression_calls(operand, function))
+        }
+        ExpressionKind::FunctionCall { name, args } => name == function || any(args),
+        ExpressionKind::MethodCall { object, args, .. } => expression_calls(object, function) || any(args),
+        ExpressionKind::Call { callee, args } => expression_calls(callee, function) || any(args),
+        ExpressionKind::Lambda { .. } => false,
+        ExpressionKind::Index { object, index } => {
+            expression_calls(object, function) || expression_calls(index, function)
+        }
+        ExpressionKind::Slice { object, start, end, step } => {
+            expression_calls(object, function)
+                || [start, end, step]
+                    .into_iter()
+                    .any(|bound| bound.as_ref().is_some_and(|bound| expression_calls(bound, function)))
+        }
+        ExpressionKind::FieldAccess { object, .. } => expression_calls(object, function),
+        ExpressionKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            expression_calls(condition, function)
+                || expression_calls(then_value, function)
+                || expression_calls(else_value, function)
+        }
+        ExpressionKind::Comprehension { kind, clauses } => {
+            let value = match kind {
+                ComprehensionKind::List(value) => expression_calls(value, function),
+                ComprehensionKind::Map(key, value) => {
+                    expression_calls(key, function) || expression_calls(value, function)
+                }
+            };
+            value
+                || clauses.iter().any(|clause| match clause {
+                    ComprehensionClause::For { iterable, .. } => expression_calls(iterable, function),
+                    ComprehensionClause::If(condition) => expression_calls(condition, function),
+                })
+        }
+        ExpressionKind::KeywordArg { value, .. } => expression_calls(value, function),
+    }
+}
+
 fn validate_import_placement(program: &Program) -> Result<(), XeError> {
     let mut seen_executable_statement = false;
 
@@ -1058,7 +1494,9 @@ fn validate_import_placement(program: &Program) -> Result<(), XeError> {
                     ));
                 }
             }
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } => {}
+            StatementKind::FunctionDef { .. }
+            | StatementKind::StructDef { .. }
+            | StatementKind::EnumDef { .. } => {}
             _ => seen_executable_statement = true,
         }
     }
@@ -1066,42 +1504,90 @@ fn validate_import_placement(program: &Program) -> Result<(), XeError> {
     Ok(())
 }
 
-/// Imports must be at the top level, and functions and structs may not be nested.
-fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeError> {
-    let nested: Vec<&Vec<Statement>> = match &statement.kind {
-        StatementKind::Import { .. } | StatementKind::FromImport { .. } if !is_top_level => {
+#[derive(Clone, Copy, PartialEq)]
+enum Nesting {
+    TopLevel,
+    TopLevelBlock,
+    Function,
+}
+
+fn nested_function_error(span: &Span) -> XeError {
+    XeError::new(
+        XeErrorKind::InvalidOperation(
+            "functions can only be defined at the top level of a module or inside another function"
+                .to_string(),
+        ),
+        Some(span.clone()),
+    )
+}
+
+fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeError> {
+    let block_nesting = if nesting == Nesting::TopLevel {
+        Nesting::TopLevelBlock
+    } else {
+        nesting
+    };
+    let (nested, inner): (Vec<&Vec<Statement>>, Nesting) = match &statement.kind {
+        StatementKind::Import { .. } | StatementKind::FromImport { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::ImportNotTopLevel,
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } if !is_top_level => {
+        StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::NestedDefinition,
                 Some(statement.span.clone()),
             ));
         }
+        StatementKind::FunctionDef { .. } if nesting == Nesting::TopLevelBlock => {
+            return Err(nested_function_error(&statement.span));
+        }
+        StatementKind::Test { .. } if nesting != Nesting::TopLevel => {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("test blocks must be at the top level of a file".to_string()),
+                Some(statement.span.clone()),
+            ));
+        }
+        StatementKind::Const { .. } if nesting != Nesting::TopLevel => {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("'const' can only be used at the top level of a module".to_string()),
+                Some(statement.span.clone()),
+            ));
+        }
+        StatementKind::Match { cases, .. } => (cases.iter().map(|case| &case.body).collect(), block_nesting),
         StatementKind::If {
             then_block,
             else_block,
             ..
-        } => std::iter::once(then_block).chain(else_block.as_ref()).collect(),
-        StatementKind::Try { body, handler, .. } => vec![body, handler],
+        } => (
+            std::iter::once(then_block).chain(else_block.as_ref()).collect(),
+            block_nesting,
+        ),
+        StatementKind::Try {
+            body,
+            handler,
+            finally,
+            ..
+        } => (
+            std::iter::once(body).chain(handler.as_ref()).chain(finally.as_ref()).collect(),
+            block_nesting,
+        ),
         StatementKind::While { body, .. }
         | StatementKind::Repeat { body, .. }
-        | StatementKind::For { body, .. }
-        | StatementKind::FunctionDef { body, .. } => vec![body],
-        StatementKind::StructDef { methods, .. } => {
+        | StatementKind::For { body, .. } => (vec![body], block_nesting),
+        StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => (vec![body], Nesting::Function),
+        StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
             for method in methods {
-                validate_nesting(method, true)?;
+                validate_nesting(method, Nesting::TopLevel)?;
             }
-            Vec::new()
+            (Vec::new(), nesting)
         }
-        _ => Vec::new(),
+        _ => (Vec::new(), nesting),
     };
     for block in nested {
         for statement in block {
-            validate_nesting(statement, false)?;
+            validate_nesting(statement, inner)?;
         }
     }
     Ok(())
@@ -1110,17 +1596,29 @@ fn validate_nesting(statement: &Statement, is_top_level: bool) -> Result<(), XeE
 /// Every module-level name and its linked symbol, plus which of them are variables.
 /// Variables are all names assigned in top-level code (including inside blocks) and
 /// names declared `global` inside functions.
-fn collect_exports(
-    module_id: usize,
-    program: &Program,
-) -> Result<(HashMap<String, String>, HashSet<String>), XeError> {
+type ModuleExports = (HashMap<String, String>, HashSet<String>, HashSet<String>);
+
+fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports, XeError> {
     let symbol = |name: &str| format!("xe_m{}_{}", module_id, sanitize_symbol(name));
     let mut exports = HashMap::new();
     let mut variables = HashSet::new();
+    let mut consts = HashSet::new();
 
     for statement in &program.statements {
-        if let StatementKind::FunctionDef { name, .. } | StatementKind::StructDef { name, .. } =
-            &statement.kind
+        if let StatementKind::Const { name, .. } = &statement.kind
+            && !consts.insert(name.clone())
+        {
+            return Err(XeError::new(
+                XeErrorKind::InvalidAssignmentTarget(format!("cannot assign to constant '{name}'")),
+                Some(statement.span.clone()),
+            ));
+        }
+    }
+
+    for statement in &program.statements {
+        if let StatementKind::FunctionDef { name, .. }
+        | StatementKind::StructDef { name, .. }
+        | StatementKind::EnumDef { name, .. } = &statement.kind
             && exports.insert(name.clone(), symbol(name)).is_some() {
                 return Err(XeError::new(
                     XeErrorKind::DuplicateFunction(name.clone()),
@@ -1133,7 +1631,7 @@ fn collect_exports(
     for statement in &program.statements {
         if !matches!(
             statement.kind,
-            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. }
+            StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::EnumDef { .. }
         ) {
             collect_top_level_targets(statement, &mut top_level_targets);
         }
@@ -1141,13 +1639,13 @@ fn collect_exports(
     let mut declared_globals = Vec::new();
     for statement in &program.statements {
         match &statement.kind {
-            StatementKind::FunctionDef { body, .. } => {
-                declared_globals.extend(collect_global_declarations(body));
+            StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => {
+                declared_globals.extend(collect_global_declarations_deep(body));
             }
-            StatementKind::StructDef { methods, .. } => {
+            StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
                 for method in methods {
                     if let StatementKind::FunctionDef { body, .. } = &method.kind {
-                        declared_globals.extend(collect_global_declarations(body));
+                        declared_globals.extend(collect_global_declarations_deep(body));
                     }
                 }
             }
@@ -1171,14 +1669,14 @@ fn collect_exports(
         variables.insert(name);
     }
 
-    Ok((exports, variables))
+    Ok((exports, variables, consts))
 }
 
 /// Names assigned by top-level code, excluding top-level loop variables (which are
 /// scoped to their loop) unless they are also assigned elsewhere.
 fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, Span)>) {
     match &statement.kind {
-        StatementKind::Assignment { name, .. } => {
+        StatementKind::Assignment { name, .. } | StatementKind::Const { name, .. } => {
             targets.push((name.clone(), statement.span.clone()));
         }
         StatementKind::Unpack { targets: items, .. } => {
@@ -1192,6 +1690,7 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
             body,
             catch_variable,
             handler,
+            finally,
         } => {
             for s in body {
                 collect_top_level_targets(s, targets);
@@ -1199,7 +1698,7 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
             if let Some(name) = catch_variable {
                 targets.push((name.clone(), statement.span.clone()));
             }
-            for s in handler {
+            for s in handler.iter().chain(finally).flatten() {
                 collect_top_level_targets(s, targets);
             }
         }
@@ -1230,6 +1729,16 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
                 collect_top_level_targets(s, targets);
             }
         }
+        StatementKind::Match { cases, .. } => {
+            for case in cases {
+                let mut names = Vec::new();
+                case.pattern.capture_names(&mut names);
+                targets.extend(names.into_iter().map(|name| (name, case.span.clone())));
+                for s in &case.body {
+                    collect_top_level_targets(s, targets);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -1239,13 +1748,24 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
 struct FunctionContext {
     assigned: HashSet<String>,
     globals: HashSet<String>,
+    nonlocals: HashSet<String>,
+    locals: HashSet<String>,
+    enclosing: HashSet<String>,
+    scope_base: usize,
 }
 
 impl FunctionContext {
-    fn collect(body: &[Statement]) -> Self {
+    fn new(
+        name: &str,
+        params: &[String],
+        body: &[Statement],
+        enclosing: HashSet<String>,
+        scope_base: usize,
+        span: &Span,
+    ) -> Result<Self, XeError> {
         let mut assigned = HashSet::new();
         visit_function_body(body, &mut |statement| match &statement.kind {
-            StatementKind::Assignment { name, .. } => {
+            StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => {
                 assigned.insert(name.clone());
             }
             StatementKind::Unpack { targets, .. } => {
@@ -1257,6 +1777,13 @@ impl FunctionContext {
             }
             StatementKind::For { variables, .. } => {
                 assigned.extend(variables.iter().cloned());
+            }
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    let mut names = Vec::new();
+                    case.pattern.capture_names(&mut names);
+                    assigned.extend(names);
+                }
             }
             StatementKind::Try {
                 catch_variable: Some(name),
@@ -1270,8 +1797,49 @@ impl FunctionContext {
             .into_iter()
             .map(|(name, _)| name)
             .collect();
-        assigned.retain(|name| !globals.contains(name));
-        Self { assigned, globals }
+        for global in &globals {
+            if params.contains(global) {
+                return Err(XeError::new(
+                    XeErrorKind::InvalidGlobal(format!(
+                        "'{global}' is a parameter of '{name}' and cannot also be declared global"
+                    )),
+                    Some(span.clone()),
+                ));
+            }
+        }
+        let mut nonlocals = HashSet::new();
+        for (nonlocal, nonlocal_span) in collect_nonlocal_declarations(body) {
+            let message = if params.contains(&nonlocal) {
+                Some(format!(
+                    "'{nonlocal}' is a parameter of '{name}' and cannot also be declared nonlocal"
+                ))
+            } else if globals.contains(&nonlocal) {
+                Some(format!("'{nonlocal}' cannot be declared both global and nonlocal"))
+            } else if enclosing.is_empty() {
+                Some("'nonlocal' can only be used in a function defined inside another function".to_string())
+            } else if !enclosing.contains(&nonlocal) {
+                Some(format!(
+                    "no variable named '{nonlocal}' in an enclosing function for 'nonlocal'"
+                ))
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                return Err(XeError::new(XeErrorKind::InvalidGlobal(message), Some(nonlocal_span)));
+            }
+            nonlocals.insert(nonlocal);
+        }
+        assigned.retain(|name| !globals.contains(name) && !nonlocals.contains(name));
+        let mut locals = assigned.clone();
+        locals.extend(params.iter().cloned());
+        Ok(Self {
+            assigned,
+            globals,
+            nonlocals,
+            locals,
+            enclosing,
+            scope_base,
+        })
     }
 }
 
@@ -1290,16 +1858,56 @@ fn visit_function_body(statements: &[Statement], visit: &mut dyn FnMut(&Statemen
                     visit_function_body(else_block, visit);
                 }
             }
-            StatementKind::Try { body, handler, .. } => {
+            StatementKind::Try {
+                body,
+                handler,
+                finally,
+                ..
+            } => {
                 visit_function_body(body, visit);
-                visit_function_body(handler, visit);
+                for block in handler.iter().chain(finally) {
+                    visit_function_body(block, visit);
+                }
             }
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }
             | StatementKind::For { body, .. } => visit_function_body(body, visit),
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    visit_function_body(&case.body, visit);
+                }
+            }
             _ => {}
         }
     }
+}
+
+fn collect_nonlocal_declarations(statements: &[Statement]) -> Vec<(String, Span)> {
+    let mut nonlocals = Vec::new();
+    visit_function_body(statements, &mut |statement| {
+        if let StatementKind::Nonlocal { names } = &statement.kind {
+            for name in names {
+                nonlocals.push((name.clone(), statement.span.clone()));
+            }
+        }
+    });
+    nonlocals
+}
+
+fn collect_global_declarations_deep(statements: &[Statement]) -> Vec<(String, Span)> {
+    let mut globals = Vec::new();
+    visit_function_body(statements, &mut |statement| match &statement.kind {
+        StatementKind::Global { names } => {
+            for name in names {
+                globals.push((name.clone(), statement.span.clone()));
+            }
+        }
+        StatementKind::FunctionDef { body, .. } => {
+            globals.extend(collect_global_declarations_deep(body));
+        }
+        _ => {}
+    });
+    globals
 }
 
 fn collect_global_declarations(statements: &[Statement]) -> Vec<(String, Span)> {

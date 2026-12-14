@@ -8,27 +8,37 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `test "name":` blocks, run by `xe test`
 - [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
 - [x] Faster top-level code
+- [x] `enum` and `match`
+- [x] Nested functions, closures that capture variables by reference, and `nonlocal`
+- [x] `finally`
+- [x] `const` bindings
+- [x] One-line blocks and `;`
+- [x] Multi-line text with triple quotes
+- [x] Chained comparisons: `0 <= r < n`
+- [x] Math: `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `oct`, `isqrt`, `divmod`
+- [x] An error when `regex_find_all` gets its arguments in the wrong order
+- [x] `sum()` of a set
+- [x] `setdefault(map, key, default)`
+- [x] Bitwise operators: `&`, `|`, `^`, `<<`, `>>`
 
 ## Planned
 
 ### Language
 
 - [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
-- [ ] `enum`
-- [ ] `match`
-- [ ] `const` bindings
 - [ ] Variadic arguments: `fun f(a, *rest)`
-- [ ] Nested functions and structs
-- [ ] Closures that capture variables by reference
-- [ ] Error kinds, so `catch` can tell errors apart, and `finally`
+- [ ] Nested structs
+- [ ] Error kinds, so `catch` can tell errors apart
+- [ ] Nested unpacking: `for i, [r, c] in enumerate(points)`
+- [ ] Booleans in arithmetic: `count += x == 0`
 
 ### Standard library
 
-- [ ] Math: `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `divmod`
 - [ ] `permutations`, `combinations` and `product`
 - [ ] Local time zones
 - [ ] HTTPS without the system `curl`
-- [ ] An error when `regex_find_all` gets its arguments in the wrong order
+- [ ] Exact fractions
+- [ ] Solving linear equations
 
 ### Speed
 
@@ -36,6 +46,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Typed lists
 - [ ] Fast top-level variables that functions also use
 - [ ] `for x in list` without copying the list
+- [ ] Faster list keys in maps and sets
 
 ### Tooling
 

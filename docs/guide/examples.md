@@ -228,6 +228,55 @@ changed? true
 new token has 32 characters
 ```
 
+## A program with its tests
+
+Source: `examples/receipt.xe`
+
+```xe
+prices = {"apple": 3, "bread": 5, "milk": 2}
+
+fun parse_order(line):
+    parts = split(trim(line))
+    return [parts[0], parse_int(parts[1])]
+
+fun total(orders):
+    return sum(prices[name] * count for name, count in orders)
+
+fun main():
+    orders = [parse_order(line) for line in ["apple 4", "milk 2", "bread 1"]]
+    for name, count in orders:
+        print(f"{name:<6} x{count}  {prices[name] * count}")
+    print("total", total(orders))
+
+test "parse_order reads a name and a count":
+    assert_equal(parse_order(" milk 3 "), ["milk", 3])
+
+test "total multiplies by the price":
+    assert_equal(total([["apple", 2], ["milk", 1]]), 8)
+
+test "an empty order costs nothing":
+    assert_equal(total([]), 0)
+```
+
+`xe run examples/receipt.xe` calls `main()`:
+
+```text
+apple  x4  12
+milk   x2  4
+bread  x1  5
+total 21
+```
+
+`xe test examples/receipt.xe` runs each test block on its own instead:
+
+```text
+test examples/receipt.xe: parse_order reads a name and a count ... ok (0.00s)
+test examples/receipt.xe: total multiplies by the price ... ok (0.00s)
+test examples/receipt.xe: an empty order costs nothing ... ok (0.00s)
+
+test result: ok. 3 passed; 0 failed
+```
+
 ## More practice examples
 
 ### Factorial
@@ -916,4 +965,94 @@ Dan Simmons wrote Hyperion
 In stock: Dune, Hyperion
 Total copies: 6
 Could not lend: only 0 of 'Neuromancer' left
+```
+
+### Shapes and Commands
+
+Source: `examples/shapes_match.xe`
+
+Enums with fields and methods, and `match` with enum variant patterns, guards, a list pattern with `*rest`, and plain variants.
+
+```xe
+enum Shape:
+    Circle(radius)
+    Rect(width, height)
+    Point
+
+    fun area(self):
+        match self:
+            case Shape.Circle(r):
+                return 3.14159 * r * r
+            case Shape.Rect(w, h):
+                return w * h
+            case _:
+                return 0
+
+    fun name(self):
+        match self:
+            case Shape.Rect(w, h) if w == h:
+                return "square"
+            case Shape.Rect(_, _):
+                return "rectangle"
+            case Shape.Circle(_):
+                return "circle"
+            case Shape.Point:
+                return "point"
+
+enum Command:
+    Add(shape)
+    Remove(index)
+    Clear
+
+fun run(shapes, command):
+    match command:
+        case Command.Add(shape):
+            shapes.append(shape)
+        case Command.Remove(index) if -length(shapes) <= index < length(shapes):
+            pop(shapes, index)
+        case Command.Remove(index):
+            print(f"no shape at {index}")
+        case Command.Clear:
+            while length(shapes) > 0:
+                pop(shapes)
+
+shapes = []
+commands = [
+    Command.Add(Shape.Circle(1)),
+    Command.Add(Shape.Rect(2, 3)),
+    Command.Add(Shape.Rect(width = 4, height = 4)),
+    Command.Add(Shape.Point),
+    Command.Remove(9),
+]
+for command in commands:
+    run(shapes, command)
+
+for shape in shapes:
+    print(f"{shape.name()}: {round(shape.area(), 2)}")
+
+match shapes:
+    case [first, *rest]:
+        print(f"first is a {first.name()}, then {length(rest)} more")
+
+counts = {}
+for shape in shapes:
+    kind = shape.name()
+    counts[kind] = counts[kind] + 1 if kind in counts else 1
+print(counts)
+
+run(shapes, Command.Clear)
+print(length(shapes), "shapes left")
+```
+
+Output:
+
+```text
+no shape at 9
+circle: 3.14
+rectangle: 6
+square: 16
+point: 0
+first is a circle, then 3 more
+{"circle": 1, "rectangle": 1, "square": 1, "point": 1}
+0 shapes left
 ```
