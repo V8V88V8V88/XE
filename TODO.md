@@ -4,22 +4,8 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [x] `fun main()` as the entry point
-- [x] `test "name":` blocks, run by `xe test`
-- [x] Slices with a step (`items[::-1]`), `list(items)` and `index_of`
-- [x] Faster top-level code
-- [x] `enum` and `match`
-- [x] Nested functions, closures that capture variables by reference, and `nonlocal`
-- [x] `finally`
-- [x] `const` bindings
-- [x] One-line blocks and `;`
-- [x] Multi-line text with triple quotes
-- [x] Chained comparisons: `0 <= r < n`
-- [x] Math: `pow(a, b, mod)`, `log`, `exp`, `sin`, `cos`, `pi`, `hex`, `bin`, `oct`, `isqrt`, `divmod`
-- [x] An error when `regex_find_all` gets its arguments in the wrong order
-- [x] `sum()` of a set
-- [x] `setdefault(map, key, default)`
-- [x] Bitwise operators: `&`, `|`, `^`, `<<`, `>>`
+- [x] `xe setup`, which installs the Rust toolchain when it is missing
+- [x] Clearer `xe update` output
 
 ## Planned
 
@@ -39,6 +25,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] HTTPS without the system `curl`
 - [ ] Exact fractions
 - [ ] Solving linear equations
+- [ ] An HTTP server module with request parsing and routing
 
 ### Speed
 
@@ -53,9 +40,15 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] `xe fmt`
 - [ ] A language server: errors, go to definition and hover in the editor
 
+### Docs
+
+- [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
+- [ ] A diagram of the compiler stages on the contributing page
+
 ## Long term
 
 - [ ] Concurrency
+- [ ] A single download that includes the Rust toolchain
 - [ ] A package manager
 - [ ] Cross-compilation (`xe compile --target`) and fully static Linux binaries
 - [ ] WebAssembly output

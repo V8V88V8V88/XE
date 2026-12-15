@@ -7,6 +7,7 @@ xe compile <file.xe>
 xe compile <file.xe> -o <output>
 xe install [--to <directory>]
 xe run <file.xe> [arguments...]
+xe setup [-y]
 xe test [path]
 xe update
 xe help
@@ -65,7 +66,14 @@ test result: ok. 2 passed; 0 failed
 
 ## Rust toolchain
 
-`run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking.
+`run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking. To check the toolchain before your first build, run `xe setup`.
+
+## `setup`
+
+- Finds `rustc` and prints its version
+- Offers to install Rust with rustup when it is missing, and to run `rustup update stable` when it is older than 1.100
+- Builds and runs a small test program, so a missing linker shows up before your first build
+- `-y` (or `XE_INSTALL_RUST=1`) answers yes to every question
 
 ## `install`
 

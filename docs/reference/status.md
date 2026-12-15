@@ -15,6 +15,11 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.4
+
+*   **`xe setup`**: Checks that the Rust toolchain is ready before your first build. When Rust is missing, it installs it with rustup, and when it is older than 1.100, it offers `rustup update stable`. It then builds a small test program, so a missing C linker is reported together with the command that installs one. `-y` answers yes to every question.
+*   **Clearer `xe update` output**: `xe update` now shows the current and latest version, and says when the release signature and checksum have been verified. Before, it printed status lines from the update library that talked about "exe" files on every platform.
+
 ## New in v0.3.3
 
 *   **Breaking: lambdas use variables by reference**: A lambda now sees later changes to the variables it uses, as in Python. Before, it kept a copy of their values from when it was created. Each iteration of a `for` loop still gets its own loop variable, so lambdas made in a loop keep that iteration's value.

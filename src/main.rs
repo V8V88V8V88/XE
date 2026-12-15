@@ -28,6 +28,7 @@ fn print_usage() {
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
     eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
+    eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -308,6 +309,14 @@ fn install_rust_toolchain() -> Result<(), String> {
     }
 }
 
+fn install_rust_and_find() -> Result<PathBuf, String> {
+    install_rust_toolchain()?;
+    refresh_path_with_cargo_bin();
+    resolve_rustc().ok_or_else(|| {
+        "Rust was installed, but rustc is still not available. Open a new shell or add Cargo's bin directory to PATH, then try again.".to_string()
+    })
+}
+
 fn ensure_rustc_available() -> PathBuf {
     if let Some(rustc) = resolve_rustc() {
         return rustc;
@@ -316,28 +325,167 @@ fn ensure_rustc_available() -> PathBuf {
     eprintln!("XE needs the Rust compiler (rustc) to build programs, but it was not found.");
     let preapproved = env::var("XE_INSTALL_RUST").is_ok_and(|value| value == "1");
     if !preapproved && !prompt_yes_no("Install the Rust toolchain now using rustup (https://rustup.rs)?") {
-        eprintln!("Install Rust from https://rustup.rs/ and run the command again.");
+        eprintln!("Install Rust from https://rustup.rs/ or run `xe setup`, then run the command again.");
         eprintln!("(Set XE_INSTALL_RUST=1 to let XE install it without asking.)");
         std::process::exit(1);
     }
 
     eprintln!("Installing the Rust toolchain with rustup...");
-    if let Err(message) = install_rust_toolchain() {
+    match install_rust_and_find() {
+        Ok(rustc) => {
+            eprintln!("Rust toolchain installed successfully.");
+            rustc
+        }
+        Err(message) => {
+            eprintln!("Error: {message}");
+            eprintln!("Install Rust manually from https://rustup.rs/ and run the command again.");
+            std::process::exit(1);
+        }
+    }
+}
+
+const MIN_RUST_VERSION: &str = env!("CARGO_PKG_RUST_VERSION");
+
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let core = text.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = match parts.next() {
+        Some(part) => part.parse().ok()?,
+        None => 0,
+    };
+    Some((major, minor, patch))
+}
+
+fn parse_rustc_version(output: &str) -> Option<(u64, u64, u64)> {
+    let mut words = output.split_whitespace();
+    if words.next()? != "rustc" {
+        return None;
+    }
+    parse_version(words.next()?)
+}
+
+fn rustc_version_line(rustc: &Path) -> Option<String> {
+    let output = Command::new(rustc).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn resolve_rustup() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "rustup.exe" } else { "rustup" };
+    let path_lookup = PathBuf::from(name);
+    if command_available(&path_lookup) {
+        return Some(path_lookup);
+    }
+    let cargo_rustup = cargo_bin_dir()?.join(name);
+    command_available(&cargo_rustup).then_some(cargo_rustup)
+}
+
+fn linker_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Install the Xcode Command Line Tools with `xcode-select --install`, then run `xe setup` again."
+    } else if cfg!(windows) {
+        "Install the Visual Studio Build Tools, or switch to the GNU toolchain with `rustup default stable-x86_64-pc-windows-gnu`, then run `xe setup` again."
+    } else {
+        "Install a C compiler and linker, for example with `sudo apt install build-essential` or `sudo dnf install gcc`, then run `xe setup` again."
+    }
+}
+
+fn check_test_build(rustc: &Path) -> Result<(), String> {
+    let temp_dir = create_private_temp_dir("xe_setup")?;
+    let result = (|| {
+        let source = temp_dir.join("hello.xe");
+        let program = temp_dir.join(if cfg!(windows) { "hello.exe" } else { "hello" });
+        fs::write(&source, "fun main():\n    print(\"ok\")\n\nmain()\n")
+            .map_err(|e| format!("cannot write the test program: {e}"))?;
+        let compiled = compile_in_thread(&source, CompileMode::Program)
+            .map_err(|_| "the test program did not compile".to_string())?;
+        build_binary(rustc, &compiled.code, &program)?;
+        let output = Command::new(&program)
+            .output()
+            .map_err(|e| format!("cannot run the test program: {e}"))?;
+        if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "ok" {
+            Ok(())
+        } else {
+            Err("the test program built, but did not print the expected output".to_string())
+        }
+    })();
+    clean_temp_dir(&temp_dir);
+    result
+}
+
+fn run_setup(args: &[String]) -> i32 {
+    let assume_yes = args.iter().any(|arg| arg == "-y" || arg == "--yes")
+        || env::var("XE_INSTALL_RUST").is_ok_and(|value| value == "1");
+    let ask = |message: &str| assume_yes || prompt_yes_no(message);
+    let minimum = parse_version(MIN_RUST_VERSION).expect("the minimum Rust version is valid");
+
+    println!("Checking for the Rust compiler...");
+    let rustc = match resolve_rustc() {
+        Some(rustc) => rustc,
+        None => {
+            println!("The Rust compiler (rustc) was not found. XE uses it to build programs.");
+            if !ask("Install Rust now with rustup (https://rustup.rs)?") {
+                println!("Install Rust from https://rustup.rs/, then run `xe setup` again.");
+                return 1;
+            }
+            println!("Installing Rust with rustup...");
+            match install_rust_and_find() {
+                Ok(rustc) => rustc,
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    return 1;
+                }
+            }
+        }
+    };
+
+    let Some(mut line) = rustc_version_line(&rustc) else {
+        eprintln!("Error: cannot read the version of {}", rustc.display());
+        return 1;
+    };
+    println!("Found {line}");
+
+    if parse_rustc_version(&line).is_none_or(|found| found < minimum) {
+        println!("XE needs Rust {MIN_RUST_VERSION} or newer.");
+        let Some(rustup) = resolve_rustup() else {
+            println!("Update Rust from https://rustup.rs/, then run `xe setup` again.");
+            return 1;
+        };
+        if !ask("Update Rust now with `rustup update stable`?") {
+            println!("Run `rustup update stable`, then run `xe setup` again.");
+            return 1;
+        }
+        let updated = Command::new(&rustup).args(["update", "stable"]).status();
+        if !updated.is_ok_and(|status| status.success()) {
+            eprintln!("Error: `rustup update stable` did not finish.");
+            return 1;
+        }
+        match rustc_version_line(&rustc) {
+            Some(new_line) if parse_rustc_version(&new_line).is_some_and(|found| found >= minimum) => {
+                println!("Updated to {new_line}");
+                line = new_line;
+            }
+            _ => {
+                eprintln!("Error: Rust is still older than {MIN_RUST_VERSION}. Check that `rustup default stable` is set.");
+                return 1;
+            }
+        }
+    }
+
+    println!("Building a test program...");
+    if let Err(message) = check_test_build(&rustc) {
         eprintln!("Error: {message}");
-        eprintln!("Install Rust manually from https://rustup.rs/ and run the command again.");
-        std::process::exit(1);
+        if message.contains("linker") || message.contains("link.exe") {
+            eprintln!("{}", linker_hint());
+        }
+        return 1;
     }
-
-    refresh_path_with_cargo_bin();
-
-    if let Some(rustc) = resolve_rustc() {
-        eprintln!("Rust toolchain installed successfully.");
-        return rustc;
-    }
-
-    eprintln!("Error: Rust installation completed, but rustc is still not available.");
-    eprintln!("Open a new shell or add Cargo's bin directory to PATH, then retry.");
-    std::process::exit(1);
+    println!("XE is ready to build programs with {line}.");
+    0
 }
 
 #[cfg(unix)]
@@ -1055,6 +1203,9 @@ fn main() {
         "install" => {
             install_binary(&args[2..]);
         }
+        "setup" => {
+            std::process::exit(run_setup(&args[2..]));
+        }
         "compile" => {
             if args.len() < 3 {
                 eprintln!("Error: No input file specified");
@@ -1127,7 +1278,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_yes, verify_release_signature};
+    use super::{is_yes, parse_rustc_version, parse_version, verify_release_signature, MIN_RUST_VERSION};
 
     const KEY: &str = "RWRvzb3yqc419eDcThP7ciYXXyJWgiZZr3/Btfs4UcKLcm3ksi0vR6oX";
     const SUMS: &str = "aaaa  xe-x86_64-unknown-linux-gnu.tar.gz\n";
@@ -1136,6 +1287,18 @@ RURvzb3yqc419XiPYzUn7dYGou5+9V9O8MEcPw1vln0vbxYAbbY1VWckuX3PWf0JGSL85GBN+dAyu/RL
 trusted comment: xe v9.9.9
 o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAnWXBaCQ==
 ";
+
+    #[test]
+    fn reads_rustc_versions() {
+        assert_eq!(parse_rustc_version("rustc 1.100.0 (abc 2026-11-01)"), Some((1, 100, 0)));
+        assert_eq!(parse_rustc_version("rustc 1.102.0-nightly (def 2026-12-10)"), Some((1, 102, 0)));
+        assert_eq!(parse_rustc_version("rustc 1.99.1"), Some((1, 99, 1)));
+        assert_eq!(parse_rustc_version("cargo 1.100.0"), None);
+        assert_eq!(parse_rustc_version("rustc"), None);
+        assert_eq!(parse_version(MIN_RUST_VERSION), Some((1, 100, 0)));
+        assert!(parse_version("1.99.9").unwrap() < parse_version(MIN_RUST_VERSION).unwrap());
+        assert!(parse_version("1.100.1").unwrap() > parse_version(MIN_RUST_VERSION).unwrap());
+    }
 
     #[test]
     fn update_prompt_answers() {

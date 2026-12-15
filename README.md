@@ -84,7 +84,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 
 On Windows, download the zip from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and put `xe.exe` on your `PATH`.
 
-XE uses the Rust toolchain to build programs, so you also need [Rust](https://rustup.rs/) 1.100 or newer. Releases are signed with minisign, and the install script and `xe update` check the signature before installing.
+XE uses the Rust toolchain to build programs. Run `xe setup` after installing: it checks for [Rust](https://rustup.rs/) 1.100 or newer and offers to install or update it. Releases are signed with minisign, and the install script and `xe update` check the signature before installing.
 
 To build XE from source:
 
