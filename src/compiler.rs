@@ -988,7 +988,10 @@ impl ModuleCompiler {
                 let defaults = self.rewrite_expressions(defaults, resolver, scopes, ctx)?;
                 let linked_name = self.resolve_target(name, resolver, scopes, ctx);
                 let mut enclosing = outer.enclosing.clone();
-                enclosing.extend(outer.locals.iter().cloned());
+                enclosing.extend(outer.locals.iter().filter(|local| !outer.loop_only.contains(*local)).cloned());
+                for active in &scopes[outer.scope_base..] {
+                    enclosing.extend(active.iter().cloned());
+                }
                 let inner = FunctionContext::new(name, params, body, enclosing, scopes.len(), &statement.span)?;
                 scopes.push(params.iter().cloned().collect());
                 let body = self.rewrite_statement_block(body, resolver, scopes, Some(&inner));
@@ -1686,6 +1689,7 @@ struct FunctionContext {
     globals: HashSet<String>,
     nonlocals: HashSet<String>,
     locals: HashSet<String>,
+    loop_only: HashSet<String>,
     enclosing: HashSet<String>,
     scope_base: usize,
 }
@@ -1700,6 +1704,7 @@ impl FunctionContext {
         span: &Span,
     ) -> Result<Self, XeError> {
         let mut assigned = HashSet::new();
+        let mut loop_variables = HashSet::new();
         visit_function_body(body, &mut |statement| match &statement.kind {
             StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => {
                 assigned.insert(name.clone());
@@ -1712,7 +1717,7 @@ impl FunctionContext {
                 }
             }
             StatementKind::For { variables, .. } => {
-                assigned.extend(variables.iter().cloned());
+                loop_variables.extend(variables.iter().cloned());
             }
             StatementKind::Match { cases, .. } => {
                 for case in cases {
@@ -1729,6 +1734,12 @@ impl FunctionContext {
             }
             _ => {}
         });
+        let loop_only: HashSet<String> = loop_variables
+            .iter()
+            .filter(|name| !assigned.contains(*name) && !params.contains(*name))
+            .cloned()
+            .collect();
+        assigned.extend(loop_variables);
         let globals: HashSet<String> = collect_global_declarations(body)
             .into_iter()
             .map(|(name, _)| name)
@@ -1773,6 +1784,7 @@ impl FunctionContext {
             globals,
             nonlocals,
             locals,
+            loop_only,
             enclosing,
             scope_base,
         })

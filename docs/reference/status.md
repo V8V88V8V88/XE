@@ -19,6 +19,19 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 *   **`xe setup`**: Checks that the Rust toolchain is ready before your first build. When Rust is missing, it installs it with rustup, and when it is older than 1.100, it offers `rustup update stable`. It then builds a small test program, so a missing C linker is reported together with the command that installs one. `-y` answers yes to every question.
 *   **Clearer `xe update` output**: `xe update` now shows the current and latest version, and says when the release signature and checksum have been verified. Before, it printed status lines from the update library that talked about "exe" files on every platform.
+*   **Change: a test block has to finish to pass**: `xe test` used to count a test block as passed if the program exited with status 0, even when an `exit(0)` at the top level ended the program before the block ran. Now the block has to run to its end. A block that exits early fails with a note saying so.
+*   **Change: enums and structs from different modules stay apart**: Two modules that each define `enum E` with a variant `A` used to produce values that were equal and shared one map key. Now `a.E.A == b.E.A` is false, and the two are separate keys. The same goes for structs with the same name, and for `match` patterns.
+
+### Fixed in v0.3.4
+
+*   A nested function that calls itself by name no longer leaks memory each time the function around it runs.
+*   `main()` now runs after the top-level code unless it actually ran. Before, `if false: main()`, or a loop variable named `main`, kept it from running.
+*   A `global` declared inside a test block no longer breaks an import of the same name under `xe run`.
+*   `xe setup` explains when the Rust compiler that runs first is not managed by rustup, so `rustup update` cannot update it.
+*   `enum`, `match` and `test` blocks after `:` or `;` on one line are now rejected, as other blocks are.
+*   `nonlocal` no longer accepts a loop variable after its loop has ended.
+*   The error for a regex argument that looks like a pattern now says how to pass literal text.
+*   Error messages show undefined names exactly as they were written.
 
 ## New in v0.3.3
 

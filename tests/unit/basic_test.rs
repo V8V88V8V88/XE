@@ -3194,10 +3194,19 @@ print(early())
         run_xe(source).unwrap().trim(),
         "big\n16\n0\n3\nv 1\nw 1\nv 2\nw 2\nrep\nrep\ncaught q\ndone\n9\nnone"
     );
-    for source in ["if true: if true: print(1)", "x = 1; if x: print(1)", "if true: for i in []: pass"] {
+    for source in [
+        "if true: if true: print(1)",
+        "x = 1; if x: print(1)",
+        "if true: for i in []: pass",
+        "pass; enum E:\n    A",
+        "if true: match 1:\n    case 1:\n        pass",
+        "x = 1; test \"t\":\n    pass",
+    ] {
         let err = run_xe(source).unwrap_err();
         assert!(err.contains("must start on its own line"), "{source}: {err}");
     }
+    assert_eq!(run_xe("enum = 3; match = 4; test = 5\nif true: print(enum, match, test)").unwrap(), "3 4 5\n");
+    assert!(run_xe("print(fooxe_v_2Ab_c)").unwrap_err().contains("undefined variable 'fooxe_v_2Ab_c'"));
 }
 
 #[test]
@@ -4075,6 +4084,10 @@ fn test_nested_function_errors() {
         (
             "fun f():\n    y = 1\n    fun g():\n        nonlocal x\n        x = 2\n    g()",
             "no variable named 'x' in an enclosing function",
+        ),
+        (
+            "fun f():\n    for i in range(1):\n        pass\n    fun g():\n        nonlocal i\n        i = 5\n    g()",
+            "no variable named 'i' in an enclosing function",
         ),
         (
             "fun f():\n    x = 1\n    fun g(x):\n        nonlocal x\n    g(1)",

@@ -3188,7 +3188,7 @@ fn check_regex_order(builtin: Builtin, name: &str, args: &[TypedExpression]) -> 
     let rest = if builtin == Builtin::RegexReplace { ", replacement" } else { "" };
     Err(XeError::new(
         XeErrorKind::InvalidOperation(format!(
-            "{name}() takes the text first and the pattern second, but the first argument looks like a pattern; write {name}(text, {literal:?}{rest})"
+            "{name}() takes the text first and the pattern second, but the first argument looks like a pattern; write {name}(text, {literal:?}{rest}), or put the text in a variable first if it is meant literally"
         )),
         Some(first.span.clone()),
     ))

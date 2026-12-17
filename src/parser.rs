@@ -35,17 +35,17 @@ impl Parser {
 
     fn parse_statement(&mut self) -> XeResult<Statement> {
         let span = self.current_span();
+        let inline = matches!(self.previous_kind(), Some(TokenKind::Colon | TokenKind::Semicolon));
+        let own_line_error = |word: String, span: Span| {
+            XeError::new(XeErrorKind::Syntax(format!("'{word}' must start on its own line")), Some(span))
+        };
 
-        if self.starts_compound_statement()
-            && matches!(self.previous_kind(), Some(TokenKind::Colon | TokenKind::Semicolon))
-        {
-            return Err(XeError::new(
-                XeErrorKind::Syntax(format!(
-                    "'{}' must start on its own line",
-                    format_token_kind(self.peek_kind())
-                )),
-                Some(span),
-            ));
+        if inline && self.starts_compound_statement() {
+            let word = match self.peek_kind() {
+                TokenKind::Identifier(word) => word.clone(),
+                other => format_token_kind(other).to_string(),
+            };
+            return Err(own_line_error(word, span));
         }
 
         match self.peek_kind() {
@@ -95,6 +95,9 @@ impl Parser {
             TokenKind::Identifier(word) if word == "match" => {
                 let saved = (self.pos, self.depth);
                 if let Some(statement) = self.try_parse_match()? {
+                    if inline {
+                        return Err(own_line_error("match".to_string(), span));
+                    }
                     return Ok(statement);
                 }
                 (self.pos, self.depth) = saved;
@@ -263,6 +266,12 @@ impl Parser {
     }
 
     fn starts_compound_statement(&self) -> bool {
+        if let TokenKind::Identifier(word) = self.peek_kind() {
+            return (word == "enum"
+                && matches!(self.peek_kind_at(1), Some(TokenKind::Identifier(_)))
+                && self.peek_kind_at(2) == Some(&TokenKind::Colon))
+                || (word == "test" && matches!(self.peek_next_kind(), Some(TokenKind::String(_))));
+        }
         matches!(
             self.peek_kind(),
             TokenKind::If

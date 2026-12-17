@@ -247,7 +247,11 @@ fn demangle_members(text: &str, prefix: &str, split: fn(&str) -> Option<(&str, &
         let end = candidate
             .find(|c: char| !(c.is_alphanumeric() || c == '_'))
             .unwrap_or(candidate.len());
-        match split(&candidate[..end]) {
+        let at_word_start = !output
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        match split(&candidate[..end]).filter(|_| at_word_start) {
             Some((struct_symbol, method)) => {
                 output.push_str(&demangle_modules(struct_symbol));
                 output.push('.');
