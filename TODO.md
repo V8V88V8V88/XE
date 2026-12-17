@@ -7,6 +7,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `xe setup`, which installs the Rust toolchain when it is missing
 - [x] Clearer `xe update` output
 - [x] Booleans in arithmetic: `count += x == 0`
+- [x] `permutations`, `combinations` and `product`
 
 ## Planned
 
@@ -20,7 +21,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ### Standard library
 
-- [ ] `permutations`, `combinations` and `product`
 - [ ] Local time zones
 - [ ] HTTPS without the system `curl`
 - [ ] Exact fractions

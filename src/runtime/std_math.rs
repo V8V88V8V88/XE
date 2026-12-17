@@ -103,3 +103,99 @@ fn xe_builtin_sin(x: XeNum) -> XeNum {
 fn xe_builtin_cos(x: XeNum) -> XeNum {
     XeNum::Float(x.f().cos())
 }
+
+const XE_MAX_ARRANGEMENTS: u128 = 10_000_000;
+
+fn xe_arrangement_size(name: &str, count: Option<u128>) -> usize {
+    match count {
+        Some(count) if count <= XE_MAX_ARRANGEMENTS => count as usize,
+        _ => xe_runtime_error(&format!(
+            "{name}() would make more than {XE_MAX_ARRANGEMENTS} lists; use fewer items"
+        )),
+    }
+}
+
+fn xe_arrangement_length(name: &str, r: XeNum) -> usize {
+    let r = xe_whole_number(r, &format!("{name}() length"));
+    if r < 0 {
+        xe_runtime_error(&format!("{name}() length must not be negative, got {r}"));
+    }
+    r as usize
+}
+
+fn xe_builtin_permutations(items: &XeValue, r: Option<XeNum>) -> XeValue {
+    let pool = xe_iter(items);
+    let n = pool.len();
+    let r = r.map_or(n, |r| xe_arrangement_length("permutations", r));
+    if r > n {
+        return xe_list(Vec::new());
+    }
+    let count = (n - r + 1..=n).try_fold(1u128, |total, k| total.checked_mul(k as u128));
+    let mut result = Vec::with_capacity(xe_arrangement_size("permutations", count));
+    let mut indices: Vec<usize> = (0..n).collect();
+    let mut cycles: Vec<usize> = (n - r + 1..=n).rev().collect();
+    result.push(xe_list(indices[..r].iter().map(|&i| pool[i].clone()).collect()));
+    'outer: loop {
+        for i in (0..r).rev() {
+            cycles[i] -= 1;
+            if cycles[i] == 0 {
+                let moved = indices.remove(i);
+                indices.push(moved);
+                cycles[i] = n - i;
+            } else {
+                let j = n - cycles[i];
+                indices.swap(i, j);
+                result.push(xe_list(indices[..r].iter().map(|&k| pool[k].clone()).collect()));
+                continue 'outer;
+            }
+        }
+        break;
+    }
+    xe_list(result)
+}
+
+fn xe_builtin_combinations(items: &XeValue, r: XeNum) -> XeValue {
+    let pool = xe_iter(items);
+    let n = pool.len();
+    let r = xe_arrangement_length("combinations", r);
+    if r > n {
+        return xe_list(Vec::new());
+    }
+    let count = (0..r).try_fold(1u128, |total, i| {
+        total.checked_mul((n - i) as u128).map(|value| value / (i as u128 + 1))
+    });
+    let mut result = Vec::with_capacity(xe_arrangement_size("combinations", count));
+    let mut indices: Vec<usize> = (0..r).collect();
+    result.push(xe_list(indices.iter().map(|&i| pool[i].clone()).collect()));
+    loop {
+        let Some(i) = (0..r).rev().find(|&i| indices[i] != i + n - r) else {
+            break;
+        };
+        indices[i] += 1;
+        for j in i + 1..r {
+            indices[j] = indices[j - 1] + 1;
+        }
+        result.push(xe_list(indices.iter().map(|&k| pool[k].clone()).collect()));
+    }
+    xe_list(result)
+}
+
+fn xe_builtin_product(args: Vec<XeValue>) -> XeValue {
+    let pools: Vec<Vec<XeValue>> = args.iter().map(xe_iter).collect();
+    let count = pools.iter().try_fold(1u128, |total, pool| total.checked_mul(pool.len() as u128));
+    let mut result: Vec<Vec<XeValue>> = Vec::with_capacity(xe_arrangement_size("product", count));
+    result.push(Vec::new());
+    for pool in &pools {
+        result = result
+            .iter()
+            .flat_map(|prefix| {
+                pool.iter().map(move |item| {
+                    let mut next = prefix.clone();
+                    next.push(item.clone());
+                    next
+                })
+            })
+            .collect();
+    }
+    xe_list(result.into_iter().map(xe_list).collect())
+}

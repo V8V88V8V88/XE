@@ -4017,6 +4017,37 @@ print(count)
 }
 
 #[test]
+fn test_permutations_combinations_and_product() {
+    let source = r#"
+print(permutations([1, 2, 3]))
+print(permutations("abcd", 2)[5], length(permutations("abcd", 2)), permutations([1], 3))
+print(combinations([1, 2, 3, 4], 2), combinations("abc", 0))
+print(product([1, 2], "ab"), product([1, 2], []), length(product(range(3), range(4), range(2))))
+p = permutations(list(range(5)))
+print(p[59], p[119], combinations(list(range(6)), 3)[7])
+f = permutations
+print(f([1, 2]))
+for bad in [lambda: permutations(list(range(12))), lambda: combinations([1], -1)]:
+    try:
+        bad()
+    catch e:
+        print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]\n\
+[\"b\", \"d\"] 12 []\n\
+[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]] [[]]\n\
+[[1, \"a\"], [1, \"b\"], [2, \"a\"], [2, \"b\"]] [] 24\n\
+[2, 1, 4, 3, 0] [4, 3, 2, 1, 0] [0, 3, 4]\n\
+[[1, 2], [2, 1]]\n\
+permutations() would make more than 10000000 lists; use fewer items\n\
+combinations() length must not be negative, got -1\n"
+    );
+    assert_eq!(run_xe("fun product(x):\n    return x * 2\nprint(product(3))").unwrap(), "6\n");
+}
+
+#[test]
 fn test_recursive_nested_functions_keep_their_meaning() {
     let source = r#"
 fun make():
