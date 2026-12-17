@@ -3770,6 +3770,45 @@ fun describe(light):
 }
 
 #[test]
+fn test_same_named_enums_and_structs_in_two_modules_stay_apart() {
+    let shared = "enum E:\n    A\n    B(x)\n\nstruct P:\n    x\n";
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                r#"import a
+import b
+
+m = {a.E.A: 1, b.E.A: 2}
+print(length(m), m[a.E.A], m[b.E.A])
+print(a.E.A == b.E.A, a.E.A == a.E.A, a.E.B(1) == b.E.B(1), a.E.B(1) == a.E.B(1))
+print(a.P(x = 1) == b.P(x = 1), a.P(x = 1) == a.P(x = 1))
+match b.E.B(3):
+    case a.E.B(x):
+        print("a", x)
+    case b.E.B(x):
+        print("b", x)
+match a.P(x = 5):
+    case b.P(x = v):
+        print("b", v)
+    case a.P(x = v):
+        print("a", v)
+print(a.E.A, b.E.B(2), b.P(x = 1))
+"#,
+            ),
+            ("a.xe", shared),
+            ("b.xe", shared),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        "2 1 2\nfalse true false true\nfalse true\nb 3\na 5\nE.A E.B(x: 2) P { x: 1 }\n"
+    );
+}
+
+#[test]
 fn test_enums_with_sets_json_and_one_line_cases() {
     let source = r#"
 enum Color:
@@ -3938,6 +3977,53 @@ print(named(), early())
     assert_eq!(
         run_xe(source).unwrap().trim(),
         "3628800 true false\n[\"deposit 10\", \"bonus 5\"] 15 [204, 201, 5]\nvariable 'value' was used before it was assigned\n<function named.inner> 3"
+    );
+}
+
+#[test]
+fn test_recursive_nested_functions_keep_their_meaning() {
+    let source = r#"
+fun make():
+    fun f(n):
+        if n <= 1:
+            return 1
+        return n * f(n - 1)
+    return f
+
+fun reassigned():
+    fun k(n):
+        return k(n) if n > 0 else "first"
+    first = k
+    k = lambda n: "second"
+    return first(1)
+
+fun in_loop():
+    found = []
+    for i in range(2):
+        fun r(n):
+            return i if n == 0 else r(n - 1)
+        append(found, r)
+    return [f(2) for f in found]
+
+fun changed_inside():
+    fun g(n):
+        nonlocal g
+        g = lambda n: "replaced"
+        return "original"
+    fun call():
+        return g(0)
+    return [call(), call()]
+
+g = make()
+print(g(5), reassigned(), in_loop(), changed_inside())
+total = 0
+for i in range(20000):
+    total += make()(3)
+print(total)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "120 second [1, 1] [\"original\", \"replaced\"]\n120000\n"
     );
 }
 

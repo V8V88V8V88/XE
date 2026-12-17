@@ -344,7 +344,7 @@ impl CodeGenerator {
             match fields {
                 None => self.line(&cached_function_value(
                     &symbol,
-                    &format!("xe_make_enum({display:?}, &[], vec![], {methods_function})"),
+                    &format!("xe_make_enum({display:?}, {symbol:?}, &[], vec![], {methods_function})"),
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -361,7 +361,7 @@ impl CodeGenerator {
                         .collect::<Vec<_>>()
                         .join(", ");
                     self.line(&format!(
-                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
+                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, {symbol:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
                     ));
                     let args = (0..fields.len())
                         .map(|i| format!("__xe_args[{i}].clone()"))
@@ -404,8 +404,9 @@ impl CodeGenerator {
             .join(", ");
         self.line(&format!("fn {name}({params}) -> XeValue {{"));
         self.line(&format!(
-            "    xe_make_struct({:?}, &[{}], vec![{}], {})",
+            "    xe_make_struct({:?}, {:?}, &[{}], vec![{}], {})",
             display_name(name),
+            name,
             field_literals,
             field_values,
             methods_function
@@ -1314,13 +1315,14 @@ impl CodeGenerator {
             } => self.lambda(params, captures, cells, body),
             TypedExpressionKind::Closure {
                 name,
+                self_name,
                 params,
                 defaults,
                 captures,
                 locals,
                 cells,
                 body,
-            } => self.closure(name, params, defaults, captures, locals, cells, body),
+            } => self.closure(name, self_name.as_deref(), params, defaults, captures, locals, cells, body),
             TypedExpressionKind::Index { object, index } => {
                 let (target, function) = if object.ty == XeType::Text {
                     (XeType::Text, "xe_text_index")
@@ -1794,6 +1796,7 @@ impl CodeGenerator {
     fn closure(
         &mut self,
         name: &str,
+        self_name: Option<&str>,
         params: &[String],
         defaults: &[TypedExpression],
         captures: &[String],
@@ -1811,8 +1814,20 @@ impl CodeGenerator {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let (copies, mut header, mut scope) = self.capture_environment(params, captures);
+        let outer_captures = captures
+            .iter()
+            .filter(|captured| Some(captured.as_str()) != self_name)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (copies, mut header, mut scope) = self.capture_environment(params, &outer_captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
+        if let Some(own) = self_name
+            && !params.iter().any(|param| param == own)
+        {
+            scope.insert(own.to_string(), self.local_for(own, &XeType::Unknown));
+            let code = self.binding(own, &XeType::Unknown, "xe_self_function(&__xe_self)");
+            header.push_str(&format!("{code} "));
+        }
         for (i, param) in params.iter().enumerate() {
             scope.insert(param.clone(), self.local_for(param, &XeType::Unknown));
             let code = self.binding(param, &XeType::Unknown, &format!("__xe_args[{i}].clone()"));
@@ -1846,10 +1861,15 @@ impl CodeGenerator {
             .map(|param| format!("{param:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
-            "{{ {copies}xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}})) }}",
+        let function = format!(
+            "xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}}))",
             params.len() - defaults.len(),
-        )
+        );
+        if self_name.is_some() {
+            format!("{{ {copies}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
+        } else {
+            format!("{{ {copies}{function} }}")
+        }
     }
 
     fn local(&self, name: &str) -> Option<Local> {

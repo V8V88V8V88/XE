@@ -599,13 +599,13 @@ enum XeKey {
 
 #[derive(Clone)]
 struct XeEnumKey {
-    name: String,
+    id: &'static str,
     value: XeValue,
 }
 
 impl PartialEq for XeEnumKey {
     fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
+        self.id == other.id
     }
 }
 
@@ -613,7 +613,7 @@ impl Eq for XeEnumKey {}
 
 impl std::hash::Hash for XeEnumKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.name.hash(state);
+        self.id.hash(state);
     }
 }
 
@@ -660,7 +660,7 @@ impl XeKey {
                     ));
                 }
                 Ok(XeKey::Enum(XeEnumKey {
-                    name: object.name.clone(),
+                    id: object.id,
                     value: value.clone(),
                 }))
             }
@@ -944,6 +944,7 @@ impl<V> XeMap<V> {
 #[derive(Clone)]
 struct XeStruct {
     name: String,
+    id: &'static str,
     fields: Vec<(String, XeValue)>,
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
@@ -1116,6 +1117,7 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
 
 fn xe_make_struct(
     name: &str,
+    id: &'static str,
     field_names: &[&str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
@@ -1127,6 +1129,7 @@ fn xe_make_struct(
         .collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         name: name.to_string(),
+        id,
         fields,
         methods,
         is_enum: false,
@@ -1135,6 +1138,7 @@ fn xe_make_struct(
 
 fn xe_make_enum(
     name: &str,
+    id: &'static str,
     field_names: &[&str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
@@ -1146,6 +1150,7 @@ fn xe_make_enum(
         .collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         name: name.to_string(),
+        id,
         fields,
         methods,
         is_enum: true,
@@ -1183,6 +1188,24 @@ fn xe_user_function(
         defaults,
         call,
     }))
+}
+
+type XeSelf = Rc<RefCell<std::rc::Weak<XeFunction>>>;
+
+fn xe_recursive_function(make: impl FnOnce(XeSelf) -> XeValue) -> XeValue {
+    let slot: XeSelf = Rc::new(RefCell::new(std::rc::Weak::new()));
+    let function = make(slot.clone());
+    if let XeValue::Function(inner) = &function {
+        *slot.borrow_mut() = Rc::downgrade(inner);
+    }
+    function
+}
+
+fn xe_self_function(slot: &XeSelf) -> XeValue {
+    match slot.borrow().upgrade() {
+        Some(function) => XeValue::Function(function),
+        None => xe_runtime_error("a function was called after it was freed"),
+    }
 }
 
 fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
@@ -1782,7 +1805,7 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
             }
             xe_eq_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, || {
                 let (a, b) = (a.borrow(), b.borrow());
-                a.name == b.name
+                a.id == b.id
                     && a.fields.len() == b.fields.len()
                     && a.fields
                         .iter()
@@ -2063,9 +2086,9 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
     }
 }
 
-fn xe_match_struct(value: &XeValue, name: &str) -> bool {
+fn xe_match_struct(value: &XeValue, id: &str) -> bool {
     match value {
-        XeValue::Struct(object) => object.borrow().name == name,
+        XeValue::Struct(object) => object.borrow().id == id,
         _ => false,
     }
 }

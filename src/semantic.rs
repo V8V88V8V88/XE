@@ -268,6 +268,7 @@ struct FunctionState {
     /// Locals definitely assigned at the current point; `None` when unreachable.
     assigned: Option<HashSet<String>>,
     scope_base: usize,
+    defined_once: HashSet<String>,
 }
 
 struct ClosureFrame {
@@ -1030,7 +1031,7 @@ impl SemanticAnalyzer {
                     }
                     fields.push((index, self.analyze_pattern(sub, slots, bound)?));
                 }
-                TypedPattern::Fields { name: display, fields }
+                TypedPattern::Fields { name, fields }
             }
             PatternKind::List { before, rest, after } => {
                 let mut typed_before = Vec::with_capacity(before.len());
@@ -1096,7 +1097,7 @@ impl SemanticAnalyzer {
                 {
                     let display = crate::error::demangle(enum_name);
                     return match variants.iter().find(|(name, _)| name == field) {
-                        Some((_, Some(fields))) => Ok((format!("{enum_name}.{field}"), fields.clone())),
+                        Some((_, Some(fields))) => Ok((variant_symbol(enum_name, field), fields.clone())),
                         Some((_, None)) => Err(XeError::new(
                             XeErrorKind::InvalidOperation(format!(
                                 "variant '{display}.{field}' has no fields; use 'case {display}.{field}:'"
@@ -1329,6 +1330,7 @@ impl SemanticAnalyzer {
             locals: Vec::new(),
             assigned: Some(params.iter().cloned().collect()),
             scope_base: 0,
+            defined_once: functions_defined_once(body),
         });
 
         let typed_body = self.analyze_statements(body);
@@ -1434,6 +1436,7 @@ impl SemanticAnalyzer {
             locals: Vec::new(),
             assigned: Some(params.iter().cloned().collect()),
             scope_base: scope_index,
+            defined_once: functions_defined_once(body),
         });
 
         let typed_body = self.analyze_statements(body);
@@ -1444,10 +1447,13 @@ impl SemanticAnalyzer {
         self.scopes.truncate(scope_index);
         self.loop_depth = saved_loop_depth;
         let typed_body = typed_body?;
+        let refers_to_itself = frame.captures.iter().any(|captured| captured == name)
+            && self.function.as_ref().is_some_and(|outer| outer.defined_once.contains(name));
 
         Ok(TypedExpression {
             kind: TypedExpressionKind::Closure {
                 name: display,
+                self_name: refers_to_itself.then(|| name.to_string()),
                 params: params.to_vec(),
                 defaults: typed_defaults,
                 captures: frame.captures,
@@ -3035,6 +3041,125 @@ fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonloc
             StatementKind::While { body, .. }
             | StatementKind::Repeat { body, .. }
             | StatementKind::For { body, .. } => collect_local_names(body, names, nonlocals),
+            _ => {}
+        }
+    }
+}
+
+fn functions_defined_once(body: &[Statement]) -> HashSet<String> {
+    fn walk(
+        statements: &[Statement],
+        in_loop: bool,
+        defs: &mut HashMap<String, usize>,
+        reassigned: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match &statement.kind {
+                StatementKind::FunctionDef { name, body, .. } => {
+                    *defs.entry(name.clone()).or_default() += 1;
+                    if in_loop {
+                        reassigned.insert(name.clone());
+                    }
+                    let mut declared = Vec::new();
+                    nonlocal_names_deep(body, &mut declared);
+                    reassigned.extend(declared);
+                }
+                StatementKind::Assignment { name, .. } | StatementKind::Const { name, .. } => {
+                    reassigned.insert(name.clone());
+                }
+                StatementKind::Unpack { targets, .. } => {
+                    for target in targets {
+                        if let ExpressionKind::Identifier(name) = &target.kind {
+                            reassigned.insert(name.clone());
+                        }
+                    }
+                }
+                StatementKind::For { variables, body, .. } => {
+                    reassigned.extend(variables.iter().cloned());
+                    walk(body, true, defs, reassigned);
+                }
+                StatementKind::While { body, .. } | StatementKind::Repeat { body, .. } => {
+                    walk(body, true, defs, reassigned);
+                }
+                StatementKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    walk(then_block, in_loop, defs, reassigned);
+                    if let Some(else_block) = else_block {
+                        walk(else_block, in_loop, defs, reassigned);
+                    }
+                }
+                StatementKind::Try {
+                    body,
+                    catch_variable,
+                    handler,
+                    finally,
+                } => {
+                    if let Some(name) = catch_variable {
+                        reassigned.insert(name.clone());
+                    }
+                    walk(body, in_loop, defs, reassigned);
+                    for block in handler.iter().chain(finally.iter()) {
+                        walk(block, in_loop, defs, reassigned);
+                    }
+                }
+                StatementKind::Match { cases, .. } => {
+                    for case in cases {
+                        let mut captured = Vec::new();
+                        case.pattern.capture_names(&mut captured);
+                        reassigned.extend(captured);
+                        walk(&case.body, in_loop, defs, reassigned);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut defs = HashMap::new();
+    let mut reassigned = HashSet::new();
+    walk(body, false, &mut defs, &mut reassigned);
+    defs.into_iter()
+        .filter(|(name, count)| *count == 1 && !reassigned.contains(name))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+fn nonlocal_names_deep(statements: &[Statement], names: &mut Vec<String>) {
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::Nonlocal { names: declared } => names.extend(declared.iter().cloned()),
+            StatementKind::FunctionDef { body, .. }
+            | StatementKind::While { body, .. }
+            | StatementKind::Repeat { body, .. }
+            | StatementKind::For { body, .. } => nonlocal_names_deep(body, names),
+            StatementKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                nonlocal_names_deep(then_block, names);
+                if let Some(else_block) = else_block {
+                    nonlocal_names_deep(else_block, names);
+                }
+            }
+            StatementKind::Try {
+                body,
+                handler,
+                finally,
+                ..
+            } => {
+                nonlocal_names_deep(body, names);
+                for block in handler.iter().chain(finally.iter()) {
+                    nonlocal_names_deep(block, names);
+                }
+            }
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    nonlocal_names_deep(&case.body, names);
+                }
+            }
             _ => {}
         }
     }

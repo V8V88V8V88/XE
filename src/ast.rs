@@ -708,6 +708,7 @@ pub enum TypedExpressionKind {
     },
     Closure {
         name: String,
+        self_name: Option<String>,
         params: Vec<String>,
         defaults: Vec<TypedExpression>,
         captures: Vec<String>,
