@@ -57,9 +57,11 @@ pub struct CompiledProgram {
 }
 
 pub const TEST_BLOCK_VARIABLE: &str = "XE_TEST_BLOCK";
+pub const TEST_DONE_EXIT_CODE: i32 = 86;
+const MAIN_RAN: &str = "xe_main_ran";
 
 pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
-    let mut compiler = ModuleCompiler::new();
+    let mut compiler = ModuleCompiler::new(mode == CompileMode::Tests);
     let entry_id = compiler
         .load_entry_module(entry_path)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
@@ -87,6 +89,7 @@ struct ModuleCompiler {
     /// Linked symbols of every module-level variable (as opposed to functions and structs).
     variable_symbols: HashSet<String>,
     const_symbols: HashSet<String>,
+    links_tests: bool,
 }
 
 /// Everything name resolution needs while rewriting one module.
@@ -96,7 +99,7 @@ struct Resolver<'a> {
 }
 
 impl ModuleCompiler {
-    fn new() -> Self {
+    fn new(links_tests: bool) -> Self {
         Self {
             next_module_id: 0,
             modules: HashMap::new(),
@@ -105,6 +108,7 @@ impl ModuleCompiler {
             sources: HashMap::new(),
             variable_symbols: HashSet::new(),
             const_symbols: HashSet::new(),
+            links_tests,
         }
     }
 
@@ -154,6 +158,7 @@ impl ModuleCompiler {
         // Recorded before parsing so syntax errors can show the offending line.
         self.sources.insert(source_name.clone(), source.clone());
 
+        let with_tests = self.links_tests && self.loading_stack.is_empty();
         self.loading_stack.push(canonical.clone());
 
         let result = (|| -> Result<ModuleRecord, XeError> {
@@ -164,7 +169,7 @@ impl ModuleCompiler {
             }
 
             let module_id = self.allocate_module_id();
-            let (exports, variables, consts) = collect_exports(module_id, &program)?;
+            let (exports, variables, consts) = collect_exports(module_id, &program, with_tests)?;
             for name in &consts {
                 self.const_symbols.insert(exports[name].clone());
             }
@@ -350,6 +355,7 @@ impl ModuleCompiler {
         }
 
         // 2. Top-level code of every module in dependency order, the entry module last
+        let top_level_start = statements.len();
         let mut order = self.initialization_order(entry_id);
         order.push(entry_id);
         for module_id in order {
@@ -389,11 +395,48 @@ impl ModuleCompiler {
         };
         match mode {
             CompileMode::Program => {
-                if let Some(main) = entry_main(&entry.program)? && !calls_function(&entry.program.statements, "main") {
-                    statements.push(Statement {
-                        kind: StatementKind::Expression(call(entry.exports[main].clone(), Vec::new())),
-                        span: end.clone(),
-                    });
+                if let Some(main) = entry_main(&entry.program)? {
+                    let symbol = &entry.exports[main];
+                    let statement = |kind: StatementKind| Statement { kind, span: end.clone() };
+                    let flag = |value: bool| {
+                        statement(StatementKind::Assignment {
+                            name: MAIN_RAN.to_string(),
+                            value: Expression {
+                                kind: ExpressionKind::Boolean(value),
+                                span: end.clone(),
+                            },
+                        })
+                    };
+                    for linked in &mut statements[..top_level_start] {
+                        if let StatementKind::FunctionDef { name, body, .. } = &mut linked.kind
+                            && name == symbol
+                        {
+                            body.splice(
+                                0..0,
+                                [
+                                    statement(StatementKind::Global {
+                                        names: vec![MAIN_RAN.to_string()],
+                                    }),
+                                    flag(true),
+                                ],
+                            );
+                        }
+                    }
+                    statements.insert(top_level_start, flag(false));
+                    statements.push(statement(StatementKind::If {
+                        condition: Expression {
+                            kind: ExpressionKind::UnaryOp {
+                                op: UnaryOperator::Not,
+                                operand: Box::new(Expression {
+                                    kind: ExpressionKind::Identifier(MAIN_RAN.to_string()),
+                                    span: end.clone(),
+                                }),
+                            },
+                            span: end.clone(),
+                        },
+                        then_block: vec![statement(StatementKind::Expression(call(symbol.clone(), Vec::new())))],
+                        else_block: None,
+                    }));
                 }
             }
             CompileMode::Tests => {
@@ -413,10 +456,22 @@ impl ModuleCompiler {
                                 },
                                 span: end.clone(),
                             },
-                            then_block: vec![Statement {
-                                kind: StatementKind::Expression(call(symbol.clone(), Vec::new())),
-                                span: end.clone(),
-                            }],
+                            then_block: vec![
+                                Statement {
+                                    kind: StatementKind::Expression(call(symbol.clone(), Vec::new())),
+                                    span: end.clone(),
+                                },
+                                Statement {
+                                    kind: StatementKind::Expression(call(
+                                        "exit".to_string(),
+                                        vec![Expression {
+                                            kind: ExpressionKind::Number(NumberLiteral::Int(TEST_DONE_EXIT_CODE.into())),
+                                            span: end.clone(),
+                                        }],
+                                    )),
+                                    span: end.clone(),
+                                },
+                            ],
                             else_block: None,
                         },
                         span: end.clone(),
@@ -1359,128 +1414,6 @@ fn entry_main(program: &Program) -> Result<Option<&String>, XeError> {
     Ok(None)
 }
 
-fn calls_function(statements: &[Statement], function: &str) -> bool {
-    statements.iter().any(|statement| match &statement.kind {
-        StatementKind::FunctionDef { .. }
-        | StatementKind::StructDef { .. }
-        | StatementKind::EnumDef { .. }
-        | StatementKind::Test { .. } => false,
-        StatementKind::Match { subject, cases } => {
-            expression_calls(subject, function)
-                || cases.iter().any(|case| {
-                    case.guard.as_ref().is_some_and(|guard| expression_calls(guard, function))
-                        || calls_function(&case.body, function)
-                })
-        }
-        StatementKind::Import { .. }
-        | StatementKind::FromImport { .. }
-        | StatementKind::Global { .. }
-        | StatementKind::Nonlocal { .. }
-        | StatementKind::Break
-        | StatementKind::Continue
-        | StatementKind::Pass => false,
-        StatementKind::Assignment { value, .. } => expression_calls(value, function),
-        StatementKind::If {
-            condition,
-            then_block,
-            else_block,
-        } => {
-            expression_calls(condition, function)
-                || calls_function(then_block, function)
-                || else_block.as_ref().is_some_and(|block| calls_function(block, function))
-        }
-        StatementKind::While { condition, body } => {
-            expression_calls(condition, function) || calls_function(body, function)
-        }
-        StatementKind::Repeat { count, body } => expression_calls(count, function) || calls_function(body, function),
-        StatementKind::For { iterable, body, .. } => {
-            expression_calls(iterable, function) || calls_function(body, function)
-        }
-        StatementKind::Unpack { targets, value } => {
-            targets.iter().any(|target| expression_calls(target, function)) || expression_calls(value, function)
-        }
-        StatementKind::IndexAssignment {
-            object, index, value, ..
-        } => {
-            expression_calls(object, function) || expression_calls(index, function) || expression_calls(value, function)
-        }
-        StatementKind::FieldAssignment { object, value, .. } => {
-            expression_calls(object, function) || expression_calls(value, function)
-        }
-        StatementKind::Try {
-            body,
-            handler,
-            finally,
-            ..
-        } => {
-            calls_function(body, function)
-                || handler.iter().chain(finally).any(|block| calls_function(block, function))
-        }
-        StatementKind::Const { value, .. } => expression_calls(value, function),
-        StatementKind::Return { value } => value.as_ref().is_some_and(|value| expression_calls(value, function)),
-        StatementKind::Expression(expression) => expression_calls(expression, function),
-    })
-}
-
-fn expression_calls(expression: &Expression, function: &str) -> bool {
-    let any = |items: &[Expression]| items.iter().any(|item| expression_calls(item, function));
-    match &expression.kind {
-        ExpressionKind::Number(_)
-        | ExpressionKind::String(_)
-        | ExpressionKind::Boolean(_)
-        | ExpressionKind::None
-        | ExpressionKind::Identifier(_) => false,
-        ExpressionKind::List(items) => any(items),
-        ExpressionKind::Map(entries) => entries
-            .iter()
-            .any(|(key, value)| expression_calls(key, function) || expression_calls(value, function)),
-        ExpressionKind::BinaryOp { left, right, .. } => {
-            expression_calls(left, function) || expression_calls(right, function)
-        }
-        ExpressionKind::UnaryOp { operand, .. } => expression_calls(operand, function),
-        ExpressionKind::Comparison { first, rest } => {
-            expression_calls(first, function) || rest.iter().any(|(_, operand)| expression_calls(operand, function))
-        }
-        ExpressionKind::FunctionCall { name, args } => name == function || any(args),
-        ExpressionKind::MethodCall { object, args, .. } => expression_calls(object, function) || any(args),
-        ExpressionKind::Call { callee, args } => expression_calls(callee, function) || any(args),
-        ExpressionKind::Lambda { .. } => false,
-        ExpressionKind::Index { object, index } => {
-            expression_calls(object, function) || expression_calls(index, function)
-        }
-        ExpressionKind::Slice { object, start, end, step } => {
-            expression_calls(object, function)
-                || [start, end, step]
-                    .into_iter()
-                    .any(|bound| bound.as_ref().is_some_and(|bound| expression_calls(bound, function)))
-        }
-        ExpressionKind::FieldAccess { object, .. } => expression_calls(object, function),
-        ExpressionKind::Conditional {
-            condition,
-            then_value,
-            else_value,
-        } => {
-            expression_calls(condition, function)
-                || expression_calls(then_value, function)
-                || expression_calls(else_value, function)
-        }
-        ExpressionKind::Comprehension { kind, clauses } => {
-            let value = match kind {
-                ComprehensionKind::List(value) => expression_calls(value, function),
-                ComprehensionKind::Map(key, value) => {
-                    expression_calls(key, function) || expression_calls(value, function)
-                }
-            };
-            value
-                || clauses.iter().any(|clause| match clause {
-                    ComprehensionClause::For { iterable, .. } => expression_calls(iterable, function),
-                    ComprehensionClause::If(condition) => expression_calls(condition, function),
-                })
-        }
-        ExpressionKind::KeywordArg { value, .. } => expression_calls(value, function),
-    }
-}
-
 fn validate_import_placement(program: &Program) -> Result<(), XeError> {
     let mut seen_executable_statement = false;
 
@@ -1598,7 +1531,7 @@ fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeErr
 /// names declared `global` inside functions.
 type ModuleExports = (HashMap<String, String>, HashSet<String>, HashSet<String>);
 
-fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports, XeError> {
+fn collect_exports(module_id: usize, program: &Program, with_tests: bool) -> Result<ModuleExports, XeError> {
     let symbol = |name: &str| format!("xe_m{}_{}", module_id, sanitize_symbol(name));
     let mut exports = HashMap::new();
     let mut variables = HashSet::new();
@@ -1639,7 +1572,10 @@ fn collect_exports(module_id: usize, program: &Program) -> Result<ModuleExports,
     let mut declared_globals = Vec::new();
     for statement in &program.statements {
         match &statement.kind {
-            StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => {
+            StatementKind::FunctionDef { body, .. } => {
+                declared_globals.extend(collect_global_declarations_deep(body));
+            }
+            StatementKind::Test { body, .. } if with_tests => {
                 declared_globals.extend(collect_global_declarations_deep(body));
             }
             StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {

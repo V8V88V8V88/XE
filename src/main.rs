@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use compiler::{compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE};
+use compiler::{compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE, TEST_DONE_EXIT_CODE};
 
 fn print_usage() {
     eprintln!("XE Programming Language Compiler");
@@ -1113,9 +1113,21 @@ fn run_test_binary(program: &Path, file: &Path, block: Option<usize>) -> Result<
     command.output().map_err(|e| format!("Failed to run test: {e}"))
 }
 
-fn report_test(label: &str, started: std::time::Instant, outcome: Result<std::process::Output, String>) -> bool {
+fn report_test(
+    label: &str,
+    started: std::time::Instant,
+    outcome: Result<std::process::Output, String>,
+    block: bool,
+) -> bool {
+    let finished = |output: &std::process::Output| {
+        if block {
+            output.status.code() == Some(TEST_DONE_EXIT_CODE)
+        } else {
+            output.status.success()
+        }
+    };
     match outcome {
-        Ok(output) if output.status.success() => {
+        Ok(output) if finished(&output) => {
             println!("test {label} ... ok ({:.2}s)", started.elapsed().as_secs_f64());
             true
         }
@@ -1123,6 +1135,9 @@ fn report_test(label: &str, started: std::time::Instant, outcome: Result<std::pr
             println!("test {label} ... FAILED");
             io::stdout().write_all(&output.stdout).ok();
             io::stderr().write_all(&output.stderr).ok();
+            if block && output.status.success() {
+                eprintln!("The program exited before the test finished. Is there an exit() call outside the test?");
+            }
             false
         }
         Err(message) => {
@@ -1184,7 +1199,7 @@ fn run_tests(root: PathBuf) -> i32 {
             }
         };
         if whole_file {
-            if report_test(&file_label, started, run_test_binary(program.path(), file, None)) {
+            if report_test(&file_label, started, run_test_binary(program.path(), file, None), false) {
                 passed += 1;
             } else {
                 failed.push(file_label);
@@ -1194,7 +1209,7 @@ fn run_tests(root: PathBuf) -> i32 {
         for (index, name) in compiled.tests.iter().enumerate() {
             let label = format!("{file_label}: {name}");
             let started = std::time::Instant::now();
-            if report_test(&label, started, run_test_binary(program.path(), file, Some(index))) {
+            if report_test(&label, started, run_test_binary(program.path(), file, Some(index)), true) {
                 passed += 1;
             } else {
                 failed.push(label);
