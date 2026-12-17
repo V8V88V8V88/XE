@@ -6,6 +6,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [x] `xe setup`, which installs the Rust toolchain when it is missing
 - [x] Clearer `xe update` output
+- [x] Booleans in arithmetic: `count += x == 0`
 
 ## Planned
 
@@ -16,7 +17,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Nested structs
 - [ ] Error kinds, so `catch` can tell errors apart
 - [ ] Nested unpacking: `for i, [r, c] in enumerate(points)`
-- [ ] Booleans in arithmetic: `count += x == 0`
 
 ### Standard library
 

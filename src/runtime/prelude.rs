@@ -1059,6 +1059,7 @@ impl XeValue {
     fn as_num(&self) -> XeNum {
         match self {
             XeValue::Number(n) => *n,
+            XeValue::Boolean(b) => XeNum::Int(*b as i64),
             other => xe_runtime_error(&format!("expected a number, got {}", other.type_name())),
         }
     }
@@ -1653,6 +1654,9 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
 fn xe_add(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
+        (XeValue::Boolean(_), XeValue::Number(_) | XeValue::Boolean(_)) | (XeValue::Number(_), XeValue::Boolean(_)) => {
+            XeValue::Number(left.as_num() + right.as_num())
+        }
         (XeValue::Text(a), _) => XeValue::from(format!("{}{}", a, right)),
         (_, XeValue::Text(b)) => XeValue::from(format!("{}{}", left, b)),
         (XeValue::List(a), XeValue::List(b)) => {
@@ -1698,6 +1702,8 @@ fn xe_repeat_text(text: &str, times: XeNum) -> String {
 fn xe_mul(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a * *b),
+        (XeValue::Boolean(_), _) => xe_mul(XeValue::Number(left.as_num()), right),
+        (_, XeValue::Boolean(_)) => xe_mul(left, XeValue::Number(right.as_num())),
         _ => xe_repeat(left, right),
     }
 }
@@ -2611,6 +2617,7 @@ fn xe_builtin_lcm(args: Vec<XeValue>) -> XeNum {
 fn xe_builtin_sum(items: &XeValue) -> XeNum {
     let add = |total: XeNum, item: &XeValue| match item {
         XeValue::Number(n) => total + *n,
+        XeValue::Boolean(b) => total + XeNum::Int(*b as i64),
         other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
     };
     match items {

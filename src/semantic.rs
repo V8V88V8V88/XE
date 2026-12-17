@@ -1800,6 +1800,7 @@ impl SemanticAnalyzer {
 
             ExpressionKind::UnaryOp { op, operand } => {
                 let o = self.analyze_expression(operand)?;
+                let o = if *op == UnaryOperator::Negate { bool_as_int(o) } else { o };
                 match op {
                     UnaryOperator::Negate => {
                         let ty = if o.ty == XeType::Int { XeType::Int } else { XeType::Number };
@@ -2232,6 +2233,22 @@ impl SemanticAnalyzer {
             op,
             right: Box::new(r),
         };
+        let arithmetic = matches!(
+            op,
+            BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::FloorDivide
+                | BinaryOperator::Modulo
+                | BinaryOperator::Power
+        );
+        let joins_text = op == BinaryOperator::Add && (matches!(l.ty, Text | Unknown) || matches!(r.ty, Text | Unknown));
+        let (l, r) = if arithmetic && !joins_text {
+            (bool_as_int(l), bool_as_int(r))
+        } else {
+            (l, r)
+        };
 
         Ok(match op {
             BinaryOperator::Add => match (&l.ty, &r.ty) {
@@ -2250,7 +2267,7 @@ impl SemanticAnalyzer {
                     Text,
                 ),
                 (List, List) => (node(l, r), List),
-                (Unknown, Number | Int | List | Unknown) | (Number | Int | List, Unknown) => (
+                (Unknown, Number | Int | List | Boolean | Unknown) | (Number | Int | List | Boolean, Unknown) => (
                     node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)),
                     Unknown,
                 ),
@@ -3043,6 +3060,27 @@ fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonloc
             | StatementKind::For { body, .. } => collect_local_names(body, names, nonlocals),
             _ => {}
         }
+    }
+}
+
+fn bool_as_int(value: TypedExpression) -> TypedExpression {
+    if value.ty != XeType::Boolean {
+        return value;
+    }
+    let span = value.span.clone();
+    let int = |n: i64| TypedExpression {
+        kind: TypedExpressionKind::Number(NumberLiteral::Int(n)),
+        ty: XeType::Int,
+        span: span.clone(),
+    };
+    TypedExpression {
+        kind: TypedExpressionKind::Conditional {
+            condition: Box::new(value),
+            then_value: Box::new(int(1)),
+            else_value: Box::new(int(0)),
+        },
+        ty: XeType::Int,
+        span: span.clone(),
     }
 }
 

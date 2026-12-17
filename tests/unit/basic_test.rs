@@ -3990,6 +3990,33 @@ print(named(), early())
 }
 
 #[test]
+fn test_booleans_count_as_one_and_zero_in_arithmetic() {
+    let source = r#"
+c = 0
+x = 0
+c += x == 0
+print(c)
+print(true + true, true * 3, 5 - true, true / 2, -true, 2 ** false, 7 % true, 7 // true)
+print(sum([v > 1 for v in [1, 2, 3]]), sum(n % 2 == 1 for n in [3, 1, 4]))
+fun f(a, b):
+    return a + b
+print(f(true, true), f(1, false), f("a", true))
+print("n" + true, [1] * true, "ab" * true)
+d = {"k": true}
+print(d["k"] + 1, d["k"] * 2.5)
+count = 0
+for n in [3, 1, 4, 1, 5]:
+    count += n > 2
+print(count)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1\n2 3 4 0.5 -1 1 0 7\n2 2\n2 1 atrue\nntrue [1] ab\n2 2.5\n3\n"
+    );
+    assert!(run_xe("print(true & false)").unwrap_err().contains("not defined for boolean and boolean"));
+}
+
+#[test]
 fn test_recursive_nested_functions_keep_their_meaning() {
     let source = r#"
 fun make():
