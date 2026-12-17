@@ -374,6 +374,24 @@ fn rustc_version_line(rustc: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+fn rustc_sysroot(rustc: &Path) -> Option<PathBuf> {
+    let output = Command::new(rustc).args(["--print", "sysroot"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    fs::canonicalize(text).ok()
+}
+
+fn rustup_sysroot(rustup: &Path) -> Option<PathBuf> {
+    let output = Command::new(rustup).args(["which", "rustc"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    fs::canonicalize(Path::new(&text).parent()?.parent()?).ok()
+}
+
 fn resolve_rustup() -> Option<PathBuf> {
     let name = if cfg!(windows) { "rustup.exe" } else { "rustup" };
     let path_lookup = PathBuf::from(name);
@@ -455,6 +473,22 @@ fn run_setup(args: &[String]) -> i32 {
             println!("Update Rust from https://rustup.rs/, then run `xe setup` again.");
             return 1;
         };
+        if let (Some(selected), Some(managed)) = (rustc_sysroot(&rustc), rustup_sysroot(&rustup))
+            && selected != managed
+        {
+            println!(
+                "The Rust compiler that runs first comes from {}, not from rustup, so `rustup update` cannot update it.",
+                selected.display()
+            );
+            match cargo_bin_dir() {
+                Some(dir) => println!(
+                    "Update it with your package manager, or put {} before it on PATH, then run `xe setup` again.",
+                    dir.display()
+                ),
+                None => println!("Update it with your package manager, then run `xe setup` again."),
+            }
+            return 1;
+        }
         if !ask("Update Rust now with `rustup update stable`?") {
             println!("Run `rustup update stable`, then run `xe setup` again.");
             return 1;
