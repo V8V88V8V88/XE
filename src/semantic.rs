@@ -747,41 +747,7 @@ impl SemanticAnalyzer {
             StatementKind::Unpack { targets, value } => {
                 let typed_value = self.analyze_expression(value)?;
                 let typed_value = self.coerce_to_dynamic(typed_value);
-                let mut assignments = Vec::with_capacity(targets.len());
-                for (i, target) in targets.iter().enumerate() {
-                    let item = TypedExpression {
-                        kind: TypedExpressionKind::UnpackItem(i),
-                        ty: XeType::Unknown,
-                        span: target.span.clone(),
-                    };
-                    let kind = match &target.kind {
-                        ExpressionKind::Identifier(name) => TypedStatementKind::Assignment {
-                            name: name.clone(),
-                            value: self.assign_variable(name, item, &stmt.span)?,
-                        },
-                        ExpressionKind::Index { object, index } => {
-                            self.index_assignment(object, index, item, None, &stmt.span)?
-                        }
-                        ExpressionKind::FieldAccess { object, field } => {
-                            self.field_assignment(object, field, item, None, &stmt.span)?
-                        }
-                        _ => {
-                            return Err(XeError::new(
-                                XeErrorKind::ExpectedToken("valid assignment target".to_string()),
-                                Some(target.span.clone()),
-                            ));
-                        }
-                    };
-                    assignments.push(TypedStatement {
-                        kind,
-                        span: stmt.span.clone(),
-                    });
-                }
-                TypedStatementKind::Unpack {
-                    value: typed_value,
-                    count: targets.len(),
-                    assignments,
-                }
+                self.unpack_into(targets, typed_value, &stmt.span)?
             }
             StatementKind::Return { value } => {
                 if self.function.is_none() {
@@ -1381,6 +1347,48 @@ impl SemanticAnalyzer {
                 })
             })
             .collect()
+    }
+
+    fn unpack_into(
+        &mut self,
+        targets: &[Expression],
+        value: TypedExpression,
+        span: &Span,
+    ) -> XeResult<TypedStatementKind> {
+        let mut assignments = Vec::with_capacity(targets.len());
+        for (i, target) in targets.iter().enumerate() {
+            let item = TypedExpression {
+                kind: TypedExpressionKind::UnpackItem(i),
+                ty: XeType::Unknown,
+                span: target.span.clone(),
+            };
+            let kind = match &target.kind {
+                ExpressionKind::Identifier(name) => TypedStatementKind::Assignment {
+                    name: name.clone(),
+                    value: self.assign_variable(name, item, span)?,
+                },
+                ExpressionKind::Index { object, index } => self.index_assignment(object, index, item, None, span)?,
+                ExpressionKind::FieldAccess { object, field } => {
+                    self.field_assignment(object, field, item, None, span)?
+                }
+                ExpressionKind::List(inner) if !inner.is_empty() => self.unpack_into(inner, item, span)?,
+                _ => {
+                    return Err(XeError::new(
+                        XeErrorKind::ExpectedToken("valid assignment target".to_string()),
+                        Some(target.span.clone()),
+                    ));
+                }
+            };
+            assignments.push(TypedStatement {
+                kind,
+                span: span.clone(),
+            });
+        }
+        Ok(TypedStatementKind::Unpack {
+            value,
+            count: targets.len(),
+            assignments,
+        })
     }
 
     fn analyze_nested_function(

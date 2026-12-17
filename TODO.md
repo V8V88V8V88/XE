@@ -8,6 +8,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Clearer `xe update` output
 - [x] Booleans in arithmetic: `count += x == 0`
 - [x] `permutations`, `combinations` and `product`
+- [x] Nested unpacking: `for i, [r, c] in enumerate(points)`
 
 ## Planned
 
@@ -17,7 +18,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Variadic arguments: `fun f(a, *rest)`
 - [ ] Nested structs
 - [ ] Error kinds, so `catch` can tell errors apart
-- [ ] Nested unpacking: `for i, [r, c] in enumerate(points)`
 
 ### Standard library
 

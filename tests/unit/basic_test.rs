@@ -4017,6 +4017,48 @@ print(count)
 }
 
 #[test]
+fn test_nested_unpacking() {
+    let source = r#"
+points = [[1, 2], [3, 4]]
+for i, [r, c] in enumerate(points):
+    print(i, r, c)
+for i, (r, c) in enumerate(points):
+    print(i, r + c)
+a, [b, c] = 1, [2, 3]
+x, (y, [z, w]) = [1, [2, [3, 4]]]
+print(a, b, c, x, y, z, w)
+print([r * c for i, [r, c] in enumerate(points)])
+print([[i, z] for i, [a2, [b2, z]] in enumerate([[0, [1, 2]], [3, [4, 5]]]) if z > 2])
+grid = {}
+for (r, c), v in [[[0, 0], "a"], [[1, 2], "b"]]:
+    grid[[r, c]] = v
+print(grid)
+fun f(pairs):
+    total = 0
+    for k, [p, q] in enumerate(pairs):
+        if k == 1:
+            continue
+        total += p * q
+        if k == 2:
+            break
+    return total
+print(f([[1, 2], [10, 10], [3, 3], [100, 100]]))
+for (a, b) in [[1, 2]]:
+    print(a, b)
+try:
+    for i, [r, c] in enumerate([[1, 2, 3]]):
+        print(r)
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "0 1 2\n1 3 4\n0 3\n1 7\n1 2 3 1 2 3 4\n[2, 12]\n[[1, 5]]\n{[0, 0]: \"a\", [1, 2]: \"b\"}\n11\n1 2\ntoo many values to unpack (expected 2, got 3)\n"
+    );
+    assert!(run_xe("a, [] = 1, []").is_err());
+}
+
+#[test]
 fn test_permutations_combinations_and_product() {
     let source = r#"
 print(permutations([1, 2, 3]))
