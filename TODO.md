@@ -4,17 +4,19 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [x] `xe update` keeps working when a GitHub server is unreachable
-- [x] `for x in list` without copying the list
-- [x] Error kinds, so `catch` can tell errors apart
-- [x] Exact fractions
+- [ ] Command-line flags
+- [ ] CSV
+- [ ] Nested structs
+- [ ] Logging
+- [ ] Fast top-level variables that functions also use
+- [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
+- [ ] Two or three real command-line tools written in XE, as examples
 
 ## Planned
 
 ### Language
 
 - [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
-- [ ] Nested structs
 
 ### Standard library
 
@@ -27,7 +29,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [ ] Native struct layouts
 - [ ] Typed lists
-- [ ] Fast top-level variables that functions also use
 - [ ] Faster list keys in maps and sets
 
 ### Tooling
@@ -36,7 +37,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ### Docs
 
-- [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
 - [ ] A diagram of the compiler stages on the contributing page
 
 ## Long term
@@ -47,7 +47,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Cross-compilation (`xe compile --target`) and fully static Linux binaries
 - [ ] WebAssembly output
 - [ ] Calling Rust and C libraries
-- [ ] SQLite, compression, CSV, command-line flags and logging
+- [ ] SQLite and compression
 - [ ] `xe doc` and `xe bench`
 - [ ] Debugger and profiler support
 - [ ] Editor support beyond VS Code
