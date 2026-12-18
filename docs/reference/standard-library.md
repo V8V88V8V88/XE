@@ -122,8 +122,38 @@ Flags:
   argument, and a negative number like `-5` stays an argument.
 - `--help` or `-h` prints every flag with its default and exits, unless the program has
   its own `help` or `h` flag.
-- An unknown flag, a missing value, or text where a number belongs raises a `ValueError`
-  that says what is wrong. For an unknown flag it also lists the flags the program takes.
+- An unknown flag, a missing value, or text where a number belongs stops the program with
+  exit code 2 and a short message for the person running it, such as
+  `head: unknown flag '--line'; the flags are --lines, --number`, followed by a pointer to
+  `--help`. For an unknown flag the message lists the flags the program takes.
+- When `flags` reads a list you pass it, the same mistakes raise a `ValueError` instead,
+  so the program can catch them.
+
+## Logging
+
+| Function | Purpose |
+| --- | --- |
+| `log_debug(...)`, `log_info(...)`, `log_warn(...)`, `log_error(...)` | Write a log line with the time and level |
+| `log_level(name)` | Hide lines below `"debug"`, `"info"`, `"warn"` or `"error"`; the default is `"info"` |
+| `log_to(path)`, `log_to(none)` | Append log lines to a file, or go back to standard error |
+
+The log functions take values like `print` and write one line to standard error, so logs
+stay apart from a program's normal output:
+
+```xe
+log_info("loaded", 42, "rows")
+log_warn("disk is", 91, "percent full")
+log_debug("not shown, because the level is info")
+```
+
+```text
+2026-12-18T17:20:03Z INFO  loaded 42 rows
+2026-12-18T17:20:03Z WARN  disk is 91 percent full
+```
+
+The time is UTC, to the second. A useful pattern is `log_level(env("LOG_LEVEL", "info"))`,
+which lets whoever runs the program choose how much to see. `log_to` creates the file if
+it does not exist, and failing to open or write it raises an `IOError`.
 
 ## Time and dates
 

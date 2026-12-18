@@ -47,6 +47,12 @@ pub enum Builtin {
     Random,
     Args,
     Flags,
+    LogDebug,
+    LogInfo,
+    LogWarn,
+    LogError,
+    LogLevel,
+    LogTo,
     Exit,
     ReadFile,
     WriteFile,
@@ -281,6 +287,12 @@ impl Builtin {
         Builtin::Random,
         Builtin::Args,
         Builtin::Flags,
+        Builtin::LogDebug,
+        Builtin::LogInfo,
+        Builtin::LogWarn,
+        Builtin::LogError,
+        Builtin::LogLevel,
+        Builtin::LogTo,
         Builtin::Exit,
         Builtin::ReadFile,
         Builtin::WriteFile,
@@ -457,6 +469,12 @@ impl Builtin {
             Builtin::Random => "random",
             Builtin::Args => "args",
             Builtin::Flags => "flags",
+            Builtin::LogDebug => "log_debug",
+            Builtin::LogInfo => "log_info",
+            Builtin::LogWarn => "log_warn",
+            Builtin::LogError => "log_error",
+            Builtin::LogLevel => "log_level",
+            Builtin::LogTo => "log_to",
             Builtin::Exit => "exit",
             Builtin::ReadFile => "read_file",
             Builtin::WriteFile => "write_file",
@@ -589,6 +607,12 @@ impl Builtin {
             | Builtin::ReadAll => Some(StdModule::Io),
             Builtin::Env
             | Builtin::Flags
+            | Builtin::LogDebug
+            | Builtin::LogInfo
+            | Builtin::LogWarn
+            | Builtin::LogError
+            | Builtin::LogLevel
+            | Builtin::LogTo
             | Builtin::Run
             | Builtin::Shell
             | Builtin::Cwd
@@ -728,6 +752,11 @@ impl Builtin {
             Builtin::Random => sig(0, Some(0), vec![], Number),
             Builtin::Args => sig(0, Some(0), vec![], List),
             Builtin::Flags => sig(1, Some(2), vec![Unknown, Unknown], List),
+            Builtin::LogDebug | Builtin::LogInfo | Builtin::LogWarn | Builtin::LogError => {
+                sig(0, None, vec![Unknown], Void)
+            }
+            Builtin::LogLevel => sig(1, Some(1), vec![Text], Void),
+            Builtin::LogTo => sig(1, Some(1), vec![Unknown], Void),
             Builtin::Exit => sig(0, Some(1), vec![Number], Void),
             Builtin::ReadFile => sig(1, Some(1), vec![Text], Text),
             Builtin::WriteFile | Builtin::AppendFile => sig(2, Some(2), vec![Text, Text], Void),

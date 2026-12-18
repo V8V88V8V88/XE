@@ -735,8 +735,13 @@ fn flags_reports_bad_command_lines() {
     ];
     for (args, message) in cases {
         let outcome = run_full(FLAG_SPEC, "", &args);
-        assert_eq!(outcome.code, 1, "{args:?}");
-        assert!(outcome.stderr.contains(message), "{args:?}: {}", outcome.stderr);
+        assert_eq!(outcome.code, 2, "{args:?}");
+        assert!(outcome.stderr.contains(&format!(": {message}\nRun '")), "{args:?}: {}", outcome.stderr);
+        assert!(outcome.stderr.ends_with(" --help' to see the flags.\n"), "{}", outcome.stderr);
+        if cfg!(unix) {
+            assert!(outcome.stderr.starts_with(&format!("input: {message}")), "{}", outcome.stderr);
+        }
+        assert!(!outcome.stderr.contains("Runtime error"), "{}", outcome.stderr);
     }
 }
 
@@ -783,4 +788,68 @@ fn flags_names_an_unknown_flag_as_typed() {
 fn flags_is_still_a_name() {
     assert_eq!(output_of("flags = [1, 2]\nprint(flags)\n"), "[1, 2]\n");
     assert_eq!(output_of("fun flags(x):\n    return x * 2\nprint(flags(4))\n"), "8\n");
+}
+
+fn log_lines(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .map(|line| {
+            let (stamp, rest) = line.split_at(20);
+            let bytes = stamp.as_bytes();
+            for (i, b) in bytes.iter().enumerate() {
+                let expected_digit = !matches!(i, 4 | 7 | 10 | 13 | 16 | 19);
+                assert_eq!(b.is_ascii_digit(), expected_digit, "{line}");
+            }
+            assert_eq!((bytes[4], bytes[7], bytes[10], bytes[13], bytes[16], bytes[19]), (b'-', b'-', b'T', b':', b':', b'Z'), "{line}");
+            rest.to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn log_functions_write_levels_to_standard_error() {
+    let source = "log_info(\"loaded\", 42, \"rows\")\nlog_warn(\"disk is\", 91, \"percent full\")\nlog_debug(\"hidden\")\nlog_level(\"DEBUG\")\nlog_debug(\"now shown\", [1, 2])\nlog_level(\"error\")\nlog_warn(\"hidden too\")\nlog_error(\"bad\", {\"a\": 1})\nprint(\"stdout line\")\n";
+    let outcome = run_full(source, "", &[]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "stdout line\n");
+    assert_eq!(
+        log_lines(&outcome.stderr),
+        [" INFO  loaded 42 rows", " WARN  disk is 91 percent full", " DEBUG now shown [1, 2]", " ERROR bad {\"a\": 1}"]
+    );
+}
+
+#[test]
+fn log_to_appends_to_a_file() {
+    let dir = scratch_dir();
+    let path = dir.join("app.log");
+    std::fs::write(&path, "old line\n").unwrap();
+    let source = format!(
+        "log_to({:?})\nlog_info(\"to file\")\nlog_to(none)\nlog_warn(\"back to stderr\")\n",
+        path.to_string_lossy()
+    );
+    let outcome = run_full(&source, "", &[]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(log_lines(&outcome.stderr), [" WARN  back to stderr"]);
+    let written = std::fs::read_to_string(&path).unwrap();
+    let mut lines = written.lines();
+    assert_eq!(lines.next(), Some("old line"));
+    assert_eq!(log_lines(&lines.collect::<Vec<_>>().join("\n")), [" INFO  to file"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn log_errors_have_kinds() {
+    let source = "try:\n    log_level(\"loud\")\ncatch ValueError as e:\n    print(e)\ntry:\n    log_to(5)\ncatch TypeError as e:\n    print(e)\ntry:\n    log_to(\"/nonexistent/xe_dir/x.log\")\ncatch IOError as e:\n    print(starts_with(e, \"cannot open log file '/nonexistent/xe_dir/x.log'\"))\n";
+    assert_eq!(
+        output_of(source),
+        "unknown log level 'loud'; use \"debug\", \"info\", \"warn\" or \"error\"\nlog_to() needs a file path or none, not number\ntrue\n"
+    );
+}
+
+#[test]
+fn log_names_can_still_be_used() {
+    assert_eq!(
+        output_of("log_debug = 3\nlog_to = [1]\nlog_level = \"x\"\nfun log_info(x):\n    return x * 2\nprint(log_debug, log_to, log_level, log_info(4))\n"),
+        "3 [1] x 8\n"
+    );
 }

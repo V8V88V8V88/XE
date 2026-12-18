@@ -20,6 +20,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Command-line flags**: `opts, files = flags({"count": 1, "verbose": false})` reads `--count 3` and `--verbose` from the command line, and gives back the other arguments in order. The type of each default decides how its flag is read, and `--help` lists every flag. See [command-line flags](standard-library.md#command-line-flags).
 *   **CSV**: `from_csv(text)` reads CSV into lists of text, and `from_csv(text, true)` gives each row as a map keyed by the header. `to_csv(rows)` writes lists or maps back, quoting fields only where needed. See [CSV](standard-library.md#csv).
 *   **Nested structs**: A struct can be defined inside another struct and used as `Invoice.Item(...)`, or inside a function that needs a type of its own. They compile to ordinary structs, so they cost nothing at runtime. See [nested structs](language.md#nested-structs).
+*   **Logging**: `log_info`, `log_warn`, `log_error` and `log_debug` write timestamped lines to standard error, `log_level` hides the quieter ones, and `log_to` sends them to a file. See [logging](standard-library.md#logging).
 
 ## New in v0.3.5
 

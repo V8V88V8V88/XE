@@ -369,6 +369,7 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
         ),
     };
 
+    let command_line = given.is_none();
     let mut rest = Vec::new();
     let mut replaced: Vec<String> = Vec::new();
     let mut position = 0;
@@ -402,7 +403,7 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
             } else {
                 format!("the flags are {}", known.join(", "))
             };
-            xe_raise("ValueError", &format!("unknown flag '{}'; {}", typed, hint));
+            xe_sys_flag_error(command_line, &format!("unknown flag '{}'; {}", typed, hint));
         };
         let shown = format!("--{}", name.replace('_', "-"));
         let key = XeKey::Text(name.clone());
@@ -410,8 +411,8 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
             let value = match inline.as_deref() {
                 None | Some("true") => true,
                 Some("false") => false,
-                Some(other) => xe_raise(
-                    "ValueError",
+                Some(other) => xe_sys_flag_error(
+                    command_line,
                     &format!("flag {} is true or false, not '{}'", shown, other),
                 ),
             };
@@ -424,14 +425,14 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
                 position += 1;
                 words[position - 1].clone()
             }
-            None => xe_raise("ValueError", &format!("flag {} needs a value", shown)),
+            None => xe_sys_flag_error(command_line, &format!("flag {} needs a value", shown)),
         };
         let value = match default {
             XeValue::Number(_) => match (text.trim().parse::<i64>(), text.trim().parse::<f64>()) {
                 (Ok(whole), _) => XeValue::from(whole),
                 (_, Ok(number)) if number.is_finite() => XeValue::from(number),
-                _ => xe_raise(
-                    "ValueError",
+                _ => xe_sys_flag_error(
+                    command_line,
                     &format!("flag {} needs a number, not '{}'", shown, text),
                 ),
             },
@@ -452,15 +453,33 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
     xe_list(vec![XeValue::Map(Rc::new(RefCell::new(values))), xe_list(rest)])
 }
 
-fn xe_sys_print_flag_help(flags: &[(String, XeValue)]) -> ! {
-    let program = std::env::args()
+fn xe_sys_program_name() -> String {
+    std::env::args()
         .next()
         .and_then(|path| {
             std::path::Path::new(&path)
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
-        .unwrap_or_else(|| "program".to_string());
+        .unwrap_or_else(|| "program".to_string())
+}
+
+fn xe_sys_flag_error(command_line: bool, message: &str) -> ! {
+    if !command_line {
+        xe_raise("ValueError", message);
+    }
+    let program = xe_sys_program_name();
+    let _ = io::stdout().flush();
+    let _ = writeln!(
+        io::stderr().lock(),
+        "{}: {}\nRun '{} --help' to see the flags.",
+        program, message, program
+    );
+    std::process::exit(2);
+}
+
+fn xe_sys_print_flag_help(flags: &[(String, XeValue)]) -> ! {
+    let program = xe_sys_program_name();
     let mut lines = Vec::new();
     for (name, default) in flags {
         let flag = format!("--{}", name.replace('_', "-"));
@@ -493,4 +512,86 @@ fn xe_sys_print_flag_help(flags: &[(String, XeValue)]) -> ! {
     print!("{}", out);
     let _ = io::stdout().flush();
     std::process::exit(0);
+}
+
+const XE_SYS_LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
+
+thread_local! {
+    static XE_SYS_LOG_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+    static XE_SYS_LOG_FILE: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
+}
+
+fn xe_sys_log(level: usize, args: Vec<XeValue>) {
+    if level < XE_SYS_LOG_LEVEL.with(|current| current.get()) {
+        return;
+    }
+    let message = args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
+    let date = xe_sys_date(xe_sys_now());
+    let line = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z {:<5} {}\n",
+        date.year,
+        date.month,
+        date.day,
+        date.hour,
+        date.minute,
+        date.second,
+        XE_SYS_LOG_LEVELS[level].to_uppercase(),
+        message
+    );
+    let written = XE_SYS_LOG_FILE.with(|file| {
+        file.borrow_mut().as_mut().map(|file| file.write_all(line.as_bytes()))
+    });
+    match written {
+        Some(Ok(())) => {}
+        Some(Err(e)) => xe_raise("IOError", &format!("cannot write to the log file: {}", e)),
+        None => {
+            let _ = io::stdout().flush();
+            let _ = io::stderr().lock().write_all(line.as_bytes());
+        }
+    }
+}
+
+fn xe_builtin_log_debug(args: Vec<XeValue>) {
+    xe_sys_log(0, args);
+}
+
+fn xe_builtin_log_info(args: Vec<XeValue>) {
+    xe_sys_log(1, args);
+}
+
+fn xe_builtin_log_warn(args: Vec<XeValue>) {
+    xe_sys_log(2, args);
+}
+
+fn xe_builtin_log_error(args: Vec<XeValue>) {
+    xe_sys_log(3, args);
+}
+
+fn xe_builtin_log_level(name: &str) {
+    let lowered = name.trim().to_lowercase();
+    let Some(level) = XE_SYS_LOG_LEVELS.iter().position(|known| *known == lowered) else {
+        xe_raise(
+            "ValueError",
+            &format!("unknown log level '{}'; use \"debug\", \"info\", \"warn\" or \"error\"", name),
+        );
+    };
+    XE_SYS_LOG_LEVEL.with(|current| current.set(level));
+}
+
+fn xe_builtin_log_to(path: &XeValue) {
+    let file = match path {
+        XeValue::None => None,
+        XeValue::Text(path) => Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path.as_str())
+                .unwrap_or_else(|e| xe_raise("IOError", &format!("cannot open log file '{}': {}", path, e))),
+        ),
+        other => xe_raise(
+            "TypeError",
+            &format!("log_to() needs a file path or none, not {}", other.type_name()),
+        ),
+    };
+    XE_SYS_LOG_FILE.with(|current| *current.borrow_mut() = file);
 }
