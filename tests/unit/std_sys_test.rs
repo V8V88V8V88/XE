@@ -718,11 +718,8 @@ fn flags_prints_help_and_exits() {
     let outcome = run_full(FLAG_SPEC, "", &["--help"]);
     assert_eq!(outcome.code, 0, "{}", outcome.stderr);
     let flags = "[flags] [arguments]\n\nFlags:\n  --name <text>     default: world\n  --count <number>  default: 1\n  --verbose\n  --tag <text>      can be given more than once\n  --dry-run\n  --out <text>\n";
-    assert!(outcome.stdout.starts_with("Usage: "), "{}", outcome.stdout);
+    assert!(outcome.stdout.starts_with("Usage: input [flags]"), "{}", outcome.stdout);
     assert!(outcome.stdout.ends_with(flags), "{}", outcome.stdout);
-    if cfg!(unix) {
-        assert!(outcome.stdout.starts_with("Usage: input [flags]"), "{}", outcome.stdout);
-    }
 }
 
 #[test]
@@ -738,9 +735,7 @@ fn flags_reports_bad_command_lines() {
         assert_eq!(outcome.code, 2, "{args:?}");
         assert!(outcome.stderr.contains(&format!(": {message}\nRun '")), "{args:?}: {}", outcome.stderr);
         assert!(outcome.stderr.ends_with(" --help' to see the flags.\n"), "{}", outcome.stderr);
-        if cfg!(unix) {
-            assert!(outcome.stderr.starts_with(&format!("input: {message}")), "{}", outcome.stderr);
-        }
+        assert!(outcome.stderr.starts_with(&format!("input: {message}")), "{}", outcome.stderr);
         assert!(!outcome.stderr.contains("Runtime error"), "{}", outcome.stderr);
     }
 }
@@ -852,4 +847,34 @@ fn log_names_can_still_be_used() {
         output_of("log_debug = 3\nlog_to = [1]\nlog_level = \"x\"\nfun log_info(x):\n    return x * 2\nprint(log_debug, log_to, log_level, log_info(4))\n"),
         "3 [1] x 8\n"
     );
+}
+
+#[test]
+fn flag_messages_use_the_program_name_from_xe_run() {
+    let dir = scratch_dir();
+    let source = dir.join("tool.xe");
+    std::fs::write(&source, "opts, rest = flags({\"n\": 1})\nprint(opts.n)\n").unwrap();
+    let hashed = dir.join(format!("0123456789abcdef0123456789abcdef{}", std::env::consts::EXE_SUFFIX));
+    let named = dir.join(format!("mytool{}", std::env::consts::EXE_SUFFIX));
+    for target in [&hashed, &named] {
+        let status = std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+            .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+            .arg("compile")
+            .arg(&source)
+            .arg("-o")
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    }
+    for (program, expected) in [(&hashed, "tool"), (&named, "mytool")] {
+        let output = std::process::Command::new(program).env("XE_PROGRAM_NAME", "tool").arg("--bad").output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr.starts_with(&format!("{expected}: unknown flag '--bad'")), "{stderr}");
+        assert!(stderr.contains(&format!("Run '{expected} --help'")), "{stderr}");
+    }
+    let run = run_full("opts, rest = flags({\"n\": 1})\n", "", &["--bad"]);
+    assert!(run.stderr.starts_with("input: unknown flag"), "{}", run.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
 }

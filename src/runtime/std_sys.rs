@@ -454,14 +454,22 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
 }
 
 fn xe_sys_program_name() -> String {
-    std::env::args()
-        .next()
-        .and_then(|path| {
-            std::path::Path::new(&path)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "program".to_string())
+    let stem = std::env::args().next().and_then(|path| {
+        std::path::Path::new(&path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    });
+    let cached = stem
+        .as_deref()
+        .is_some_and(|stem| stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if cached || stem.is_none() {
+        if let Ok(name) = std::env::var("XE_PROGRAM_NAME") {
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    stem.unwrap_or_else(|| "program".to_string())
 }
 
 fn xe_sys_flag_error(command_line: bool, message: &str) -> ! {

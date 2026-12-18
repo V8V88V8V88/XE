@@ -1510,8 +1510,9 @@ fn main() {
             };
 
             let mut command = Command::new(program.path());
-            #[cfg(unix)]
             if let Some(name) = Path::new(&args[2]).file_stem() {
+                command.env("XE_PROGRAM_NAME", name);
+                #[cfg(unix)]
                 std::os::unix::process::CommandExt::arg0(&mut command, name);
             }
             let run_result = command
