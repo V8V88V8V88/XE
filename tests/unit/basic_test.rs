@@ -4865,3 +4865,43 @@ fn test_struct_inside_function_scoping() {
     let source = "struct A:\n    top\nfun outer():\n    struct A:\n        x\n    fun inner():\n        struct B:\n            fun make(self):\n                return A(1)\n        return B().make()\n    return inner()\nprint(outer())\n";
     assert_eq!(run_xe(source).unwrap(), "A { x: 1 }\n");
 }
+
+#[test]
+fn test_top_level_variables_used_by_functions_are_typed() {
+    let source = "count = 0\ntotal = 0\nenabled = true\nname = \"a\"\nfun step(i):\n    global count, total, name\n    if enabled:\n        count += 1\n        total = total + i * 0.5\n        name = name + \"b\"\nfor i in range(4):\n    step(i)\nprint(count, total, name)\n";
+    assert_eq!(run_xe(source).unwrap(), "4 3 abbbb\n");
+    let rust = compile_xe(source).unwrap();
+    let globals: Vec<&str> = rust.lines().filter(|line| line.contains("static XE_G_")).collect();
+    assert_eq!(globals.len(), 4, "{rust}");
+    assert!(globals.iter().all(|line| !line.contains("XeValue")), "{globals:?}");
+    assert!(globals.iter().any(|line| line.contains("Cell<Option<XeNum>>")), "{globals:?}");
+    assert!(globals.iter().any(|line| line.contains("Cell<Option<bool>>")), "{globals:?}");
+}
+
+#[test]
+fn test_top_level_variables_keep_their_behaviour() {
+    let cases = [
+        ("x = 0\nfun f():\n    global x\n    x = from_json(\"\\\"s\\\"\")\nf()\nprint(x)\n", "s\n"),
+        ("x = 1\nfun f():\n    global x\n    x = x / 2\n    x = x + 0.25\nf()\nprint(x, x * 4)\n", "0.75 3\n"),
+        ("fun f():\n    global z\n    z = 5\nf()\nprint(z + 1)\n", "6\n"),
+        ("n = 7\nfun f():\n    return [n // 2, n / 2, n % 3, n ** 2]\nprint(f())\n", "[3, 3.5, 1, 49]\n"),
+        ("a, b = [1, 2]\nfun f():\n    return a + b\nprint(f())\n", "3\n"),
+        ("big = 9223372036854775807\nfun f():\n    global big\n    big += 1\ntry:\n    f()\ncatch OverflowError:\n    print(\"overflow\")\n", "overflow\n"),
+        ("items = []\nfun add(x):\n    items.append(x)\nadd(1)\nadd(\"two\")\nprint(items)\n", "[1, \"two\"]\n"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(run_xe(source).unwrap(), expected, "{source}");
+    }
+    let err = run_xe("fun f():\n    return y + 1\nprint(f())\ny = 2\n").unwrap_err();
+    assert!(err.contains("variable 'y' was used before it was assigned"), "{err}");
+}
+
+#[test]
+fn test_typed_top_level_variables_in_modules() {
+    let counter = "hits = 0\nlast = \"\"\nfun hit(name):\n    global hits, last\n    hits += 1\n    last = name\nfun report():\n    return f\"{hits} hits, last {last}\"\n";
+    let main = "import counter\nfrom counter import hit\nhit(\"a\")\ncounter.hit(\"b\")\nprint(counter.report())\nq = fraction(1, 3)\nfun bump():\n    global q\n    q = q + fraction(1, 6)\nbump()\nprint(q, q * 2)\n";
+    assert_eq!(
+        run_xe_project("main.xe", &[("main.xe", main), ("counter.xe", counter)]).unwrap(),
+        "2 hits, last b\n1/2 1\n"
+    );
+}

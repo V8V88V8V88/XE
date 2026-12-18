@@ -18,6 +18,7 @@ pub fn analyze_program(program: &Program) -> XeResult<TypedProgram> {
 struct Seeds {
     params: HashMap<String, Vec<XeType>>,
     returns: HashMap<String, XeType>,
+    globals: HashMap<String, XeType>,
 }
 
 /// Facts recorded during one analysis, used to compute and verify seeds.
@@ -34,6 +35,9 @@ struct Report {
     var_types: HashMap<String, XeType>,
     /// Variables that received a runtime-checked conversion from a dynamic value.
     checked_vars: HashSet<String>,
+    /// The type of every value assigned to each module-level variable, and whether the
+    /// assignment is inside a function.
+    global_assigns: HashMap<String, Vec<(XeType, bool)>>,
 }
 
 /// Repeatedly re-analyzes the program with native parameter and return types inferred
@@ -51,14 +55,20 @@ fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> Typed
     // return type native), so keep refining while the guesses change.
     for _ in 0..12 {
         let seeds = seeds_from(&report, &demoted);
-        if (seeds.params.is_empty() && seeds.returns.is_empty()) || tried.contains(&seeds) {
+        if (seeds.params.is_empty() && seeds.returns.is_empty() && seeds.globals.is_empty())
+            || tried.contains(&seeds)
+        {
             break;
         }
         tried.push(seeds.clone());
 
         let mut analyzer = SemanticAnalyzer::new(seeds.clone());
         let Ok(typed) = analyzer.analyze(program) else {
-            break;
+            if seeds.globals.is_empty() {
+                break;
+            }
+            demoted.globals.extend(seeds.globals.keys().cloned());
+            continue;
         };
         let round = analyzer.report;
 
@@ -94,7 +104,21 @@ fn optimize(program: &Program, base: TypedProgram, base_report: Report) -> Typed
                 }
             }
         }
+        for (global, seeded) in &seeds.globals {
+            let fits = |ty: &XeType| ty == seeded || (*seeded == XeType::Number && *ty == XeType::Int);
+            let assigns_fit = round
+                .global_assigns
+                .get(global)
+                .is_none_or(|assigns| assigns.iter().all(|(ty, _)| fits(ty)));
+            if !assigns_fit || round.checked_vars.contains(&format!("::{global}")) {
+                demoted.globals.insert(global.clone());
+                consistent = false;
+            }
+        }
         for var in &round.checked_vars {
+            if var.strip_prefix("::").is_some_and(|global| seeds.globals.contains_key(global)) {
+                continue;
+            }
             if round.var_types.get(var) != base_report.var_types.get(var) {
                 let function = var.split("::").next().unwrap_or_default();
                 if function.is_empty() {
@@ -134,6 +158,7 @@ struct Demoted {
     params: HashSet<(String, usize)>,
     int_returns: HashSet<String>,
     returns: HashSet<String>,
+    globals: HashSet<String>,
 }
 
 impl Demoted {
@@ -193,6 +218,27 @@ fn seeds_from(report: &Report, demoted: &Demoted) -> Seeds {
             .collect();
         if params.iter().any(|ty| *ty != XeType::Unknown) {
             seeds.params.insert(function.clone(), params);
+        }
+    }
+
+    for (global, assigns) in &report.global_assigns {
+        if demoted.globals.contains(global) {
+            continue;
+        }
+        let top_level: Vec<&XeType> = assigns.iter().filter(|(_, inside)| !inside).map(|(ty, _)| ty).collect();
+        let guess = match top_level.first() {
+            None => continue,
+            Some(_) if top_level.iter().all(|ty| ty.is_number()) => XeType::Number,
+            Some(first) if matches!(first, XeType::Text | XeType::Boolean) && top_level.iter().all(|ty| ty == first) => {
+                (*first).clone()
+            }
+            Some(_) => continue,
+        };
+        let conflicts = assigns.iter().any(|(ty, _)| {
+            !ty.is_dynamic() && *ty != guess && !(guess == XeType::Number && ty.is_number())
+        });
+        if !conflicts {
+            seeds.globals.insert(global.clone(), guess);
         }
     }
 
@@ -1652,6 +1698,19 @@ impl SemanticAnalyzer {
             _ => value,
         };
 
+        let is_global = match self.find_variable(name) {
+            Some((VarLocation::Global, _)) => true,
+            Some(_) => false,
+            None => self.function.is_none(),
+        };
+        if is_global {
+            self.report
+                .global_assigns
+                .entry(name.to_string())
+                .or_default()
+                .push((value.ty.clone(), self.function.is_some()));
+        }
+
         match self.find_variable(name) {
             Some((location, info)) if info.declared => {
                 let checked = (value.ty.is_dynamic() && info.ty.is_scalar())
@@ -1740,10 +1799,11 @@ impl SemanticAnalyzer {
     fn declare_global_placeholder(&mut self, name: &str, span: &Span) {
         if !self.globals.contains_key(name) {
             self.global_order.push(name.to_string());
+            let seeded = self.seeds.globals.get(name).cloned();
             self.globals.insert(name.to_string(), SymbolInfo {
-                ty: XeType::Unknown,
+                declared: seeded.is_some(),
+                ty: seeded.unwrap_or(XeType::Unknown),
                 defined_at: span.clone(),
-                declared: false,
             });
         }
     }

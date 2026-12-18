@@ -21,6 +21,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **CSV**: `from_csv(text)` reads CSV into lists of text, and `from_csv(text, true)` gives each row as a map keyed by the header. `to_csv(rows)` writes lists or maps back, quoting fields only where needed. See [CSV](standard-library.md#csv).
 *   **Nested structs**: A struct can be defined inside another struct and used as `Invoice.Item(...)`, or inside a function that needs a type of its own. They compile to ordinary structs, so they cost nothing at runtime. See [nested structs](language.md#nested-structs).
 *   **Logging**: `log_info`, `log_warn`, `log_error` and `log_debug` write timestamped lines to standard error, `log_level` hides the quieter ones, and `log_to` sends them to a file. See [logging](standard-library.md#logging).
+*   **Faster top-level variables**: a number, text or boolean variable at the top of a file now keeps its type when functions read or change it, so a loop that updates a counter through `global` runs several times faster than before. Variables inside functions are still the fastest place to keep a value that changes often.
 
 ## New in v0.3.5
 
