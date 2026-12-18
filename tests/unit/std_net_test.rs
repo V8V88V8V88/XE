@@ -10,13 +10,17 @@ static NEXT_PORT: AtomicU16 = AtomicU16::new(0);
 
 fn free_port() -> u16 {
     let base = (std::process::id() % 4000) as u16;
-    loop {
+    let mut last_error = None;
+    for _ in 0..200 {
         let offset = NEXT_PORT.fetch_add(1, Ordering::SeqCst) % 12000;
         let port = 20000 + (base + offset) % 12000;
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(_) => return port,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => last_error = Some(e),
+            Err(e) => panic!("cannot bind a test port: {e}"),
         }
     }
+    panic!("no free test port after 200 tries: {last_error:?}");
 }
 
 fn connect_with_retry(port: u16) -> TcpStream {

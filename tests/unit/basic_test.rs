@@ -4218,6 +4218,32 @@ fun changed_inside():
         return g(0)
     return [call(), call()]
 
+fun rebound_by_parent():
+    fun f(n):
+        return 1
+    saved = []
+    fun define():
+        nonlocal f
+        fun f(n):
+            return "self" if n == 0 else f(n - 1)
+        saved.append(f)
+    define()
+    fun other(n):
+        return "changed"
+    fun rebind():
+        nonlocal f
+        f = other
+    rebind()
+    return saved[0](1)
+
+fun default_from_outside():
+    base = 10
+    fun f(n, step = base):
+        return step if n == 0 else f(n - 1)
+    base = 20
+    return f(1)
+
+print(rebound_by_parent(), default_from_outside())
 g = make()
 print(g(5), reassigned(), in_loop(), changed_inside())
 total = 0
@@ -4227,7 +4253,7 @@ print(total)
 "#;
     assert_eq!(
         run_xe(source).unwrap(),
-        "120 second [1, 1] [\"original\", \"replaced\"]\n120000\n"
+        "changed 20\n120 second [1, 1] [\"original\", \"replaced\"]\n120000\n"
     );
 }
 

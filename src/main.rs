@@ -16,7 +16,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use compiler::{compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE, TEST_DONE_EXIT_CODE};
+use compiler::{
+    compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE, TEST_DONE_EXIT_CODE,
+    TEST_DONE_VARIABLE,
+};
 
 fn print_usage() {
     eprintln!("XE Programming Language Compiler");
@@ -1216,12 +1219,24 @@ fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String
     Ok(())
 }
 
-fn run_test_binary(program: &Path, file: &Path, block: Option<usize>) -> Result<std::process::Output, String> {
+fn test_done_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    format!("xe-test-done-{:016x}", hasher.finish())
+}
+
+fn run_test_binary(
+    program: &Path,
+    file: &Path,
+    block: Option<usize>,
+    token: &str,
+) -> Result<std::process::Output, String> {
     let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let executable = std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf());
     let mut command = Command::new(executable);
-    command.current_dir(dir).stdin(Stdio::null());
+    command.current_dir(dir).stdin(Stdio::null()).env(TEST_DONE_VARIABLE, token);
     match block {
         Some(index) => command.env(TEST_BLOCK_VARIABLE, index.to_string()),
         None => command.env_remove(TEST_BLOCK_VARIABLE),
@@ -1233,11 +1248,19 @@ fn report_test(
     label: &str,
     started: std::time::Instant,
     outcome: Result<std::process::Output, String>,
-    block: bool,
+    block: Option<&str>,
 ) -> bool {
-    let finished = |output: &std::process::Output| {
-        if block {
-            output.status.code() == Some(TEST_DONE_EXIT_CODE)
+    let outcome = outcome.map(|mut output| {
+        let marker = block.map(|token| format!("{token}\n"));
+        let reached = marker.as_ref().is_some_and(|marker| output.stderr.ends_with(marker.as_bytes()));
+        if let (true, Some(marker)) = (reached, &marker) {
+            output.stderr.truncate(output.stderr.len() - marker.len());
+        }
+        (output, reached)
+    });
+    let finished = |(output, reached): &(std::process::Output, bool)| {
+        if block.is_some() {
+            *reached && output.status.code() == Some(TEST_DONE_EXIT_CODE)
         } else {
             output.status.success()
         }
@@ -1247,12 +1270,12 @@ fn report_test(
             println!("test {label} ... ok ({:.2}s)", started.elapsed().as_secs_f64());
             true
         }
-        Ok(output) => {
+        Ok((output, reached)) => {
             println!("test {label} ... FAILED");
             io::stdout().write_all(&output.stdout).ok();
             io::stderr().write_all(&output.stderr).ok();
-            if block && output.status.success() {
-                eprintln!("The program exited before the test finished. Is there an exit() call outside the test?");
+            if block.is_some() && !reached && matches!(output.status.code(), Some(0) | Some(TEST_DONE_EXIT_CODE)) {
+                eprintln!("The program exited before the test finished. Does it call exit() before the end of the test?");
             }
             false
         }
@@ -1286,6 +1309,7 @@ fn run_tests(root: PathBuf) -> i32 {
         return 0;
     }
 
+    let token = test_done_token();
     let rustc = ensure_rustc_available();
     let mut passed = 0;
     let mut failed = Vec::new();
@@ -1315,7 +1339,7 @@ fn run_tests(root: PathBuf) -> i32 {
             }
         };
         if whole_file {
-            if report_test(&file_label, started, run_test_binary(program.path(), file, None), false) {
+            if report_test(&file_label, started, run_test_binary(program.path(), file, None, &token), None) {
                 passed += 1;
             } else {
                 failed.push(file_label);
@@ -1325,7 +1349,7 @@ fn run_tests(root: PathBuf) -> i32 {
         for (index, name) in compiled.tests.iter().enumerate() {
             let label = format!("{file_label}: {name}");
             let started = std::time::Instant::now();
-            if report_test(&label, started, run_test_binary(program.path(), file, Some(index)), true) {
+            if report_test(&label, started, run_test_binary(program.path(), file, Some(index), &token), Some(&token)) {
                 passed += 1;
             } else {
                 failed.push(label);

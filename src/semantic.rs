@@ -3261,6 +3261,9 @@ fn functions_defined_once(body: &[Statement]) -> HashSet<String> {
                         walk(&case.body, in_loop, defs, reassigned);
                     }
                 }
+                StatementKind::Nonlocal { names } | StatementKind::Global { names } => {
+                    reassigned.extend(names.iter().cloned());
+                }
                 _ => {}
             }
         }

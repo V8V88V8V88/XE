@@ -520,6 +520,7 @@ fn main_runs_after_top_level_code_once() {
         output_of("fun main():\n    print(\"main\")\nfor main in [lambda: print(\"other\")]:\n    main()\n"),
         "other\nmain\n"
     );
+    assert_eq!(output_of("fun main():\n    xe_main_ran = false\n    print(\"once\")\nmain()\n"), "once\n");
     assert!(error_of("fun main(n):\n    print(n)\n").contains("parameters need default values"));
 }
 
@@ -629,6 +630,7 @@ fn test_block_must_finish_to_pass() {
     std::fs::write(dir.join("early.xe"), "exit(0)\ntest \"fails\":\n    assert(false)\n").unwrap();
     std::fs::write(dir.join("inside.xe"), "test \"exits\":\n    exit(0)\n").unwrap();
     std::fs::write(dir.join("fine.xe"), "print(\"top\")\ntest \"passes\":\n    assert(true)\n").unwrap();
+    std::fs::write(dir.join("code.xe"), "test \"exit code\":\n    exit(86)\n    assert(false)\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_xe"))
         .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
         .arg("test")
@@ -641,8 +643,9 @@ fn test_block_must_finish_to_pass() {
     assert!(stdout.contains("early.xe: fails ... FAILED"), "{stdout}");
     assert!(stdout.contains("inside.xe: exits ... FAILED"), "{stdout}");
     assert!(stdout.contains("fine.xe: passes ... ok"), "{stdout}");
+    assert!(stdout.contains("code.xe: exit code ... FAILED"), "{stdout}");
     assert!(stderr.contains("exited before the test finished"), "{stderr}");
-    assert!(stdout.contains("1 passed; 2 failed"), "{stdout}");
+    assert!(stdout.contains("1 passed; 3 failed"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -1868,14 +1868,15 @@ impl CodeGenerator {
             .collect::<Vec<_>>()
             .join(", ");
         let function = format!(
-            "xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}}))",
+            "xe_user_function({name:?}, vec![{names}], {}, __xe_defaults, Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}}))",
             params.len() - defaults.len(),
         );
         let function = if variadic { format!("xe_variadic({function})") } else { function };
+        let defaults = format!("let __xe_defaults: Vec<Rc<dyn Fn() -> XeValue>> = vec![{default_values}]; ");
         if self_name.is_some() {
-            format!("{{ {copies}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
+            format!("{{ {copies}{defaults}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
         } else {
-            format!("{{ {copies}{function} }}")
+            format!("{{ {copies}{defaults}{function} }}")
         }
     }
 

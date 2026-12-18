@@ -58,7 +58,8 @@ pub struct CompiledProgram {
 
 pub const TEST_BLOCK_VARIABLE: &str = "XE_TEST_BLOCK";
 pub const TEST_DONE_EXIT_CODE: i32 = 86;
-const MAIN_RAN: &str = "xe_main_ran";
+pub const TEST_DONE_VARIABLE: &str = "XE_TEST_DONE";
+const MAIN_RAN: &str = "0main_ran";
 
 pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
     let mut compiler = ModuleCompiler::new(mode == CompileMode::Tests);
@@ -460,6 +461,13 @@ impl ModuleCompiler {
                             then_block: vec![
                                 Statement {
                                     kind: StatementKind::Expression(call(symbol.clone(), Vec::new())),
+                                    span: end.clone(),
+                                },
+                                Statement {
+                                    kind: StatementKind::Expression(call(
+                                        "eprint".to_string(),
+                                        vec![call("env".to_string(), vec![text(TEST_DONE_VARIABLE.to_string())])],
+                                    )),
                                     span: end.clone(),
                                 },
                                 Statement {
