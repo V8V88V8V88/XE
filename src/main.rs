@@ -127,8 +127,33 @@ fn update_client(current_version: &str) -> Result<self_update::reqwest::blocking
         .map_err(|e| format!("cannot set up the HTTP client: {e}"))
 }
 
-fn network_error(action: &str, error: impl std::fmt::Display) -> String {
-    format!("{action}: {error}. Check your internet connection and run 'xe update' again.")
+fn is_connection_problem(error: &(dyn std::error::Error + 'static)) -> bool {
+    let transport = |error: &(dyn std::error::Error + 'static)| {
+        error
+            .downcast_ref::<self_update::reqwest::Error>()
+            .is_some_and(|error| !error.is_status())
+    };
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if transport(error) {
+            return true;
+        }
+        if let Some(inner) = error.downcast_ref::<io::Error>().and_then(|error| error.get_ref())
+            && transport(inner)
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
+fn update_error(action: &str, error: &(dyn std::error::Error + 'static)) -> String {
+    if is_connection_problem(error) {
+        format!("{action}: {error}. Check your internet connection and run 'xe update' again.")
+    } else {
+        format!("{action}: {error}")
+    }
 }
 
 fn update_xe() {
@@ -156,7 +181,7 @@ fn run_update(current_version: &str) -> Result<(), String> {
     let releases = builder
         .build()
         .and_then(|update| update.get_latest_release())
-        .map_err(|e| network_error("cannot read the latest release from GitHub", e))?;
+        .map_err(|e| update_error("cannot read the latest release from GitHub", &e))?;
     let release = releases.latest().ok_or("no XE release was found")?;
     println!("Current version: {current_version}");
     println!("Latest version:  {}", release.version());
@@ -197,7 +222,7 @@ fn run_update(current_version: &str) -> Result<(), String> {
         .verify_checksum(checksum)
         .build()
         .and_then(|update| update.update())
-        .map_err(|e| network_error(&format!("cannot install {}", asset.name()), e))?;
+        .map_err(|e| update_error(&format!("cannot install {}", asset.name()), &e))?;
     println!("Checksum verified.");
     println!("Updated XE from {current_version} to {}.", status.version());
     Ok(())
@@ -214,7 +239,7 @@ fn download_release_file(
 ) -> Result<Vec<u8>, String> {
     const MAX_SIZE: u64 = 1024 * 1024;
     let url = format!("https://github.com/V8V88V8V88/XE/releases/download/{tag}/{name}");
-    let failed = |e: &dyn std::fmt::Display| network_error(&format!("cannot download {name} for {tag}"), e);
+    let failed = |e: &(dyn std::error::Error + 'static)| update_error(&format!("cannot download {name} for {tag}"), e);
     let response = client
         .get(&url)
         .send()

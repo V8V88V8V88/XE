@@ -245,7 +245,7 @@ main() {
   if command -v rustc >/dev/null 2>&1; then
     log "Run 'xe setup' to check that Rust is ready, then 'xe help' to get started."
   else
-    log "XE builds programs with Rust, which is not installed yet. Run 'xe setup' to install it."
+    log "XE builds programs with Rust, and 'rustc' was not found on your PATH. Run 'xe setup' to check for Rust and install it if needed."
   fi
 }
 
