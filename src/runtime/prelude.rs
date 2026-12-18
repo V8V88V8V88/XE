@@ -973,6 +973,7 @@ struct XeFunction {
     max_args: Option<usize>,
     params: Vec<&'static str>,
     defaults: Vec<Rc<dyn Fn() -> XeValue>>,
+    variadic: bool,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
 }
 
@@ -1170,6 +1171,7 @@ fn xe_function(
         max_args,
         params: Vec::new(),
         defaults: Vec::new(),
+        variadic: false,
         call,
     }))
 }
@@ -1187,8 +1189,22 @@ fn xe_user_function(
         max_args: Some(params.len()),
         params,
         defaults,
+        variadic: false,
         call,
     }))
+}
+
+fn xe_variadic(value: XeValue) -> XeValue {
+    match value {
+        XeValue::Function(mut function) => {
+            if let Some(inner) = Rc::get_mut(&mut function) {
+                inner.variadic = true;
+                inner.max_args = None;
+            }
+            XeValue::Function(function)
+        }
+        other => other,
+    }
 }
 
 type XeSelf = Rc<RefCell<std::rc::Weak<XeFunction>>>;
@@ -1212,6 +1228,13 @@ fn xe_self_function(slot: &XeSelf) -> XeValue {
 fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
     match callee {
         XeValue::Function(function) => {
+            if function.variadic {
+                let fixed = function.params.len() - 1;
+                if args.len() > fixed {
+                    let rest = args.split_off(fixed);
+                    args.push(xe_list(rest));
+                }
+            }
             if args.len() >= function.min_args && args.len() < function.params.len() {
                 for i in args.len()..function.params.len() {
                     match function.defaults.get(i - function.min_args) {

@@ -44,6 +44,27 @@ print(connect(port = 8080, host = "localhost"))
 
 Parameters with defaults must come after the ones without, and keyword arguments must come after positional ones. A default is evaluated every time it is needed, so `fun add(item, items = [])` starts with a fresh list on each call.
 
+## Any number of arguments
+
+A last parameter written with `*` collects any extra arguments into a list:
+
+```xe
+fun total(*numbers):
+    result = 0
+    for n in numbers:
+        result += n
+    return result
+
+fun greet(greeting, *names):
+    for name in names:
+        print(greeting, name)
+
+print(total(1, 2, 3))
+greet("Hello", "Ada", "Bob")
+```
+
+`total()` gets an empty list. The other parameters are filled first, so `fun f(a, b = 2, *rest)` called as `f(1, 5, 6, 7)` gets `a = 1`, `b = 5` and `rest = [6, 7]`. The `*` parameter has to be the last one and cannot be passed by name. This works the same for methods, nested functions and functions passed around as values.
+
 ## Return values
 
 Use `return` to send a value back to the caller.

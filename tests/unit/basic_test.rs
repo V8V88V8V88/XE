@@ -4017,6 +4017,72 @@ print(count)
 }
 
 #[test]
+fn test_variadic_arguments() {
+    let source = r#"
+fun total(*nums):
+    s = 0
+    for n in nums:
+        s += n
+    return s
+
+fun opt(a, b=10, *rest):
+    print(a, b, rest)
+
+print(total(), total(1, 2, 3))
+opt(1)
+opt(1, 2, 3, 4)
+opt(a=5)
+opt(1, b=7)
+f = opt
+f(9)
+f(9, 8, 7, 6)
+
+struct Bag:
+    items = []
+    fun add(self, *things):
+        for t in things:
+            self.items.append(t)
+        return length(self.items)
+
+b = Bag()
+print(b.add(1, 2, 3), b.add(), b.items)
+
+fun outer():
+    fun inner(x, *more):
+        return [x, more]
+    h = inner
+    print(inner(1), inner(1, 2, 3), h(7, 8))
+outer()
+
+fun fresh(*xs):
+    xs.append(1)
+    return xs
+print(fresh(), fresh())
+g = total
+fun need(a, *rest):
+    return rest
+h = need
+try:
+    h()
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "0 6\n1 10 []\n1 2 [3, 4]\n5 10 []\n1 7 []\n9 10 []\n9 8 [7, 6]\n3 3 [1, 2, 3]\n[1, []] [1, [2, 3]] [7, [8]]\n[1] [1]\nfunction 'need' expects at least 1 arguments, got 0\n"
+    );
+    for (source, message) in [
+        ("fun f(*a, b):\n    pass", "must be the last parameter"),
+        ("fun f(*a, *b):\n    pass", "must be the last parameter"),
+        ("fun f(a, *rest):\n    pass\nf(1, rest=[2])", "cannot be given by keyword"),
+        ("fun f(a, *rest):\n    pass\nf()", "expects at least 1 arguments, got 0"),
+    ] {
+        let error = run_xe(source).unwrap_err();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+}
+
+#[test]
 fn test_nested_unpacking() {
     let source = r#"
 points = [[1, 2], [3, 4]]

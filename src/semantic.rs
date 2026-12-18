@@ -230,6 +230,7 @@ struct FunctionInfo {
     defaults: Vec<TypedExpression>,
     return_type: XeType,
     is_struct: bool,
+    variadic: bool,
 }
 
 enum ArgSource<'a> {
@@ -329,9 +330,15 @@ impl SemanticAnalyzer {
         // Pass 1: Collect function signatures, structs and module-level variables
         for stmt in &program.statements {
             match &stmt.kind {
-                StatementKind::FunctionDef { name, params, body, .. } => {
+                StatementKind::FunctionDef {
+                    name,
+                    params,
+                    body,
+                    variadic,
+                    ..
+                } => {
                     self.check_new_definition(name, &stmt.span)?;
-                    self.register_function(name, params, body, None, &stmt.span);
+                    self.register_function(name, params, body, None, *variadic, &stmt.span);
                 }
                 StatementKind::StructDef {
                     name,
@@ -348,6 +355,7 @@ impl SemanticAnalyzer {
                         defaults: Vec::new(),
                         return_type: XeType::Struct(name.clone()),
                         is_struct: true,
+                        variadic: false,
                     });
                     member_names.extend(self.register_methods(name, XeType::Struct(name.clone()), "struct", methods)?);
                     check_unique_names(&member_names, &stmt.span)?;
@@ -377,6 +385,7 @@ impl SemanticAnalyzer {
                             defaults: Vec::new(),
                             return_type: XeType::Enum(name.clone()),
                             is_struct: true,
+                            variadic: false,
                         });
                     }
                     self.enums.insert(
@@ -510,6 +519,7 @@ impl SemanticAnalyzer {
         params: &[String],
         body: &[Statement],
         receiver: Option<XeType>,
+        variadic: bool,
         span: &Span,
     ) {
         let mut param_types = self
@@ -533,6 +543,7 @@ impl SemanticAnalyzer {
             defaults: Vec::new(),
             return_type,
             is_struct: false,
+            variadic,
         });
 
         let mut declared_globals = Vec::new();
@@ -572,12 +583,13 @@ impl SemanticAnalyzer {
                 name: method_name,
                 params,
                 body,
+                variadic,
                 ..
             } = &method.kind
             else {
                 unreachable!("methods are function definitions");
             };
-            if params.is_empty() {
+            if params.is_empty() || (*variadic && params.len() == 1) {
                 return Err(XeError::new(
                     XeErrorKind::InvalidOperation(format!(
                         "method '{method_name}' must take the {kind} as its first parameter, like '{method_name}(self)'"
@@ -587,7 +599,7 @@ impl SemanticAnalyzer {
             }
             names.push(method_name.clone());
             let symbol = method_symbol(owner, method_name);
-            self.register_function(&symbol, params, body, Some(receiver.clone()), &method.span);
+            self.register_function(&symbol, params, body, Some(receiver.clone()), *variadic, &method.span);
             self.method_names
                 .entry(method_name.clone())
                 .or_default()
@@ -727,10 +739,11 @@ impl SemanticAnalyzer {
                 name,
                 params,
                 defaults,
+                variadic,
                 body,
             } => {
                 if self.function.is_some() {
-                    let closure = self.analyze_nested_function(name, params, defaults, body, &stmt.span)?;
+                    let closure = self.analyze_nested_function(name, params, defaults, *variadic, body, &stmt.span)?;
                     let value = self.assign_variable(name, closure, &stmt.span)?;
                     TypedStatementKind::Assignment {
                         name: name.clone(),
@@ -1325,6 +1338,7 @@ impl SemanticAnalyzer {
             name: name.to_string(),
             params: params.iter().cloned().zip(param_types).collect(),
             defaults: self.functions[name].defaults.clone(),
+            variadic: self.functions[name].variadic,
             locals: state.locals,
             cells,
             body: typed_body,
@@ -1396,6 +1410,7 @@ impl SemanticAnalyzer {
         name: &str,
         params: &[String],
         defaults: &[Expression],
+        variadic: bool,
         body: &[Statement],
         span: &Span,
     ) -> XeResult<TypedExpression> {
@@ -1464,6 +1479,7 @@ impl SemanticAnalyzer {
                 self_name: refers_to_itself.then(|| name.to_string()),
                 params: params.to_vec(),
                 defaults: typed_defaults,
+                variadic,
                 captures: frame.captures,
                 locals: state.locals,
                 cells: sorted(frame.cells),
@@ -2427,6 +2443,58 @@ impl SemanticAnalyzer {
 
     /// Calls `name(receiver?, args...)`: a user function, struct constructor, or builtin.
     fn named_call(
+        &mut self,
+        name: &str,
+        receiver: Option<TypedExpression>,
+        args: &[Expression],
+        span: &Span,
+    ) -> XeResult<(TypedExpressionKind, XeType)> {
+        let Some(info) = self.functions.get(name).filter(|info| info.variadic) else {
+            return self.bound_call(name, receiver, args, span);
+        };
+        let rest = info.param_names.last().expect("a variadic function has a '*' parameter").clone();
+        let fixed = info.params.len() - 1;
+        let required = fixed - (info.defaults.len() - 1);
+        let (positional, keywords) = split_arguments(args);
+        if let Some((_, _, keyword_span)) = keywords.iter().find(|(keyword, _, _)| **keyword == rest) {
+            return Err(XeError::new(
+                XeErrorKind::InvalidOperation(format!(
+                    "'{rest}' collects the extra arguments of '{name}' and cannot be given by keyword"
+                )),
+                Some((*keyword_span).clone()),
+            ));
+        }
+        let given = usize::from(receiver.is_some()) + positional.len();
+        if keywords.is_empty() && given < required {
+            return Err(XeError::new(
+                XeErrorKind::InvalidOperation(format!(
+                    "function '{name}' expects at least {required} arguments, got {given}"
+                )),
+                Some(span.clone()),
+            ));
+        }
+        let spread = fixed.saturating_sub(usize::from(receiver.is_some()));
+        if positional.len() <= spread {
+            return self.bound_call(name, receiver, args, span);
+        }
+        let extras: Vec<Expression> = positional[spread..].iter().map(|arg| (*arg).clone()).collect();
+        let extras_span = extras[0].span.clone();
+        let mut packed: Vec<Expression> = positional[..spread].iter().map(|arg| (*arg).clone()).collect();
+        packed.extend(args.iter().filter(|arg| matches!(arg.kind, ExpressionKind::KeywordArg { .. })).cloned());
+        packed.push(Expression {
+            kind: ExpressionKind::KeywordArg {
+                name: rest,
+                value: Box::new(Expression {
+                    kind: ExpressionKind::List(extras),
+                    span: extras_span.clone(),
+                }),
+            },
+            span: extras_span,
+        });
+        self.bound_call(name, receiver, &packed, span)
+    }
+
+    fn bound_call(
         &mut self,
         name: &str,
         receiver: Option<TypedExpression>,

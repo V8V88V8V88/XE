@@ -369,8 +369,27 @@ impl Parser {
 
         let mut params = Vec::new();
         let mut defaults = Vec::new();
+        let mut variadic = false;
         while !self.check(&TokenKind::RightParen) {
             let param_span = self.current_span();
+            if variadic {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax("a '*' parameter must be the last parameter".to_string()),
+                    Some(param_span),
+                ));
+            }
+            if self.match_token(&TokenKind::Star) {
+                params.push(self.expect_identifier()?);
+                defaults.push(Expression {
+                    kind: ExpressionKind::List(Vec::new()),
+                    span: param_span,
+                });
+                variadic = true;
+                if !self.match_token(&TokenKind::Comma) {
+                    break;
+                }
+                continue;
+            }
             let param = self.expect_identifier()?;
             if self.match_token(&TokenKind::Equal) {
                 defaults.push(self.parse_expression()?);
@@ -396,6 +415,7 @@ impl Parser {
                 name,
                 params,
                 defaults,
+                variadic,
                 body,
             },
             span,

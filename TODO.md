@@ -9,13 +9,13 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Booleans in arithmetic: `count += x == 0`
 - [x] `permutations`, `combinations` and `product`
 - [x] Nested unpacking: `for i, [r, c] in enumerate(points)`
+- [x] Variadic arguments: `fun f(a, *rest)`
 
 ## Planned
 
 ### Language
 
 - [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
-- [ ] Variadic arguments: `fun f(a, *rest)`
 - [ ] Nested structs
 - [ ] Error kinds, so `catch` can tell errors apart
 

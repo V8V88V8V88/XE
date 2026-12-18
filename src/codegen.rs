@@ -129,11 +129,12 @@ impl CodeGenerator {
                     name,
                     params,
                     defaults,
+                    variadic,
                     locals,
                     cells,
                     body,
                     return_type,
-                } => self.generate_function(name, params, defaults, locals, cells, body, return_type),
+                } => self.generate_function(name, params, defaults, *variadic, locals, cells, body, return_type),
                 TypedStatementKind::StructDef {
                     name,
                     fields,
@@ -229,6 +230,7 @@ impl CodeGenerator {
         name: &str,
         params: &[(String, XeType)],
         defaults: &[TypedExpression],
+        variadic: bool,
         locals: &[(String, XeType)],
         cells: &[String],
         body: &[TypedStatement],
@@ -305,12 +307,14 @@ impl CodeGenerator {
         self.line(&cached_function_value(
             &function_value_name(name),
             &format!(
-                "xe_user_function({:?}, vec![{}], {}, {}, Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {} }}))",
+                "{}xe_user_function({:?}, vec![{}], {}, {}, Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {} }})){}",
+                if variadic { "xe_variadic(" } else { "" },
                 display_name(name),
                 names,
                 params.len() - defaults.len(),
                 default_values,
                 call,
+                if variadic { ")" } else { "" },
             ),
         ));
         self.emit("\n");
@@ -1318,11 +1322,12 @@ impl CodeGenerator {
                 self_name,
                 params,
                 defaults,
+                variadic,
                 captures,
                 locals,
                 cells,
                 body,
-            } => self.closure(name, self_name.as_deref(), params, defaults, captures, locals, cells, body),
+            } => self.closure(name, self_name.as_deref(), params, defaults, *variadic, captures, locals, cells, body),
             TypedExpressionKind::Index { object, index } => {
                 let (target, function) = if object.ty == XeType::Text {
                     (XeType::Text, "xe_text_index")
@@ -1799,6 +1804,7 @@ impl CodeGenerator {
         self_name: Option<&str>,
         params: &[String],
         defaults: &[TypedExpression],
+        variadic: bool,
         captures: &[String],
         locals: &[(String, XeType)],
         cells: &[String],
@@ -1865,6 +1871,7 @@ impl CodeGenerator {
             "xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}}))",
             params.len() - defaults.len(),
         );
+        let function = if variadic { format!("xe_variadic({function})") } else { function };
         if self_name.is_some() {
             format!("{{ {copies}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
         } else {

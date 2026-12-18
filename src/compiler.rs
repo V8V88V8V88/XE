@@ -318,6 +318,7 @@ impl ModuleCompiler {
                                 name: format!("test \"{name}\""),
                                 params: Vec::new(),
                                 defaults: Vec::new(),
+                                variadic: false,
                                 body: body.clone(),
                             },
                             span: statement.span.clone(),
@@ -611,6 +612,7 @@ impl ModuleCompiler {
             name,
             params,
             defaults,
+            variadic,
             body,
         } = &statement.kind
         else {
@@ -626,6 +628,7 @@ impl ModuleCompiler {
             name: linked_name,
             params: params.clone(),
             defaults,
+            variadic: *variadic,
             body: rewritten_body,
         })
     }
@@ -980,6 +983,7 @@ impl ModuleCompiler {
                 name,
                 params,
                 defaults,
+                variadic,
                 body,
             } => {
                 let Some(outer) = ctx else {
@@ -1000,6 +1004,7 @@ impl ModuleCompiler {
                     name: linked_name,
                     params: params.clone(),
                     defaults,
+                    variadic: *variadic,
                     body: body?,
                 }
             }

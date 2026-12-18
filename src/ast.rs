@@ -174,6 +174,7 @@ pub enum StatementKind {
         name: String,
         params: Vec<String>,
         defaults: Vec<Expression>,
+        variadic: bool,
         body: Vec<Statement>,
     },
     StructDef {
@@ -582,6 +583,7 @@ pub enum TypedStatementKind {
         name: String,
         params: Vec<(String, XeType)>,
         defaults: Vec<TypedExpression>,
+        variadic: bool,
         /// Variables assigned in the body (excluding parameters and loop variables).
         locals: Vec<(String, XeType)>,
         cells: Vec<String>,
@@ -711,6 +713,7 @@ pub enum TypedExpressionKind {
         self_name: Option<String>,
         params: Vec<String>,
         defaults: Vec<TypedExpression>,
+        variadic: bool,
         captures: Vec<String>,
         locals: Vec<(String, XeType)>,
         cells: Vec<String>,
