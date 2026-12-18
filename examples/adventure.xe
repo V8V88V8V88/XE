@@ -14,10 +14,10 @@ while playing:
     print("2. Go South towards the whispering river")
     print("3. Check your pockets")
     print("4. Give up and go home")
-    
+
     write("> ")
     choice = read_line()
-    
+
     if choice == none:
         print("")
         playing = false
@@ -29,24 +29,24 @@ while playing:
             playing = false
         else:
             print("You have nothing to defend yourself with. You retreat.")
-            
+
     elif choice == "2":
         if has_coin:
             print("The river is beautiful, but you've already found what it hides.")
         else:
             print("You find a shiny gold coin at the riverbank!")
             has_coin = true
-            
+
     elif choice == "3":
         if has_coin:
             print("You have a shiny gold coin.")
         else:
             print("Your pockets are empty.")
-            
+
     elif choice == "4":
         print("The forest wins this time. Goodbye!")
         playing = false
-        
+
     else:
         print("You wander in circles...")
 

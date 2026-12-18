@@ -16,8 +16,8 @@ while n <= limit:
         if n % d == 0:
             is_prime = false
         d = d + 1
-    
+
     if is_prime:
         print(n)
-    
+
     n = n + 1
