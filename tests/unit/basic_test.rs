@@ -4129,6 +4129,9 @@ print(numerator(fraction(6, 8)), denominator(fraction(6, 8)), numerator(5), deno
 print(abs(fraction(-1, 3)), floor(fraction(-7, 2)), ceil(fraction(-7, 2)), round(fraction(5, 2)), round(fraction(-5, 2)), round(fraction(1, 3), 2))
 print(third * 1.0, -third, max(third, fraction(1, 4)), [third], f"{third}", f"{third:.3f}")
 print(7 / 2, fraction("0.1") + fraction("0.2"))
+print(fraction(-1, 10) > -0.1, fraction(-1, 5) > -0.2, sorted([-0.1, fraction(-1, 10)]), fraction(-1, 2) == -0.5)
+k = keys({fraction(1, 2): 0, fraction(1, 3): 0})
+print(k, sum(k), set([fraction(1, 4)]))
 try:
     fraction(1, 0)
 catch ZeroDivisionError as e:
@@ -4152,7 +4155,7 @@ catch TypeError:
 "#;
     assert_eq!(
         run_xe(source).unwrap(),
-        "1/3 1 true\n-1/2 3/2 3/4 1/8 1/2 2\ntrue 4/3 2/3 1/6 6\ntrue true false true\n1/9 3 -4 1/2 1/2\nhalf third true\n[1/4, 0.3, 1/3, 1]\n3 4 5 1\n1/3 -4 -3 3 -3 33/100\n0.3333333333333333 -1/3 1/3 [1/3] 1/3 0.333\n3.5 3/10\nzero: division by zero\noverflow\nnumerator() needs a whole number or a fraction, got 0.5\ncannot parse \"abc\" as a fraction\njson\n"
+        "1/3 1 true\n-1/2 3/2 3/4 1/8 1/2 2\ntrue 4/3 2/3 1/6 6\ntrue true false true\n1/9 3 -4 1/2 1/2\nhalf third true\n[1/4, 0.3, 1/3, 1]\n3 4 5 1\n1/3 -4 -3 3 -3 33/100\n0.3333333333333333 -1/3 1/3 [1/3] 1/3 0.333\n3.5 3/10\ntrue true [-0.1, -1/10] true\n[1/2, 1/3] 5/6 {1/4}\nzero: division by zero\noverflow\nnumerator() needs a whole number or a fraction, got 0.5\ncannot parse \"abc\" as a fraction\njson\n"
     );
 }
 

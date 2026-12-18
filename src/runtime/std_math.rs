@@ -226,7 +226,11 @@ fn xe_exact_number(n: XeNum) -> XeNum {
     let too_large = || -> ! {
         xe_raise(
             "OverflowError",
-            &format!("{} is too large or too precise for a fraction", xe_format_number(f)),
+            &format!(
+                "{} is too large or too precise for a fraction; for the decimal value, write fraction(\"{}\")",
+                xe_format_number(f),
+                xe_format_number(f)
+            ),
         )
     };
     let zeros = (mantissa.trailing_zeros() as i32).min(-power.min(0));

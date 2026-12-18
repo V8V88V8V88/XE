@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // Values
 // ---------------------------------------------------------------------------
 
-/// A number: a 64-bit integer, or a 64-bit float. Literals without `.` or an exponent
+/// A number: a 64-bit integer, a 64-bit float, or an exact fraction. Literals without `.` or an exponent
 /// are integers, and integer math stays exact (an overflow is an error). Anything involving
 /// a float gives a float.
 #[derive(Clone, Copy, Debug)]
@@ -216,16 +216,28 @@ fn xe_frac_cmp_float(n: i64, d: u32, f: f64) -> Option<std::cmp::Ordering> {
     if f.is_nan() {
         return None;
     }
-    let q = xe_floor_div_i128(n as i128, d as i128) as i64;
-    let r = (n as i128 - q as i128 * d as i128) as u128;
+    match (n < 0, f < 0.0) {
+        (true, false) => Some(Less),
+        (false, true) => Some(Greater),
+        (false, false) => Some(xe_frac_cmp_positive(n.unsigned_abs(), d, f)),
+        (true, true) => Some(xe_frac_cmp_positive(n.unsigned_abs(), d, -f).reverse()),
+    }
+}
+
+fn xe_frac_cmp_positive(n: u64, d: u32, f: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let (q, r) = (n / d as u64, n % d as u64);
     let floor = f.floor();
-    match xe_cmp_int_float(q, floor) {
-        Some(Equal) => {}
+    if floor >= 18_446_744_073_709_551_616.0 {
+        return Less;
+    }
+    match q.cmp(&(floor as u64)) {
+        Equal => {}
         order => return order,
     }
     let g = f - floor;
     if g == 0.0 {
-        return Some(if r == 0 { Equal } else { Greater });
+        return if r == 0 { Equal } else { Greater };
     }
     let bits = g.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32;
@@ -238,11 +250,12 @@ fn xe_frac_cmp_float(n: i64, d: u32, f: f64) -> Option<std::cmp::Ordering> {
     let zeros = mantissa.trailing_zeros().min(shift as u32);
     mantissa >>= zeros;
     shift -= zeros as i32;
+    let r = r as u128;
     let right = mantissa as u128 * d as u128;
     if shift >= 128 || r.leading_zeros() < shift as u32 {
-        return Some(if r == 0 { Less } else { Greater });
+        return if r == 0 { Less } else { Greater };
     }
-    Some((r << shift).cmp(&right))
+    (r << shift).cmp(&right)
 }
 
 fn xe_overflow(op: &str, a: impl fmt::Display, b: impl fmt::Display) -> ! {
@@ -727,12 +740,32 @@ impl fmt::Debug for XeStr {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum XeKey {
     Int(i64),
-    Float(u64),
+    Float(XeFloatKey),
     Frac(i64, u32),
     Text(String),
     Boolean(bool),
     List(Vec<XeKey>),
     Enum(XeEnumKey),
+}
+
+#[derive(Clone)]
+struct XeFloatKey {
+    bits: u64,
+    number: XeNum,
+}
+
+impl PartialEq for XeFloatKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits == other.bits
+    }
+}
+
+impl Eq for XeFloatKey {}
+
+impl std::hash::Hash for XeFloatKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.bits.hash(state);
+    }
 }
 
 #[derive(Clone)]
@@ -774,7 +807,10 @@ impl XeKey {
                 (None, XeNum::Frac(a, b)) if xe_frac_cmp_float(*a, *b, n.f()) != Some(std::cmp::Ordering::Equal) => {
                     Ok(XeKey::Frac(*a, *b))
                 }
-                (None, _) => Ok(XeKey::Float(n.f().to_bits())),
+                (None, _) => Ok(XeKey::Float(XeFloatKey {
+                    bits: n.f().to_bits(),
+                    number: *n,
+                })),
             },
             XeValue::Text(s) => Ok(XeKey::Text(s.as_str().to_string())),
             XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
@@ -815,7 +851,7 @@ impl XeKey {
     fn to_value(&self) -> XeValue {
         match self {
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
-            XeKey::Float(bits) => XeValue::Number(XeNum::Float(f64::from_bits(*bits))),
+            XeKey::Float(key) => XeValue::Number(key.number),
             XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
             XeKey::Text(s) => XeValue::from(s.as_str()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
