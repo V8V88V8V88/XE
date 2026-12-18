@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.3.4). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.5). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -24,7 +24,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 ### Fixed in v0.3.5
 
 *   `xe update` no longer stops for 30 seconds and fails when one of GitHub's download servers cannot be reached from your network. It now gives each server a few seconds and moves on to the next, says when it is downloading the signature, and tells you to check your connection if every server fails.
-*   The install script now points to `xe setup` after installing, and says so when Rust is not installed yet.
+*   The install script now points to `xe setup` after installing, and says so when it cannot find `rustc` on your PATH.
 
 ## New in v0.3.4
 

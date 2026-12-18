@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "xe"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "minisign-verify",
  "self_update",
