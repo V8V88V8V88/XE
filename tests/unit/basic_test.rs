@@ -4905,3 +4905,23 @@ fn test_typed_top_level_variables_in_modules() {
         "2 hits, last b\n1/2 1\n"
     );
 }
+
+#[test]
+fn test_editor_grammar_lists_every_builtin() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let source = fs::read_to_string(format!("{root}/src/builtins.rs")).unwrap();
+    let start = source.find("pub fn name").unwrap();
+    let body = &source[start..];
+    let body = &body[..body.find("\n    }\n").unwrap()];
+    let grammar = fs::read_to_string(format!("{root}/editors/vscode/syntaxes/xe.tmLanguage.json")).unwrap();
+    let list_start = grammar.find("(?<![.\\\\w])(").unwrap() + "(?<![.\\\\w])(".len();
+    let list = &grammar[list_start..];
+    let listed: Vec<&str> = list[..list.find(')').unwrap()].split('|').collect();
+    let missing: Vec<&str> = body
+        .split("=> \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|name| !name.starts_with(|c: char| c.is_ascii_digit()) && !listed.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "add these to editors/vscode/syntaxes/xe.tmLanguage.json: {missing:?}");
+}

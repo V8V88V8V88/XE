@@ -22,6 +22,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Nested structs**: A struct can be defined inside another struct and used as `Invoice.Item(...)`, or inside a function that needs a type of its own. They compile to ordinary structs, so they cost nothing at runtime. See [nested structs](language.md#nested-structs).
 *   **Logging**: `log_info`, `log_warn`, `log_error` and `log_debug` write timestamped lines to standard error, `log_level` hides the quieter ones, and `log_to` sends them to a file. See [logging](standard-library.md#logging).
 *   **Faster top-level variables**: a number, text or boolean variable at the top of a file now keeps its type when functions read or change it, so a loop that updates a counter through `global` runs several times faster than before. Variables inside functions are still the fastest place to keep a value that changes often.
+*   **Examples and benchmarks**: two command-line tools, a CSV sales report and a log summary, show flags, CSV and logging working together. See [examples](../guide/examples.md#command-line-tools). A new [benchmarks](../guide/benchmarks.md) page times XE and Python on the same programs, with a script to run them yourself.
+*   **Editor support**: the VS Code extension now highlights every built-in function, including the new ones and the fraction functions from v0.3.5.
 
 ## New in v0.3.5
 

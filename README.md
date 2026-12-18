@@ -70,7 +70,7 @@ shape 2: 20 (too big)
 
 - **Familiar language features.** Structs with methods, enums and `match`, closures, `try`/`catch`/`finally`, slicing, unpacking, and default and keyword arguments.
 - **Exact integers.** Whole numbers are 64-bit, and `2 ** 53 + 1` stays exact. Numbers with a decimal point are 64-bit floats.
-- **Standard library included.** Text, lists, maps, sets, math, files, JSON, HTTP, regex, hashing and subprocesses, all without imports.
+- **Standard library included.** Text, lists, maps, sets, math, files, JSON, CSV, HTTP, regex, hashing, logging, command-line flags and subprocesses, all without imports.
 - **Modules.** `import geometry` or `from helpers import format_name`, linked into one binary.
 - **Tests next to the code.** Write `test "name":` blocks in any file and run them with `xe test`.
 
@@ -122,6 +122,7 @@ xe test
 - [Standard library](https://xe-lang.vercel.app/reference/standard-library.html): every built-in function
 - [CLI reference](https://xe-lang.vercel.app/reference/cli.html): every `xe` command and option
 - [Editor support](https://xe-lang.vercel.app/guide/editor-support.html): the VS Code extension
+- [Benchmarks](https://xe-lang.vercel.app/guide/benchmarks.html): XE and Python timed on the same programs
 - [Release notes](https://xe-lang.vercel.app/reference/status.html): what changed in each version
 
 ## Contributing
