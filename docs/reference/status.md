@@ -15,6 +15,17 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.5
+
+*   **Exact fractions**: `fraction(1, 3)` is exactly one third, so `fraction(1, 3) * 3 == 1`. Fractions stay exact through `+`, `-`, `*`, `/`, `//`, `%` and `**`, compare exactly with other numbers, and work as map keys. `numerator` and `denominator` give their parts. See [exact fractions](../guide/types-and-values.md#exact-fractions).
+*   **Error kinds**: Every runtime error now has a kind, such as `KeyError`, `ValueError` or `IOError`. `catch KeyError as err:` handles only that kind, and a `try` can have several `catch` blocks. `error(message, kind)` raises your own kind of error. See [error kinds](../guide/runtime-and-errors.md#error-kinds). Change: a name after `catch` that starts with a capital letter is now an error kind, so write `catch err:` or `catch Error as err:` to get the message.
+*   **Faster `for` loops over lists**: A `for` loop over a list or text no longer copies it first. A loop that stops early over a long list is much faster. Change: like Python, a loop now sees items appended to the list while it runs, and removing an item skips the one after it.
+
+### Fixed in v0.3.5
+
+*   `xe update` no longer stops for 30 seconds and fails when one of GitHub's download servers cannot be reached from your network. It now gives each server a few seconds and moves on to the next, says when it is downloading the signature, and tells you to check your connection if every server fails.
+*   The install script now points to `xe setup` after installing, and says so when Rust is not installed yet.
+
 ## New in v0.3.4
 
 *   **`xe setup`**: Checks that the Rust toolchain is ready before your first build. When Rust is missing, it installs it with rustup, and when it is older than 1.100, it offers `rustup update stable`. It then builds a small test program, so a missing C linker is reported together with the command that installs one. `-y` answers yes to every question.

@@ -3125,7 +3125,7 @@ fn test_constant_errors() {
         "const X = 1\nfor X in range(2):\n    print(X)",
         "const X = 1\nfun f():\n    global X\n    X = 3",
         "const X = 1\nfun f():\n    X = 3",
-        "const X = 1\ntry:\n    error(\"e\")\ncatch X:\n    pass",
+        "const X = 1\ntry:\n    error(\"e\")\ncatch KeyError as X:\n    pass",
         "const X = 1\nconst X = 2",
     ];
     for source in cases {
@@ -4111,6 +4111,168 @@ catch e:
         let error = run_xe(source).unwrap_err();
         assert!(error.contains(message), "{source}: {error}");
     }
+}
+
+#[test]
+fn test_exact_fractions() {
+    let source = r#"
+third = fraction(1, 3)
+print(third, third * 3, third * 3 == 1)
+print(fraction(1, -2), fraction(6, 4), fraction("3/4"), fraction("0.125"), fraction(0.5), fraction(2, 1))
+print(sum([third, third, third]) == 1, third + 1, 1 - third, third / 2, 2 / third)
+print(fraction(1, 2) == 0.5, third != 1 / 3, third < 1 / 3, third > 0.333)
+print(third ** 2, third ** -1, fraction(-7, 2) // 1, fraction(7, 2) % 1, fraction(-7, 2) % fraction(2, 3))
+m = {fraction(1, 2): "half", third: "third"}
+print(m[0.5], m[fraction(2, 6)], fraction(4, 2) in {2: 1})
+print(sorted([third, 0.3, 1, fraction(1, 4)]))
+print(numerator(fraction(6, 8)), denominator(fraction(6, 8)), numerator(5), denominator(5))
+print(abs(fraction(-1, 3)), floor(fraction(-7, 2)), ceil(fraction(-7, 2)), round(fraction(5, 2)), round(fraction(-5, 2)), round(fraction(1, 3), 2))
+print(third * 1.0, -third, max(third, fraction(1, 4)), [third], f"{third}", f"{third:.3f}")
+print(7 / 2, fraction("0.1") + fraction("0.2"))
+print(fraction(-1, 10) > -0.1, fraction(-1, 5) > -0.2, sorted([-0.1, fraction(-1, 10)]), fraction(-1, 2) == -0.5)
+k = keys({fraction(1, 2): 0, fraction(1, 3): 0})
+print(k, sum(k), set([fraction(1, 4)]))
+try:
+    fraction(1, 0)
+catch ZeroDivisionError as e:
+    print("zero:", e)
+try:
+    fraction(1, 4294967295) * fraction(1, 2)
+catch OverflowError:
+    print("overflow")
+try:
+    numerator(0.5)
+catch TypeError as e:
+    print(e)
+try:
+    fraction("abc")
+catch ValueError as e:
+    print(e)
+try:
+    to_json([third])
+catch TypeError:
+    print("json")
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1/3 1 true\n-1/2 3/2 3/4 1/8 1/2 2\ntrue 4/3 2/3 1/6 6\ntrue true false true\n1/9 3 -4 1/2 1/2\nhalf third true\n[1/4, 0.3, 1/3, 1]\n3 4 5 1\n1/3 -4 -3 3 -3 33/100\n0.3333333333333333 -1/3 1/3 [1/3] 1/3 0.333\n3.5 3/10\ntrue true [-0.1, -1/10] true\n[1/2, 1/3] 5/6 {1/4}\nzero: division by zero\noverflow\nnumerator() needs a whole number or a fraction, got 0.5\ncannot parse \"abc\" as a fraction\njson\n"
+    );
+}
+
+#[test]
+fn test_error_kinds() {
+    let source = r#"
+fun kind_of(action):
+    try:
+        action()
+    catch KeyError as e:
+        return "key: " + e
+    catch IndexError:
+        return "index"
+    catch ZeroDivisionError as e:
+        return "zero: " + e
+    catch NotFound as e:
+        return "custom: " + e
+    catch err:
+        return "other: " + err
+    return "fine"
+
+m = {"a": 1}
+print(kind_of(lambda: m["b"]))
+print(kind_of(lambda: [1][5]))
+print(kind_of(lambda: 1 // 0))
+print(kind_of(lambda: error("no user", "NotFound")))
+print(kind_of(lambda: convert("x", "number")))
+print(kind_of(lambda: 1))
+
+fun only_keys():
+    try:
+        x = 1 / 0
+    catch KeyError:
+        print("not here")
+    finally:
+        print("finally runs")
+
+try:
+    only_keys()
+catch ZeroDivisionError as e:
+    print("passed up:", e)
+
+try:
+    error("plain")
+catch Error as e:
+    print("Error catches all:", e)
+
+try:
+    error("bad", "lower")
+catch ValueError as e:
+    print(e)
+
+try:
+    try:
+        [].pop()
+    catch IndexError:
+        error("again", "Wrapped")
+catch Wrapped as w:
+    print("nested:", w)
+
+try:
+    convert("abc", "number")
+catch TypeError:
+    print("type")
+catch ValueError:
+    print("value")
+
+try:
+    sorted([1, "a"])
+catch TypeError:
+    print("type")
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "key: key \"b\" not found in map\nindex\nzero: division by zero\ncustom: no user\nother: cannot convert text 'x' to number\nfine\nfinally runs\npassed up: division by zero\nError catches all: plain\nerror kind must be a name that starts with a capital letter, like \"NotFound\", got \"lower\"\nnested: again\nvalue\ntype\n"
+    );
+
+    let uncaught =
+        run_xe("try:\n    error(\"x\", \"Custom\")\ncatch KeyError:\n    pass\n").unwrap_err();
+    assert!(uncaught.contains("at line 2: x"), "{uncaught}");
+
+    let order =
+        run_xe("try:\n    pass\ncatch e:\n    pass\ncatch KeyError:\n    pass\n").unwrap_err();
+    assert!(order.contains("must come last"), "{order}");
+
+    let lower = run_xe("try:\n    pass\ncatch err as e:\n    pass\n").unwrap_err();
+    assert!(
+        lower.contains("error kinds start with a capital letter"),
+        "{lower}"
+    );
+}
+
+#[test]
+fn test_for_loops_see_changes_to_the_list() {
+    let source = r#"
+items = [1, 2, 3]
+for x in items:
+    if x < 3:
+        items.append(x + 10)
+    print(x)
+print(items)
+nums = [1, 2, 3, 4]
+for n in nums:
+    if n == 2:
+        nums.remove(n)
+    print("n", n)
+for c in "héllo":
+    print(c)
+m = {"a": 1}
+for k in m:
+    m["b"] = 2
+    print(k)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1\n2\n3\n11\n12\n[1, 2, 3, 11, 12]\nn 1\nn 2\nn 4\nh\né\nl\nl\no\na\n"
+    );
 }
 
 #[test]

@@ -16,6 +16,13 @@ enum LoopTarget {
 
 type UnpackGroup = (String, Vec<LoopTarget>, Span);
 
+struct CatchClause {
+    kind: Option<String>,
+    variable: Option<String>,
+    body: Vec<Statement>,
+    span: Span,
+}
+
 const MAX_DEPTH: usize = 1000;
 
 impl Parser {
@@ -929,16 +936,51 @@ impl Parser {
         self.expect(&TokenKind::Colon)?;
         let body = self.parse_body()?;
 
-        let mut catch_variable = None;
-        let handler = if self.match_token(&TokenKind::Catch) {
-            if !self.check(&TokenKind::Colon) {
-                catch_variable = Some(self.expect_identifier()?);
+        let mut clauses: Vec<CatchClause> = Vec::new();
+        while self.check(&TokenKind::Catch) {
+            let catch_span = self.current_span();
+            self.advance();
+            if clauses.last().is_some_and(|clause| clause.kind.is_none()) {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax(
+                        "a 'catch' without an error kind catches everything, so it must come last"
+                            .to_string(),
+                    ),
+                    Some(catch_span),
+                ));
             }
+            let (kind, variable) = if self.check(&TokenKind::Colon) {
+                (None, None)
+            } else {
+                let name_span = self.current_span();
+                let name = self.expect_identifier()?;
+                let is_kind = name.starts_with(|c: char| c.is_ascii_uppercase());
+                if self.match_token(&TokenKind::As) {
+                    if !is_kind {
+                        return Err(XeError::new(
+                            XeErrorKind::Syntax(format!(
+                                "error kinds start with a capital letter, like 'ValueError'; got '{name}'"
+                            )),
+                            Some(name_span),
+                        ));
+                    }
+                    (Some(name), Some(self.expect_identifier()?))
+                } else if is_kind {
+                    (Some(name), None)
+                } else {
+                    (None, Some(name))
+                }
+            };
             self.expect(&TokenKind::Colon)?;
-            Some(self.parse_body()?)
-        } else {
-            None
-        };
+            let body = self.parse_body()?;
+            clauses.push(CatchClause {
+                kind,
+                variable,
+                body,
+                span: catch_span,
+            });
+        }
+        let (catch_variable, handler) = self.lower_catch_clauses(clauses);
         let finally = if self.match_token(&TokenKind::Finally) {
             self.expect(&TokenKind::Colon)?;
             Some(self.parse_body()?)
@@ -961,6 +1003,76 @@ impl Parser {
             },
             span,
         })
+    }
+
+    fn lower_catch_clauses(
+        &mut self,
+        clauses: Vec<CatchClause>,
+    ) -> (Option<String>, Option<Vec<Statement>>) {
+        match clauses.as_slice() {
+            [] => return (None, None),
+            [only] if only.kind.is_none() => {
+                let only = clauses.into_iter().next().expect("one clause");
+                return (only.variable, Some(only.body));
+            }
+            _ => {}
+        }
+        self.unpack_counter += 1;
+        let caught = format!("{}caught", self.unpack_counter);
+        let identifier = |name: &str, span: &Span| Expression {
+            kind: ExpressionKind::Identifier(name.to_string()),
+            span: span.clone(),
+        };
+        let call = |name: &str, arg: Expression, span: &Span| Expression {
+            kind: ExpressionKind::Call {
+                callee: Box::new(identifier(name, span)),
+                args: vec![arg],
+            },
+            span: span.clone(),
+        };
+        let last_span = clauses.last().expect("at least one clause").span.clone();
+        let mut chain = match clauses.last() {
+            Some(clause) if clause.kind.is_none() => None,
+            _ => Some(vec![Statement {
+                kind: StatementKind::Expression(call(
+                    "0rethrow",
+                    identifier(&caught, &last_span),
+                    &last_span,
+                )),
+                span: last_span.clone(),
+            }]),
+        };
+        for clause in clauses.into_iter().rev() {
+            let mut body = Vec::with_capacity(clause.body.len() + 1);
+            if let Some(variable) = clause.variable {
+                body.push(Statement {
+                    kind: StatementKind::Assignment {
+                        name: variable,
+                        value: identifier(&caught, &clause.span),
+                    },
+                    span: clause.span.clone(),
+                });
+            }
+            body.extend(clause.body);
+            chain = Some(match clause.kind {
+                None => body,
+                Some(kind) => {
+                    let kind = Expression {
+                        kind: ExpressionKind::String(kind),
+                        span: clause.span.clone(),
+                    };
+                    vec![Statement {
+                        kind: StatementKind::If {
+                            condition: call("0error_is", kind, &clause.span),
+                            then_block: body,
+                            else_block: chain,
+                        },
+                        span: clause.span.clone(),
+                    }]
+                }
+            });
+        }
+        (Some(caught), chain)
     }
 
     fn parse_test_block(&mut self) -> XeResult<Statement> {

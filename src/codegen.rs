@@ -988,7 +988,7 @@ impl CodeGenerator {
             None => {
                 let iterable = self.expr_as(iterable, &XeType::Unknown);
                 (
-                    format!("for __xe_item in xe_iter(&{iterable})"),
+                    format!("for __xe_item in xe_loop(&{iterable})"),
                     "__xe_item",
                     XeType::Unknown,
                 )
@@ -1722,8 +1722,10 @@ impl CodeGenerator {
                 | Builtin::Lower
                 | Builtin::Trim
                 | Builtin::ReadFile
-                | Builtin::FileExists
-                | Builtin::Error => format!("xe_builtin_{}(&{})", name, a[0]),
+                | Builtin::FileExists => format!("xe_builtin_{}(&{})", name, a[0]),
+                Builtin::Error => format!("xe_builtin_error(&{}, {})", a[0], optional(1)),
+                Builtin::ErrorIs => format!("xe_error_is(&{})", a[0]),
+                Builtin::Rethrow => format!("xe_rethrow(&{})", a[0]),
                 Builtin::Convert
                 | Builtin::Remove
                 | Builtin::HasKey

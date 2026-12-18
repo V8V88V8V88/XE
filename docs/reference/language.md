@@ -185,7 +185,7 @@ error.
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
 - `break`, `continue`, `pass`
-- `try:` / `catch name:` / `finally:` (see [Errors](#errors))
+- `try:` / `catch name:` / `catch Kind as name:` / `finally:` (see [Errors](#errors))
 - A block can also be simple statements on the same line as its header: `if x > 0: print(x)`.
 - `;` separates simple statements on one line: `a = 1; b = 2`.
 - `match value:` with `case pattern:` blocks (see [Match](#match))
@@ -533,6 +533,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `combinations(items, r)` | Every selection of `r` items, keeping their order |
 | `product(a, b, ...)` | Every list made of one item from each input |
 | `isqrt(n)` | The whole square root of a whole number from 0 up, rounded down and exact for every 64-bit integer |
+| `fraction(x)`, `fraction(a, b)` | An exact fraction from a number or text like `"3/4"` or `"0.25"`, or `a / b` exactly |
+| `numerator(x)`, `denominator(x)` | The top and bottom of a fraction in lowest terms; a whole number `n` is `n / 1` |
 | `hex(n)`, `oct(n)`, `bin(n)` | Text of a whole number in base 16, 8 or 2: `hex(255)` is `"0xff"` and `bin(-5)` is `"-0b101"` |
 | `log(x)`, `log(x, base)`, `exp(x)`, `sin(x)`, `cos(x)`, `pi` | Natural or base-`base` logarithm, `e ** x`, sine and cosine in radians, and the constant π; `pi` can still be used as a variable name |
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
@@ -540,7 +542,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `args()` | Command-line arguments as a list of text |
 | `exit()`, `exit(code)` | Stop the program |
 | `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)` | Files |
-| `error(message)` | Raise a runtime error |
+| `error(message, kind?)` | Raise a runtime error, optionally of a kind such as `"NotFound"` |
 | `assert(condition)`, `assert(condition, message)` | Raise a runtime error unless `condition` is truthy |
 | `assert_equal(actual, expected)`, `assert_equal(actual, expected, message)` | Raise a runtime error showing both values unless they are equal |
 
@@ -564,6 +566,21 @@ try:
 catch err:
     print("not a number:", err)
     value = 0
+```
+
+A name after `catch` that starts with a capital letter is an error kind, such as `KeyError` or
+`ValueError`. That block runs only for errors of that kind, and `as name` receives the message.
+A `try` can have several `catch` blocks, checked in order. A `catch` with no kind must come last.
+`error(message, kind)` raises an error of your own kind. The kinds are listed in
+[error kinds](../guide/runtime-and-errors.md#error-kinds).
+
+```xe
+try:
+    value = prices[item]
+catch KeyError as err:
+    print("missing:", err)
+catch Error:
+    print("something else went wrong")
 ```
 
 A `finally:` block runs after the `try` (and `catch`) blocks however they end: normally,

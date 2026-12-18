@@ -34,7 +34,7 @@ fn xe_builtin_url_decode(text: &str) -> String {
                             .char_indices()
                             .nth(3)
                             .map_or(text.len(), |(n, _)| i + n);
-                        xe_runtime_error(&format!(
+                        xe_raise("ValueError", &format!(
                             "url_decode found a malformed escape {:?}; '%' must be followed by two hex digits",
                             &text[i..end]
                         ))
@@ -53,7 +53,7 @@ fn xe_builtin_url_decode(text: &str) -> String {
     }
     match String::from_utf8(out) {
         Ok(decoded) => decoded,
-        Err(_) => xe_runtime_error("url_decode produced bytes that are not valid UTF-8 text"),
+        Err(_) => xe_raise("ValueError", "url_decode produced bytes that are not valid UTF-8 text"),
     }
 }
 
@@ -89,7 +89,7 @@ fn xe_net_add(handle: XeNetHandle) -> XeNum {
 
 fn xe_net_id(handle: f64, what: &str) -> u64 {
     if !handle.is_finite() || handle.fract() != 0.0 || handle < 1.0 {
-        xe_runtime_error(&format!(
+        xe_raise("IOError", &format!(
             "{} is not an open {}",
             xe_format_number(handle),
             what
@@ -120,7 +120,7 @@ fn xe_net_with_connection<R>(handle: f64, body: impl FnOnce(&mut XeNetConnection
             if let Some(other) = other {
                 XE_NET_TABLE.with(|table| table.borrow_mut().handles.insert(id, other));
             }
-            xe_runtime_error(&format!(
+            xe_raise("IOError", &format!(
                 "{} is not an open connection",
                 xe_format_number(handle)
             ))
@@ -130,7 +130,7 @@ fn xe_net_with_connection<R>(handle: f64, body: impl FnOnce(&mut XeNetConnection
 
 fn xe_net_port(port: f64) -> u16 {
     if !port.is_finite() || port.fract() != 0.0 || !(0.0..=65535.0).contains(&port) {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "port must be a whole number from 0 to 65535, got {}",
             xe_format_number(port)
         ));
@@ -148,14 +148,14 @@ fn xe_net_addresses(host: &str, port: u16) -> Vec<std::net::SocketAddr> {
         Ok(addresses) => {
             let list: Vec<_> = addresses.collect();
             if list.is_empty() {
-                xe_runtime_error(&format!(
+                xe_raise("IOError", &format!(
                     "cannot connect to {}:{}: no addresses found",
                     host, port
                 ));
             }
             list
         }
-        Err(e) => xe_runtime_error(&format!("cannot connect to {}:{}: {}", host, port, e)),
+        Err(e) => xe_raise("IOError", &format!("cannot connect to {}:{}: {}", host, port, e)),
     }
 }
 
@@ -176,7 +176,7 @@ fn xe_net_connect(
         }
     }
     let reason = last.map_or("no addresses found".to_string(), |e| e.to_string());
-    xe_runtime_error(&format!("cannot connect to {}:{}: {}", host, port, reason))
+    xe_raise("IOError", &format!("cannot connect to {}:{}: {}", host, port, reason))
 }
 
 fn xe_builtin_tcp_connect(host: &str, port: XeNum) -> XeNum {
@@ -200,7 +200,7 @@ fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
         .unwrap_or(host);
     match std::net::TcpListener::bind((bare, port)) {
         Ok(listener) => xe_net_add(XeNetHandle::Listener(listener)),
-        Err(e) => xe_runtime_error(&format!("cannot listen on {}:{}: {}", host, port, e)),
+        Err(e) => xe_raise("IOError", &format!("cannot listen on {}:{}: {}", host, port, e)),
     }
 }
 
@@ -217,8 +217,8 @@ fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {
             buffer: Vec::new(),
             closed: false,
         })),
-        Some(Err(e)) => xe_runtime_error(&format!("cannot accept a connection: {}", e)),
-        None => xe_runtime_error(&format!(
+        Some(Err(e)) => xe_raise("IOError", &format!("cannot accept a connection: {}", e)),
+        None => xe_raise("IOError", &format!(
             "{} is not an open listener",
             xe_format_number(listener)
         )),
@@ -231,7 +231,7 @@ fn xe_builtin_tcp_send(connection: XeNum, text: &str) {
         if let Err(e) = io::Write::write_all(&mut conn.stream, text.as_bytes())
             .and_then(|_| io::Write::flush(&mut conn.stream))
         {
-            xe_runtime_error(&format!(
+            xe_raise("IOError", &format!(
                 "cannot send on connection {}: {}",
                 xe_format_number(connection),
                 e
@@ -256,7 +256,7 @@ fn xe_net_fill(conn: &mut XeNetConnection, handle: f64) -> bool {
                 return true;
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => xe_runtime_error(&format!(
+            Err(e) => xe_raise("IOError", &format!(
                 "cannot receive on connection {}: {}",
                 xe_format_number(handle),
                 e
@@ -305,7 +305,7 @@ fn xe_builtin_tcp_receive(connection: XeNum, max_bytes: Option<XeNum>) -> XeValu
     let limit = match max_bytes {
         Some(n) => {
             if !n.is_finite() || n.fract() != 0.0 || n < 1.0 {
-                xe_runtime_error(&format!(
+                xe_raise("ValueError", &format!(
                     "max_bytes must be a whole number of at least 1, got {}",
                     xe_format_number(n)
                 ));
@@ -362,7 +362,7 @@ fn xe_builtin_tcp_close(handle: XeNum) {
             let _ = conn.stream.shutdown(std::net::Shutdown::Both);
         }
         Some(XeNetHandle::Listener(_)) => {}
-        None => xe_runtime_error(&format!(
+        None => xe_raise("IOError", &format!(
             "{} is not an open connection or listener",
             xe_format_number(handle)
         )),
@@ -402,7 +402,7 @@ fn xe_net_parse_url(url: &str) -> XeNetUrl {
         }
         None => url.to_string(),
     };
-    let invalid = || -> ! { xe_runtime_error(&format!("invalid URL {:?}", shown)) };
+    let invalid = || -> ! { xe_raise("ValueError", &format!("invalid URL {:?}", shown)) };
     let Some((scheme, rest)) = url.split_once("://") else {
         invalid()
     };
@@ -415,7 +415,7 @@ fn xe_net_parse_url(url: &str) -> XeNetUrl {
     }
     let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "unsupported URL scheme {:?}; use http or https",
             scheme
         ));
@@ -432,7 +432,7 @@ fn xe_net_parse_url(url: &str) -> XeNetUrl {
         Some(_) => target.to_string(),
     };
     if authority.contains('@') {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "user names and passwords in URLs are not supported: {:?}",
             shown
         ));
@@ -517,7 +517,7 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
         Some(value) => value,
     };
     let XeValue::Map(map) = value else {
-        xe_runtime_error(&format!(
+        xe_raise("TypeError", &format!(
             "HTTP headers must be a map of text to values, got {}",
             value.type_name()
         ))
@@ -525,7 +525,7 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
     let mut list = Vec::new();
     for (key, value) in map.borrow().iter() {
         let XeKey::Text(name) = key else {
-            xe_runtime_error(&format!(
+            xe_raise("TypeError", &format!(
                 "HTTP header names must be text, got {}",
                 key.to_value().type_name()
             ))
@@ -536,16 +536,16 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
         {
-            xe_runtime_error(&format!("invalid HTTP header name {:?}", name));
+            xe_raise("ValueError", &format!("invalid HTTP header name {:?}", name));
         }
         if value.contains(['\r', '\n']) {
-            xe_runtime_error(&format!(
+            xe_raise("ValueError", &format!(
                 "the value of HTTP header {:?} must not contain a line break",
                 name
             ));
         }
         if value.contains('\0') {
-            xe_runtime_error(&format!(
+            xe_raise("ValueError", &format!(
                 "the value of HTTP header {:?} must not contain a NUL character",
                 name
             ));
@@ -607,13 +607,13 @@ impl XeNetResponse {
 fn xe_net_io_error(error: io::Error, place: &str) -> ! {
     match error.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-            xe_runtime_error(&format!("timed out after 30 seconds waiting for {}", place))
+            xe_raise("IOError", &format!("timed out after 30 seconds waiting for {}", place))
         }
-        io::ErrorKind::UnexpectedEof => xe_runtime_error(&format!(
+        io::ErrorKind::UnexpectedEof => xe_raise("IOError", &format!(
             "malformed HTTP response from {}: the response ended early",
             place
         )),
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("IOError", &format!(
             "cannot read the HTTP response from {}: {}",
             place, error
         )),
@@ -621,7 +621,7 @@ fn xe_net_io_error(error: io::Error, place: &str) -> ! {
 }
 
 fn xe_net_malformed(place: &str, detail: &str) -> ! {
-    xe_runtime_error(&format!(
+    xe_raise("IOError", &format!(
         "malformed HTTP response from {}: {}",
         place, detail
     ))
@@ -781,11 +781,11 @@ fn xe_net_http_plain(
         io::Write::write_all(&mut writer, &bytes).and_then(|_| io::Write::flush(&mut writer))
     {
         match e.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => xe_runtime_error(&format!(
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => xe_raise("IOError", &format!(
                 "timed out after 30 seconds sending the request to {}",
                 place
             )),
-            _ => xe_runtime_error(&format!("cannot send the HTTP request to {}: {}", place, e)),
+            _ => xe_raise("IOError", &format!("cannot send the HTTP request to {}: {}", place, e)),
         }
     }
     let mut reader = io::BufReader::new(XeNetDeadline { stream: &stream, deadline });
@@ -858,7 +858,7 @@ fn xe_net_private_dir() -> XeNetTempDir {
         }
     }
     let reason = last.map_or(String::new(), |e| e.to_string());
-    xe_runtime_error(&format!("cannot create a temporary directory for curl: {}", reason))
+    xe_raise("IOError", &format!("cannot create a temporary directory for curl: {}", reason))
 }
 
 fn xe_net_http_curl(
@@ -908,7 +908,7 @@ fn xe_net_http_curl(
         field_text.push('\n');
     }
     if let Err(e) = std::fs::write(&field_file, field_text) {
-        xe_runtime_error(&format!("cannot write the request headers for curl: {}", e));
+        xe_raise("IOError", &format!("cannot write the request headers for curl: {}", e));
     }
     let mut header_arg = std::ffi::OsString::from("@");
     header_arg.push(&field_file);
@@ -924,9 +924,9 @@ fn xe_net_http_curl(
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            xe_runtime_error("https requests need the 'curl' program, which was not found")
+            xe_raise("IOError", "https requests need the 'curl' program, which was not found")
         }
-        Err(e) => xe_runtime_error(&format!("cannot run curl for an https request: {}", e)),
+        Err(e) => xe_raise("IOError", &format!("cannot run curl for an https request: {}", e)),
     };
     let input = child.stdin.take();
     let data = body.unwrap_or("").as_bytes().to_vec();
@@ -937,7 +937,7 @@ fn xe_net_http_curl(
     });
     let output = match child.wait_with_output() {
         Ok(output) => output,
-        Err(e) => xe_runtime_error(&format!("cannot run curl for an https request: {}", e)),
+        Err(e) => xe_raise("IOError", &format!("cannot run curl for an https request: {}", e)),
     };
     let _ = writer.join();
     if !output.status.success() {
@@ -947,11 +947,11 @@ fn xe_net_http_curl(
         } else {
             message
         };
-        xe_runtime_error(&format!("request to {} failed: {}", url.text(), message));
+        xe_raise("IOError", &format!("request to {} failed: {}", url.text(), message));
     }
     let head = match std::fs::read(&head_file) {
         Ok(head) => head,
-        Err(e) => xe_runtime_error(&format!(
+        Err(e) => xe_raise("IOError", &format!(
             "cannot read the response headers curl wrote: {}",
             e
         )),
@@ -989,7 +989,7 @@ fn xe_net_http(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        xe_runtime_error(&format!("invalid HTTP method {:?}", method));
+        xe_raise("ValueError", &format!("invalid HTTP method {:?}", method));
     }
     let mut body = body.map(str::to_string);
     if body.is_none() && matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
@@ -1016,7 +1016,7 @@ fn xe_net_http(
         };
         let next = xe_net_parse_url(&xe_net_resolve(&url, &location));
         if url.scheme == "https" && next.scheme == "http" {
-            xe_runtime_error(&format!(
+            xe_raise("IOError", &format!(
                 "refusing to follow a redirect from https to http ({})",
                 next.text()
             ));
@@ -1027,7 +1027,7 @@ fn xe_net_http(
             });
         }
         if hops == 10 {
-            xe_runtime_error(&format!(
+            xe_raise("IOError", &format!(
                 "too many redirects (more than 10) for {:?}",
                 start
             ));

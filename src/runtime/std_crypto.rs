@@ -8,14 +8,14 @@ fn xe_hash_input(name: &str, data: &XeValue) -> Vec<u8> {
                 XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                     n.as_whole().unwrap() as u8
                 }
-                other => xe_runtime_error(&format!(
+                other => xe_raise("ValueError", &format!(
                     "{}() needs whole numbers from 0 to 255 in a list of bytes, got {}",
                     name,
                     XeItem(other)
                 )),
             })
             .collect(),
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "{}() needs text or a list of bytes, got {}",
             name,
             other.type_name()
@@ -237,7 +237,7 @@ fn xe_builtin_base64_encode(data: &XeValue) -> String {
 }
 
 fn xe_builtin_base64_decode(text: &str) -> String {
-    let fail = || -> ! { xe_runtime_error(&format!("base64_decode() got text that is not valid base64: {:?}", text)) };
+    let fail = || -> ! { xe_raise("ValueError", &format!("base64_decode() got text that is not valid base64: {:?}", text)) };
     let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     let body = clean.strip_suffix(b"==").or_else(|| clean.strip_suffix(b"=")).unwrap_or(&clean);
     if clean.len() % 4 != 0 && body.len() != clean.len() {
@@ -262,7 +262,7 @@ fn xe_builtin_base64_decode(text: &str) -> String {
         }
     }
     String::from_utf8(bytes)
-        .unwrap_or_else(|_| xe_runtime_error("base64_decode() decoded data that is not UTF-8 text"))
+        .unwrap_or_else(|_| xe_raise("ValueError", "base64_decode() decoded data that is not UTF-8 text"))
 }
 
 #[cfg(unix)]
@@ -270,7 +270,7 @@ fn xe_os_random(buffer: &mut [u8]) {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(buffer))
-        .unwrap_or_else(|e| xe_runtime_error(&format!("cannot read secure random bytes: {}", e)));
+        .unwrap_or_else(|e| xe_raise("IOError", &format!("cannot read secure random bytes: {}", e)));
 }
 
 #[cfg(windows)]
@@ -285,7 +285,7 @@ fn xe_os_random(buffer: &mut [u8]) {
             BCryptGenRandom(std::ptr::null_mut(), chunk.as_mut_ptr(), chunk.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
         };
         if status != 0 {
-            xe_runtime_error("cannot read secure random bytes");
+            xe_raise("IOError", "cannot read secure random bytes");
         }
     }
 }
@@ -299,7 +299,7 @@ fn xe_builtin_secure_random() -> XeNum {
 fn xe_builtin_random_bytes(count: XeNum) -> XeValue {
     let count = xe_whole_number(count, "random_bytes() count");
     if !(0..=1 << 20).contains(&count) {
-        xe_runtime_error(&format!("random_bytes() count must be from 0 to 1048576, got {}", count));
+        xe_raise("ValueError", &format!("random_bytes() count must be from 0 to 1048576, got {}", count));
     }
     let mut bytes = vec![0u8; count as usize];
     xe_os_random(&mut bytes);

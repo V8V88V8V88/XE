@@ -115,6 +115,46 @@ fn command_available(program: &Path) -> bool {
 
 const RELEASE_PUBLIC_KEY: &str = "RWScf3TYmTGsFhvLm1c1xxovD8Hr3AU7cv1D9wFMxoKWk/Yo1LQvr6Vv";
 const RELEASE_SUMS: &str = "sha256sums.txt";
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn update_client(current_version: &str) -> Result<self_update::reqwest::blocking::Client, String> {
+    self_update::reqwest::blocking::Client::builder()
+        .user_agent(format!("xe/{current_version}"))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| format!("cannot set up the HTTP client: {e}"))
+}
+
+fn is_connection_problem(error: &(dyn std::error::Error + 'static)) -> bool {
+    let transport = |error: &(dyn std::error::Error + 'static)| {
+        error
+            .downcast_ref::<self_update::reqwest::Error>()
+            .is_some_and(|error| !error.is_status())
+    };
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if transport(error) {
+            return true;
+        }
+        if let Some(inner) = error.downcast_ref::<io::Error>().and_then(|error| error.get_ref())
+            && transport(inner)
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
+fn update_error(action: &str, error: &(dyn std::error::Error + 'static)) -> String {
+    if is_connection_problem(error) {
+        format!("{action}: {error}. Check your internet connection and run 'xe update' again.")
+    } else {
+        format!("{action}: {error}")
+    }
+}
 
 fn update_xe() {
     let current_version = env!("CARGO_PKG_VERSION");
@@ -126,8 +166,10 @@ fn update_xe() {
 }
 
 fn run_update(current_version: &str) -> Result<(), String> {
+    let client = update_client(current_version)?;
     let mut builder = self_update::backends::github::Update::configure();
     builder
+        .reqwest_client(client.clone())
         .repo_owner("V8V88V8V88")
         .repo_name("XE")
         .bin_name("xe")
@@ -139,7 +181,7 @@ fn run_update(current_version: &str) -> Result<(), String> {
     let releases = builder
         .build()
         .and_then(|update| update.get_latest_release())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| update_error("cannot read the latest release from GitHub", &e))?;
     let release = releases.latest().ok_or("no XE release was found")?;
     println!("Current version: {current_version}");
     println!("Latest version:  {}", release.version());
@@ -155,8 +197,9 @@ fn run_update(current_version: &str) -> Result<(), String> {
     let asset = release
         .asset_for(target, None)
         .ok_or_else(|| format!("release {tag} has no download for {target}"))?;
-    let sums = download_release_file(&tag, RELEASE_SUMS)?;
-    let signature = download_release_file(&tag, &format!("{RELEASE_SUMS}.minisig"))?;
+    println!("Downloading the release signature...");
+    let sums = download_release_file(&client, &tag, RELEASE_SUMS)?;
+    let signature = download_release_file(&client, &tag, &format!("{RELEASE_SUMS}.minisig"))?;
     verify_release_signature(RELEASE_PUBLIC_KEY, &sums, &signature, &tag)?;
     let sums = std::str::from_utf8(&sums).map_err(|_| format!("{RELEASE_SUMS} for {tag} is not text"))?;
     let checksum =
@@ -179,7 +222,7 @@ fn run_update(current_version: &str) -> Result<(), String> {
         .verify_checksum(checksum)
         .build()
         .and_then(|update| update.update())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| update_error(&format!("cannot install {}", asset.name()), &e))?;
     println!("Checksum verified.");
     println!("Updated XE from {current_version} to {}.", status.version());
     Ok(())
@@ -189,13 +232,27 @@ fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
 }
 
-fn download_release_file(tag: &str, name: &str) -> Result<Vec<u8>, String> {
+fn download_release_file(
+    client: &self_update::reqwest::blocking::Client,
+    tag: &str,
+    name: &str,
+) -> Result<Vec<u8>, String> {
+    const MAX_SIZE: u64 = 1024 * 1024;
     let url = format!("https://github.com/V8V88V8V88/XE/releases/download/{tag}/{name}");
+    let failed = |e: &(dyn std::error::Error + 'static)| update_error(&format!("cannot download {name} for {tag}"), e);
+    let response = client
+        .get(&url)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|e| failed(&e))?;
+    if response.content_length().is_some_and(|length| length > MAX_SIZE) {
+        return Err(format!("{name} for {tag} is larger than expected"));
+    }
     let mut body = Vec::new();
-    self_update::Download::from_url(url)
-        .max_download_size(1024 * 1024)
-        .download_to(&mut body)
-        .map_err(|e| format!("cannot download {name} for {tag}: {e}"))?;
+    io::Read::read_to_end(&mut io::Read::take(response, MAX_SIZE + 1), &mut body).map_err(|e| failed(&e))?;
+    if body.len() as u64 > MAX_SIZE {
+        return Err(format!("{name} for {tag} is larger than expected"));
+    }
     Ok(body)
 }
 

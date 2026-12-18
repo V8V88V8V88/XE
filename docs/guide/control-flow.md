@@ -94,6 +94,8 @@ for ch in "XE":
 
 For text, each iteration variable receives a one-character text value.
 
+A loop over a list reads it as it goes, without copying it. Items appended inside the loop are visited too, as in Python, so `for x in items: items.append(x)` never ends.
+
 A loop can unpack each item into several variables. `items`, `enumerate` and `zip` produce pairs that work well with this:
 
 ```xe
@@ -237,7 +239,7 @@ fun safe_divide(a, b):
 print(safe_divide(1, 0))
 ```
 
-Raise your own errors with `error("message")`.
+Raise your own errors with `error("message")`. To handle only one kind of error, name it: `catch KeyError as err:`. A `try` can have several of these. See [error kinds](runtime-and-errors.md#error-kinds).
 
 ## `finally`
 

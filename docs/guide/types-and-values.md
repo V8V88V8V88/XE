@@ -63,6 +63,25 @@ Division and modulo by zero raise runtime errors instead of silently returning f
 
 Math functions: `abs`, `floor`, `ceil`, `sqrt`, `round(x)`, `round(x, digits)`, `min`, `max`, `sum`, `gcd`, `lcm`, `pow`, `divmod`, `isqrt`, `log`, `exp`, `sin`, `cos`, `random()`, and the constant `pi`. `gcd` and `lcm` take whole numbers, either several of them or one list: `lcm([4, 6, 10])` is `60`. `pow(a, b, mod)` gives `a ** b % mod` without overflow, and `hex`, `oct` and `bin` write a whole number as text in base 16, 8 or 2.
 
+### Exact fractions
+
+Floats round: `0.1 + 0.2` is `0.30000000000000004`. When the answer has to be exact, use `fraction`:
+
+```xe
+third = fraction(1, 3)
+print(third * 3)
+print(fraction("0.1") + fraction("0.2"))
+print(sum([fraction(1, 6), fraction(1, 3)]))
+price = fraction("19.99")
+print(price * 3, numerator(price), denominator(price))
+```
+
+This prints `1`, `3/10`, `1/2`, then `5997/100 1999 100`. `fraction(a, b)` is `a / b`, and `fraction(x)` turns a whole number, a float or text like `"3/4"` or `"0.25"` into a fraction. A fraction is always shown in lowest terms, and one that comes out whole, like `fraction(4, 2)`, is the whole number `2`.
+
+`+`, `-`, `*`, `/`, `//`, `%` and `**` with a whole-number power keep fractions exact. Mixing a fraction with a float gives a float, so `third * 1.0` is `0.3333333333333333`. Comparisons are exact too: `fraction(1, 2) == 0.5` is true, but `fraction(1, 3) == 1 / 3` is false, because the float `1 / 3` is not exactly one third. `/` between two whole numbers still gives a float; fractions only come from `fraction()`.
+
+The numerator is a 64-bit whole number and the denominator can be at most 4,294,967,295. A result outside that range raises an `OverflowError`. `to_json` does not accept fractions; convert them to text or multiply by `1.0` first.
+
 ## Text
 
 Text values use double quotes. Escapes: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\xHH` and `\uHHHH` (a character by its hex code, such as `"\u00e9"`). Any other escape is a compile error, so write `"\\d"` for a backslash followed by `d`.

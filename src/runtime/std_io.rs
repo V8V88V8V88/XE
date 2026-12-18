@@ -21,7 +21,7 @@ fn xe_builtin_read_line() -> XeValue {
             line.truncate(line.trim_end_matches(['\n', '\r']).len());
             XeValue::from(line)
         }
-        Err(e) => xe_runtime_error(&format!("cannot read from standard input: {}", e)),
+        Err(e) => xe_raise("IOError", &format!("cannot read from standard input: {}", e)),
     }
 }
 
@@ -29,6 +29,6 @@ fn xe_builtin_read_all() -> String {
     let mut text = String::new();
     match io::Read::read_to_string(&mut io::stdin().lock(), &mut text) {
         Ok(_) => text,
-        Err(e) => xe_runtime_error(&format!("cannot read from standard input: {}", e)),
+        Err(e) => xe_raise("IOError", &format!("cannot read from standard input: {}", e)),
     }
 }

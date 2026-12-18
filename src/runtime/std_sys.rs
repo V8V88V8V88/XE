@@ -61,7 +61,7 @@ fn xe_sys_execute(mut command: std::process::Command, label: &str, input: Option
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::inherit() });
     let mut child = command
         .spawn()
-        .unwrap_or_else(|e| xe_runtime_error(&format!("cannot run '{}': {}", label, e)));
+        .unwrap_or_else(|e| xe_raise("IOError", &format!("cannot run '{}': {}", label, e)));
     let writer = match (child.stdin.take(), input) {
         (Some(mut stdin), Some(text)) => {
             let text = text.to_string();
@@ -78,7 +78,7 @@ fn xe_sys_execute(mut command: std::process::Command, label: &str, input: Option
         let _ = writer.join();
     }
     let output =
-        output.unwrap_or_else(|e| xe_runtime_error(&format!("cannot run '{}': {}", label, e)));
+        output.unwrap_or_else(|e| xe_raise("IOError", &format!("cannot run '{}': {}", label, e)));
     xe_make_map(vec![
         (XeValue::from("code"), XeValue::from(output.status.code().unwrap_or(-1) as i64)),
         (XeValue::from("output"), XeValue::from(String::from_utf8_lossy(&output.stdout).into_owned())),
@@ -121,7 +121,7 @@ fn xe_builtin_shell(command: &str, input: Option<&str>) -> XeValue {
 fn xe_builtin_cwd() -> String {
     match std::env::current_dir() {
         Ok(path) => path.to_string_lossy().into_owned(),
-        Err(e) => xe_runtime_error(&format!("cannot get the current directory: {}", e)),
+        Err(e) => xe_raise("IOError", &format!("cannot get the current directory: {}", e)),
     }
 }
 
@@ -148,13 +148,13 @@ fn xe_builtin_clock() -> XeNum {
 fn xe_builtin_sleep(seconds: XeNum) {
     let seconds = seconds.f();
     if seconds.is_nan() || seconds < 0.0 {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "sleep time must not be negative, got {}",
             xe_format_number(seconds)
         ));
     }
     let duration = std::time::Duration::try_from_secs_f64(seconds).unwrap_or_else(|_| {
-        xe_runtime_error(&format!("sleep time is too long, got {}", xe_format_number(seconds)))
+        xe_raise("ValueError", &format!("sleep time is too long, got {}", xe_format_number(seconds)))
     });
     let _ = io::stdout().flush();
     std::thread::sleep(duration);
@@ -197,7 +197,7 @@ fn xe_sys_days_in_month(year: i64, month: i64) -> i64 {
 
 fn xe_sys_date(timestamp: f64) -> XeSysDate {
     if !timestamp.is_finite() || timestamp.abs() > XE_SYS_MAX_TIMESTAMP {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "timestamp is out of range, got {}",
             xe_format_number(timestamp)
         ));
@@ -275,9 +275,9 @@ fn xe_builtin_format_date(timestamp: XeNum, format: &str) -> String {
             Some('s') => out.push_str(&date.epoch.to_string()),
             Some('%') => out.push('%'),
             Some(other) => {
-                xe_runtime_error(&format!("unknown date format directive '%{}'", other))
+                xe_raise("ValueError", &format!("unknown date format directive '%{}'", other))
             }
-            None => xe_runtime_error("date format ends with an unfinished '%' directive"),
+            None => xe_raise("ValueError", "date format ends with an unfinished '%' directive"),
         }
     }
     out
@@ -286,7 +286,7 @@ fn xe_builtin_format_date(timestamp: XeNum, format: &str) -> String {
 fn xe_sys_date_part(value: XeNum, what: &str, low: i64, high: i64, context: &str) -> i64 {
     let whole = value.whole(what);
     if whole < low || whole > high {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "{} must be between {} and {}{}, got {}",
             what, low, high, context, value
         ));
@@ -311,7 +311,7 @@ fn xe_builtin_timestamp(
     let minute = xe_sys_date_part(minute.unwrap_or(XeNum::Int(0)), "minute", 0, 59, "");
     let second = second.unwrap_or(XeNum::Int(0));
     if !(0.0..60.0).contains(&second.f()) {
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "second must be at least 0 and less than 60, got {}",
             second
         ));

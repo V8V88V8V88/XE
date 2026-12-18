@@ -52,6 +52,8 @@ pub enum Builtin {
     AppendFile,
     FileExists,
     Error,
+    ErrorIs,
+    Rethrow,
     Items,
     Enumerate,
     Zip,
@@ -132,6 +134,9 @@ pub enum Builtin {
     Pow,
     Divmod,
     Isqrt,
+    Fraction,
+    Numerator,
+    Denominator,
     Permutations,
     Combinations,
     Product,
@@ -276,6 +281,8 @@ impl Builtin {
         Builtin::AppendFile,
         Builtin::FileExists,
         Builtin::Error,
+        Builtin::ErrorIs,
+        Builtin::Rethrow,
         Builtin::Items,
         Builtin::Enumerate,
         Builtin::Zip,
@@ -356,6 +363,9 @@ impl Builtin {
         Builtin::Pow,
         Builtin::Divmod,
         Builtin::Isqrt,
+        Builtin::Fraction,
+        Builtin::Numerator,
+        Builtin::Denominator,
         Builtin::Permutations,
         Builtin::Combinations,
         Builtin::Product,
@@ -444,6 +454,8 @@ impl Builtin {
             Builtin::AppendFile => "append_file",
             Builtin::FileExists => "file_exists",
             Builtin::Error => "error",
+            Builtin::ErrorIs => "0error_is",
+            Builtin::Rethrow => "0rethrow",
             Builtin::Items => "items",
             Builtin::Enumerate => "enumerate",
             Builtin::Zip => "zip",
@@ -524,6 +536,9 @@ impl Builtin {
             Builtin::Pow => "pow",
             Builtin::Divmod => "divmod",
             Builtin::Isqrt => "isqrt",
+            Builtin::Fraction => "fraction",
+            Builtin::Numerator => "numerator",
+            Builtin::Denominator => "denominator",
             Builtin::Permutations => "permutations",
             Builtin::Combinations => "combinations",
             Builtin::Product => "product",
@@ -636,6 +651,9 @@ impl Builtin {
             Builtin::Pow
             | Builtin::Divmod
             | Builtin::Isqrt
+            | Builtin::Fraction
+            | Builtin::Numerator
+            | Builtin::Denominator
             | Builtin::Permutations
             | Builtin::Combinations
             | Builtin::Product
@@ -700,7 +718,9 @@ impl Builtin {
             Builtin::ReadFile => sig(1, Some(1), vec![Text], Text),
             Builtin::WriteFile | Builtin::AppendFile => sig(2, Some(2), vec![Text, Text], Void),
             Builtin::FileExists => sig(1, Some(1), vec![Text], Boolean),
-            Builtin::Error => sig(1, Some(1), vec![Unknown], Void),
+            Builtin::Error => sig(1, Some(2), vec![Unknown, Unknown], Void),
+            Builtin::ErrorIs => sig(1, Some(1), vec![Unknown], Boolean),
+            Builtin::Rethrow => sig(1, Some(1), vec![Unknown], Void),
             Builtin::Items => sig(1, Some(1), vec![Unknown], List),
             Builtin::Enumerate => sig(1, Some(2), vec![Unknown, Number], List),
             Builtin::Zip => sig(1, None, vec![Unknown], List),
@@ -784,6 +804,8 @@ impl Builtin {
             Builtin::Hex | Builtin::Oct | Builtin::Bin => sig(1, Some(1), vec![Number], Text),
             Builtin::Log => sig(1, Some(2), vec![Number, Number], Number),
             Builtin::Isqrt | Builtin::Exp | Builtin::Sin | Builtin::Cos => sig(1, Some(1), vec![Number], Number),
+            Builtin::Fraction => sig(1, Some(2), vec![Unknown, Number], Number),
+            Builtin::Numerator | Builtin::Denominator => sig(1, Some(1), vec![Number], Number),
             Builtin::Setdefault => sig(3, Some(3), vec![Map, Unknown, Unknown], Unknown),
             Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
             Builtin::ToList => sig(0, Some(1), vec![Unknown], List),

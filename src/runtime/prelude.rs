@@ -28,13 +28,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // Values
 // ---------------------------------------------------------------------------
 
-/// A number: a 64-bit integer, or a 64-bit float. Literals without `.` or an exponent
+/// A number: a 64-bit integer, a 64-bit float, or an exact fraction. Literals without `.` or an exponent
 /// are integers, and integer math stays exact (an overflow is an error). Anything involving
 /// a float gives a float.
 #[derive(Clone, Copy, Debug)]
 enum XeNum {
     Int(i64),
     Float(f64),
+    Frac(i64, u32),
 }
 
 /// Integers from -2^63 up to (not including) 2^63, as floats.
@@ -46,6 +47,7 @@ impl XeNum {
         match self {
             XeNum::Int(i) => i as f64,
             XeNum::Float(f) => f,
+            XeNum::Frac(n, d) => n as f64 / d as f64,
         }
     }
 
@@ -53,6 +55,15 @@ impl XeNum {
         match self {
             XeNum::Int(i) => i != 0,
             XeNum::Float(f) => f != 0.0,
+            XeNum::Frac(..) => true,
+        }
+    }
+
+    fn exact(self) -> Option<(i128, i128)> {
+        match self {
+            XeNum::Int(i) => Some((i as i128, 1)),
+            XeNum::Frac(n, d) => Some((n as i128, d as i128)),
+            XeNum::Float(_) => None,
         }
     }
 
@@ -67,13 +78,13 @@ impl XeNum {
             XeNum::Float(f) if f.fract() == 0.0 && (XE_I64_MIN_F..XE_I64_END_F).contains(&f) => {
                 Some(f as i64)
             }
-            XeNum::Float(_) => None,
+            XeNum::Float(_) | XeNum::Frac(..) => None,
         }
     }
 
     fn whole(self, what: &str) -> i64 {
         self.as_whole().unwrap_or_else(|| {
-            xe_runtime_error(&format!("{} must be a whole number, got {}", what, self))
+            xe_raise("ValueError", &format!("{} must be a whole number, got {}", what, self))
         })
     }
 
@@ -81,7 +92,7 @@ impl XeNum {
     fn count(self, what: &str) -> usize {
         let n = self.whole(what);
         usize::try_from(n).unwrap_or_else(|_| {
-            xe_runtime_error(&format!("{} must not be negative, got {}", what, n))
+            xe_raise("ValueError", &format!("{} must not be negative, got {}", what, n))
         })
     }
 }
@@ -121,12 +132,134 @@ impl fmt::Display for XeNum {
         match self {
             XeNum::Int(i) => write!(f, "{}", i),
             XeNum::Float(n) => write!(f, "{}", xe_format_number(*n)),
+            XeNum::Frac(n, d) => write!(f, "{}/{}", n, d),
         }
     }
 }
 
+fn xe_gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+#[inline(never)]
+fn xe_frac(n: i128, d: i128, op: &str) -> XeNum {
+    if d == 0 {
+        xe_raise("ZeroDivisionError", "division by zero");
+    }
+    let g = xe_gcd_i128(n, d);
+    let (mut n, mut d) = (n / g, d / g);
+    if d < 0 {
+        n = -n;
+        d = -d;
+    }
+    match (i64::try_from(n), u32::try_from(d)) {
+        (Ok(n), Ok(1)) => XeNum::Int(n),
+        (Ok(n), Ok(d)) => XeNum::Frac(n, d),
+        _ => xe_raise(
+            "OverflowError",
+            &format!(
+                "the fraction from {op} is too large: a fraction needs a 64-bit numerator and a denominator of at most {}",
+                u32::MAX
+            ),
+        ),
+    }
+}
+
+#[inline(never)]
+fn xe_frac_op(a: XeNum, b: XeNum, op: &str) -> Option<XeNum> {
+    let ((an, ad), (bn, bd)) = (a.exact()?, b.exact()?);
+    let overflow = || -> ! { xe_overflow(op, a, b) };
+    let mul = |x: i128, y: i128| x.checked_mul(y).unwrap_or_else(|| overflow());
+    Some(match op {
+        "+" => xe_frac(mul(an, bd).checked_add(mul(bn, ad)).unwrap_or_else(|| overflow()), mul(ad, bd), op),
+        "-" => xe_frac(mul(an, bd).checked_sub(mul(bn, ad)).unwrap_or_else(|| overflow()), mul(ad, bd), op),
+        "*" => xe_frac(mul(an, bn), mul(ad, bd), op),
+        "/" => xe_frac(mul(an, bd), mul(ad, bn), op),
+        "//" => {
+            let (n, d) = (mul(an, bd), mul(ad, bn));
+            if d == 0 {
+                xe_raise("ZeroDivisionError", "division by zero");
+            }
+            xe_frac(xe_floor_div_i128(n, d), 1, op)
+        }
+        _ => unreachable!("not a fraction operator"),
+    })
+}
+
+#[inline(never)]
+fn xe_frac_arith(a: XeNum, b: XeNum, op: &str) -> XeNum {
+    xe_frac_op(a, b, op).unwrap_or_else(|| {
+        let (x, y) = (a.f(), b.f());
+        XeNum::Float(match op {
+            "+" => x + y,
+            "-" => x - y,
+            "*" => x * y,
+            "/" => x / y,
+            _ => (x / y).floor(),
+        })
+    })
+}
+
+fn xe_floor_div_i128(n: i128, d: i128) -> i128 {
+    let q = n / d;
+    if n % d != 0 && ((n < 0) != (d < 0)) { q - 1 } else { q }
+}
+
+#[inline(never)]
+fn xe_frac_cmp_float(n: i64, d: u32, f: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::*;
+    if f.is_nan() {
+        return None;
+    }
+    match (n < 0, f < 0.0) {
+        (true, false) => Some(Less),
+        (false, true) => Some(Greater),
+        (false, false) => Some(xe_frac_cmp_positive(n.unsigned_abs(), d, f)),
+        (true, true) => Some(xe_frac_cmp_positive(n.unsigned_abs(), d, -f).reverse()),
+    }
+}
+
+fn xe_frac_cmp_positive(n: u64, d: u32, f: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let (q, r) = (n / d as u64, n % d as u64);
+    let floor = f.floor();
+    if floor >= 18_446_744_073_709_551_616.0 {
+        return Less;
+    }
+    match q.cmp(&(floor as u64)) {
+        Equal => {}
+        order => return order,
+    }
+    let g = f - floor;
+    if g == 0.0 {
+        return if r == 0 { Equal } else { Greater };
+    }
+    let bits = g.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mut mantissa, mut shift) = if exponent == 0 {
+        (fraction, 1074)
+    } else {
+        (fraction | (1u64 << 52), 1075 - exponent)
+    };
+    let zeros = mantissa.trailing_zeros().min(shift as u32);
+    mantissa >>= zeros;
+    shift -= zeros as i32;
+    let r = r as u128;
+    let right = mantissa as u128 * d as u128;
+    if shift >= 128 || r.leading_zeros() < shift as u32 {
+        return if r == 0 { Less } else { Greater };
+    }
+    (r << shift).cmp(&right)
+}
+
 fn xe_overflow(op: &str, a: impl fmt::Display, b: impl fmt::Display) -> ! {
-    xe_runtime_error(&format!(
+    xe_raise("OverflowError", &format!(
         "integer overflow: {} {} {} does not fit in 64 bits; use a float, like 2.0 ** 100, for approximate math",
         a, op, b
     ))
@@ -150,7 +283,7 @@ fn xe_int_mul(a: i64, b: i64) -> i64 {
 #[inline]
 fn xe_int_neg(a: i64) -> i64 {
     a.checked_neg().unwrap_or_else(|| {
-        xe_runtime_error(&format!(
+        xe_raise("OverflowError", &format!(
             "integer overflow: -({}) does not fit in 64 bits; use a float for approximate math",
             a
         ))
@@ -159,7 +292,7 @@ fn xe_int_neg(a: i64) -> i64 {
 
 fn xe_int_shl(a: i64, n: i64) -> i64 {
     if n < 0 {
-        xe_runtime_error(&format!("negative shift count: {a} << {n}"));
+        xe_raise("ValueError", &format!("negative shift count: {a} << {n}"));
     }
     if a == 0 {
         return 0;
@@ -170,19 +303,19 @@ fn xe_int_shl(a: i64, n: i64) -> i64 {
             return shifted;
         }
     }
-    xe_runtime_error(&format!("integer overflow: {a} << {n} does not fit in 64 bits"))
+    xe_raise("OverflowError", &format!("integer overflow: {a} << {n} does not fit in 64 bits"))
 }
 
 fn xe_int_shr(a: i64, n: i64) -> i64 {
     if n < 0 {
-        xe_runtime_error(&format!("negative shift count: {a} >> {n}"));
+        xe_raise("ValueError", &format!("negative shift count: {a} >> {n}"));
     }
     a >> n.min(63)
 }
 
 fn xe_bit_operand(n: XeNum, op: &str) -> i64 {
     n.as_whole().unwrap_or_else(|| {
-        xe_runtime_error(&format!("operator '{op}' needs whole numbers, got {n}"))
+        xe_raise("TypeError", &format!("operator '{op}' needs whole numbers, got {n}"))
     })
 }
 
@@ -214,7 +347,7 @@ fn xe_num_bitnot(a: XeNum) -> i64 {
 #[inline]
 fn xe_int_floor_div(a: i64, b: i64) -> i64 {
     if b == 0 {
-        xe_runtime_error("division by zero");
+        xe_raise("ZeroDivisionError", "division by zero");
     }
     let q = a.checked_div(b).unwrap_or_else(|| xe_overflow("//", a, b));
     if a % b != 0 && ((a < 0) != (b < 0)) { q - 1 } else { q }
@@ -224,7 +357,7 @@ fn xe_int_floor_div(a: i64, b: i64) -> i64 {
 #[inline]
 fn xe_int_mod(a: i64, b: i64) -> i64 {
     if b == 0 {
-        xe_runtime_error("modulo by zero");
+        xe_raise("ZeroDivisionError", "modulo by zero");
     }
     let r = a.wrapping_rem(b);
     if r != 0 && ((r < 0) != (b < 0)) { r + b } else { r }
@@ -233,7 +366,8 @@ fn xe_int_mod(a: i64, b: i64) -> i64 {
 fn xe_num_to_int(n: XeNum) -> i64 {
     match n {
         XeNum::Int(i) => i,
-        XeNum::Float(f) => xe_runtime_error(&format!("expected a whole number, got {}", xe_format_number(f))),
+        XeNum::Float(f) => xe_raise("ValueError", &format!("expected a whole number, got {}", xe_format_number(f))),
+        XeNum::Frac(..) => xe_raise("ValueError", &format!("expected a whole number, got {n}")),
     }
 }
 
@@ -242,7 +376,10 @@ impl std::ops::Add for XeNum {
     fn add(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_add(a, b)),
-            (a, b) => XeNum::Float(a.f() + b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() + b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "+"),
         }
     }
 }
@@ -252,7 +389,10 @@ impl std::ops::Sub for XeNum {
     fn sub(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_sub(a, b)),
-            (a, b) => XeNum::Float(a.f() - b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() - b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "-"),
         }
     }
 }
@@ -262,7 +402,10 @@ impl std::ops::Mul for XeNum {
     fn mul(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mul(a, b)),
-            (a, b) => XeNum::Float(a.f() * b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() * b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "*"),
         }
     }
 }
@@ -273,6 +416,7 @@ impl std::ops::Neg for XeNum {
         match self {
             XeNum::Int(a) => XeNum::Int(xe_int_neg(a)),
             XeNum::Float(f) => XeNum::Float(-f),
+            XeNum::Frac(n, d) => XeNum::Frac(xe_int_neg(n), d),
         }
     }
 }
@@ -309,6 +453,12 @@ impl PartialOrd for XeNum {
             (XeNum::Float(a), XeNum::Float(b)) => a.partial_cmp(&b),
             (XeNum::Int(a), XeNum::Float(b)) => xe_cmp_int_float(a, b),
             (XeNum::Float(a), XeNum::Int(b)) => xe_cmp_int_float(b, a).map(|o| o.reverse()),
+            (XeNum::Frac(n, d), XeNum::Float(f)) => xe_frac_cmp_float(n, d, f),
+            (XeNum::Float(f), XeNum::Frac(n, d)) => xe_frac_cmp_float(n, d, f).map(|o| o.reverse()),
+            (a, b) => {
+                let ((an, ad), (bn, bd)) = (a.exact()?, b.exact()?);
+                Some((an * bd).cmp(&(bn * ad)))
+            }
         }
     }
 }
@@ -590,11 +740,32 @@ impl fmt::Debug for XeStr {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum XeKey {
     Int(i64),
-    Float(u64),
+    Float(XeFloatKey),
+    Frac(i64, u32),
     Text(String),
     Boolean(bool),
     List(Vec<XeKey>),
     Enum(XeEnumKey),
+}
+
+#[derive(Clone)]
+struct XeFloatKey {
+    bits: u64,
+    number: XeNum,
+}
+
+impl PartialEq for XeFloatKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits == other.bits
+    }
+}
+
+impl Eq for XeFloatKey {}
+
+impl std::hash::Hash for XeFloatKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.bits.hash(state);
+    }
 }
 
 #[derive(Clone)]
@@ -619,7 +790,7 @@ impl std::hash::Hash for XeEnumKey {
 
 impl XeKey {
     fn from_value(value: &XeValue) -> XeKey {
-        XeKey::try_from_value(value).unwrap_or_else(|problem| xe_runtime_error(&problem))
+        XeKey::try_from_value(value).unwrap_or_else(|problem| xe_raise("TypeError", &problem))
     }
 
     fn try_from_value(value: &XeValue) -> Result<XeKey, String> {
@@ -633,7 +804,13 @@ impl XeKey {
                 (None, XeNum::Float(f)) if f.is_nan() => {
                     Err("NaN cannot be used as a map key or set item".to_string())
                 }
-                (None, _) => Ok(XeKey::Float(n.f().to_bits())),
+                (None, XeNum::Frac(a, b)) if xe_frac_cmp_float(*a, *b, n.f()) != Some(std::cmp::Ordering::Equal) => {
+                    Ok(XeKey::Frac(*a, *b))
+                }
+                (None, _) => Ok(XeKey::Float(XeFloatKey {
+                    bits: n.f().to_bits(),
+                    number: *n,
+                })),
             },
             XeValue::Text(s) => Ok(XeKey::Text(s.as_str().to_string())),
             XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
@@ -674,7 +851,8 @@ impl XeKey {
     fn to_value(&self) -> XeValue {
         match self {
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
-            XeKey::Float(bits) => XeValue::Number(XeNum::Float(f64::from_bits(*bits))),
+            XeKey::Float(key) => XeValue::Number(key.number),
+            XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
             XeKey::Text(s) => XeValue::from(s.as_str()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
@@ -916,7 +1094,7 @@ impl<V> XeMap<V> {
         }
         let size = ((self.live + 1) * 2).next_power_of_two().max(8);
         if size >= XE_SLOT_DELETED as usize {
-            xe_runtime_error("a map or set cannot hold this many items");
+            xe_raise("OverflowError", "a map or set cannot hold this many items");
         }
         self.slots = vec![XE_SLOT_EMPTY; size];
         self.deleted = 0;
@@ -1061,7 +1239,7 @@ impl XeValue {
         match self {
             XeValue::Number(n) => *n,
             XeValue::Boolean(b) => XeNum::Int(*b as i64),
-            other => xe_runtime_error(&format!("expected a number, got {}", other.type_name())),
+            other => xe_raise("TypeError", &format!("expected a number, got {}", other.type_name())),
         }
     }
 
@@ -1076,21 +1254,21 @@ impl XeValue {
     fn as_bool(&self) -> bool {
         match self {
             XeValue::Boolean(b) => *b,
-            other => xe_runtime_error(&format!("expected a boolean, got {}", other.type_name())),
+            other => xe_raise("TypeError", &format!("expected a boolean, got {}", other.type_name())),
         }
     }
 
     fn as_string(&self) -> XeStr {
         match self {
             XeValue::Text(s) => s.clone(),
-            other => xe_runtime_error(&format!("expected text, got {}", other.type_name())),
+            other => xe_raise("TypeError", &format!("expected text, got {}", other.type_name())),
         }
     }
 
     fn list(&self, context: &str) -> Rc<RefCell<XeItems>> {
         match self {
             XeValue::List(items) => items.clone(),
-            other => xe_runtime_error(&format!(
+            other => xe_raise("TypeError", &format!(
                 "{} expected a list, got {}",
                 context,
                 other.type_name()
@@ -1252,7 +1430,7 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
                     Some(max) => format!("{} to {}", function.min_args, max),
                     None => format!("at least {}", function.min_args),
                 };
-                xe_runtime_error(&format!(
+                xe_raise("TypeError", &format!(
                     "function '{}' expects {}, got {}",
                     function.name,
                     xe_argument_count(&expected),
@@ -1261,7 +1439,7 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
             }
             (function.call)(args)
         }
-        other => xe_runtime_error(&format!("a {} value is not a function", other.type_name())),
+        other => xe_raise("TypeError", &format!("a {} value is not a function", other.type_name())),
     }
 }
 
@@ -1276,13 +1454,13 @@ fn xe_argument_count(expected: &str) -> String {
 fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeValue)>) -> XeValue {
     let function = match callee {
         XeValue::Function(function) => function,
-        other => xe_runtime_error(&format!("a {} value is not a function", other.type_name())),
+        other => xe_raise("TypeError", &format!("a {} value is not a function", other.type_name())),
     };
     if function.variadic {
         let fixed = function.params.len() - 1;
         let rest = function.params[fixed];
         if keywords.iter().any(|(name, _)| *name == rest) {
-            xe_runtime_error(&format!(
+            xe_raise("TypeError", &format!(
                 "'{}' collects the extra arguments of '{}' and cannot be given by keyword",
                 rest, function.name
             ));
@@ -1293,14 +1471,14 @@ fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeV
         }
     }
     if function.params.is_empty() {
-        xe_runtime_error(&format!(
+        xe_raise("TypeError", &format!(
             "function '{}' does not accept keyword arguments",
             function.name
         ));
     }
     let total = function.params.len();
     if args.len() > total {
-        xe_runtime_error(&format!(
+        xe_raise("TypeError", &format!(
             "function '{}' expects {}, got {}",
             function.name,
             xe_argument_count(&format!("at most {total}")),
@@ -1311,11 +1489,11 @@ fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeV
     slots.resize(total, None);
     for (name, value) in keywords {
         match function.params.iter().position(|param| *param == name) {
-            None => xe_runtime_error(&format!(
+            None => xe_raise("TypeError", &format!(
                 "function '{}' has no parameter named '{}'",
                 function.name, name
             )),
-            Some(index) if slots[index].is_some() => xe_runtime_error(&format!(
+            Some(index) if slots[index].is_some() => xe_raise("TypeError", &format!(
                 "argument '{}' of '{}' is given more than once",
                 name, function.name
             )),
@@ -1328,7 +1506,7 @@ fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeV
         .map(|(index, slot)| match slot {
             Some(value) => value,
             None if index >= function.min_args => (function.defaults[index - function.min_args])(),
-            None => xe_runtime_error(&format!(
+            None => xe_raise("TypeError", &format!(
                 "missing argument '{}' in call to '{}'",
                 function.params[index], function.name
             )),
@@ -1381,11 +1559,11 @@ fn xe_call_method(
 fn xe_unpack(value: XeValue, count: usize) -> Vec<XeValue> {
     let items = match &value {
         XeValue::List(_) | XeValue::Text(_) | XeValue::Map(_) | XeValue::Set(_) => xe_iter(&value),
-        other => xe_runtime_error(&format!("cannot unpack a {} value", other.type_name())),
+        other => xe_raise("TypeError", &format!("cannot unpack a {} value", other.type_name())),
     };
     if items.len() != count {
         let problem = if items.len() > count { "too many" } else { "not enough" };
-        xe_runtime_error(&format!(
+        xe_raise("ValueError", &format!(
             "{} values to unpack (expected {}, got {})",
             problem,
             count,
@@ -1509,15 +1687,44 @@ impl fmt::Display for XeValue {
 // ---------------------------------------------------------------------------
 
 /// The payload of an XE runtime error; `try`/`catch` catches it.
-struct XeRuntimeError(String);
+struct XeRuntimeError {
+    kind: String,
+    message: String,
+}
+
+thread_local! {
+    static XE_CAUGHT: RefCell<(String, usize)> = RefCell::new((String::from("Error"), 0));
+}
+
+fn xe_raise(kind: &str, message: &str) -> ! {
+    std::panic::panic_any(XeRuntimeError {
+        kind: kind.to_string(),
+        message: message.to_string(),
+    })
+}
 
 fn xe_runtime_error(message: &str) -> ! {
-    std::panic::panic_any(XeRuntimeError(message.to_string()))
+    xe_raise("Error", message)
+}
+
+fn xe_error_is(kind: &XeValue) -> bool {
+    let kind = kind.to_string();
+    kind == "Error" || XE_CAUGHT.with(|caught| caught.borrow().0 == kind)
+}
+
+fn xe_rethrow(message: &XeValue) {
+    let (kind, location) = XE_CAUGHT.with(|caught| caught.borrow().clone());
+    xe_loc(location);
+    xe_raise(&kind, &message.to_string())
 }
 
 fn xe_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    let kind = payload
+        .downcast_ref::<XeRuntimeError>()
+        .map_or_else(|| String::from("Error"), |error| error.kind.clone());
+    XE_CAUGHT.with(|caught| *caught.borrow_mut() = (kind, xe_current_location()));
     if let Some(error) = payload.downcast_ref::<XeRuntimeError>() {
-        error.0.clone()
+        error.message.clone()
     } else if let Some(message) = payload.downcast_ref::<&str>() {
         format!("internal error: {}", message)
     } else if let Some(message) = payload.downcast_ref::<String>() {
@@ -1579,14 +1786,14 @@ type XeGlobal<T> = std::thread::LocalKey<RefCell<Option<T>>>;
 fn xe_gget<T: Clone + 'static>(key: &'static XeGlobal<T>, name: &str) -> T {
     key.with(|cell| match &*cell.borrow() {
         Some(value) => value.clone(),
-        None => xe_runtime_error(&format!("variable '{}' was used before it was assigned", name)),
+        None => xe_raise("NameError", &format!("variable '{}' was used before it was assigned", name)),
     })
 }
 
 fn xe_gref<T: 'static, R>(key: &'static XeGlobal<T>, name: &str, body: impl FnOnce(&T) -> R) -> R {
     key.with(|cell| match &*cell.borrow() {
         Some(value) => body(value),
-        None => xe_runtime_error(&format!("variable '{}' was used before it was assigned", name)),
+        None => xe_raise("NameError", &format!("variable '{}' was used before it was assigned", name)),
     })
 }
 
@@ -1615,7 +1822,7 @@ fn xe_cell_of<T>(value: T) -> XeCell<T> {
 fn xe_cget<T: Clone>(cell: &XeCell<T>, name: &str) -> T {
     match &*cell.borrow() {
         Some(value) => value.clone(),
-        None => xe_runtime_error(&format!("variable '{}' was used before it was assigned", name)),
+        None => xe_raise("NameError", &format!("variable '{}' was used before it was assigned", name)),
     }
 }
 
@@ -1629,7 +1836,7 @@ fn xe_cset<T>(cell: &XeCell<T>, value: T) {
 
 fn xe_div(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
-        xe_runtime_error("division by zero");
+        xe_raise("ZeroDivisionError", "division by zero");
     }
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => match a.checked_rem(b) {
@@ -1637,27 +1844,38 @@ fn xe_div(left: XeNum, right: XeNum) -> XeNum {
             Some(_) => XeNum::Float(a as f64 / b as f64),
             None => xe_overflow("/", a, b),
         },
-        (a, b) => XeNum::Float(a.f() / b.f()),
+        (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+            XeNum::Float(a.f() / b.f())
+        }
+        (a, b) => xe_frac_arith(a, b, "/"),
     }
 }
 
 fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
-        xe_runtime_error("division by zero");
+        xe_raise("ZeroDivisionError", "division by zero");
     }
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_floor_div(a, b)),
-        (a, b) => XeNum::Float((a.f() / b.f()).floor()),
+        (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+            XeNum::Float((a.f() / b.f()).floor())
+        }
+        (a, b) => xe_frac_arith(a, b, "//"),
     }
 }
 
 /// Modulo with the sign of the divisor, so `a == (a // b) * b + a % b`.
 fn xe_mod(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
-        xe_runtime_error("modulo by zero");
+        xe_raise("ZeroDivisionError", "modulo by zero");
     }
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mod(a, b)),
+        (a @ XeNum::Frac(..), b @ (XeNum::Int(_) | XeNum::Frac(..)))
+        | (a @ XeNum::Int(_), b @ XeNum::Frac(..)) => {
+            let whole = xe_floor_div(a, b);
+            a - b * whole
+        }
         (a, b) => {
             let (a, b) = (a.f(), b.f());
             let remainder = a % b;
@@ -1680,6 +1898,19 @@ fn xe_pow(left: XeNum, right: XeNum) -> XeNum {
             };
             XeNum::Int(result.unwrap_or_else(|| xe_overflow("**", a, b)))
         }
+        (XeNum::Frac(n, d), XeNum::Int(e)) => {
+            let power = |x: i64| {
+                u32::try_from(e.unsigned_abs())
+                    .ok()
+                    .and_then(|e| (x as i128).checked_pow(e))
+                    .unwrap_or_else(|| xe_overflow("**", left, right))
+            };
+            if e >= 0 {
+                xe_frac(power(n), power(d.into()), "**")
+            } else {
+                xe_frac(power(d.into()), power(n), "**")
+            }
+        }
         (a, b) => XeNum::Float(a.f().powf(b.f())),
     }
 }
@@ -1690,7 +1921,7 @@ fn xe_concat(mut left: XeStr, right: &str) -> XeStr {
 }
 
 fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
-    xe_runtime_error(&format!(
+    xe_raise("TypeError", &format!(
         "operator '{}' is not defined for {} and {}",
         op,
         left.type_name(),
@@ -1717,7 +1948,7 @@ fn xe_add(left: XeValue, right: XeValue) -> XeValue {
 
 fn xe_repeat_len(len: usize, times: usize) -> usize {
     len.checked_mul(times)
-        .unwrap_or_else(|| xe_runtime_error(&format!("cannot repeat {len} items {times} times: too large")))
+        .unwrap_or_else(|| xe_raise("OverflowError", &format!("cannot repeat {len} items {times} times: too large")))
 }
 
 fn xe_repeat_list(items: &Rc<RefCell<XeItems>>, times: XeNum) -> XeValue {
@@ -1725,7 +1956,7 @@ fn xe_repeat_list(items: &Rc<RefCell<XeItems>>, times: XeNum) -> XeValue {
     let items = items.borrow();
     let mut repeated = Vec::new();
     if repeated.try_reserve_exact(xe_repeat_len(items.len(), times)).is_err() {
-        xe_runtime_error("out of memory while repeating a list");
+        xe_raise("OverflowError", "out of memory while repeating a list");
     }
     for _ in 0..times {
         repeated.extend(items.iter().cloned());
@@ -1737,7 +1968,7 @@ fn xe_repeat_text(text: &str, times: XeNum) -> String {
     let times = times.count("repeat count");
     let mut repeated = String::new();
     if repeated.try_reserve_exact(xe_repeat_len(text.len(), times)).is_err() {
-        xe_runtime_error("out of memory while repeating text");
+        xe_raise("OverflowError", "out of memory while repeating text");
     }
     for _ in 0..times {
         repeated.push_str(text);
@@ -1938,7 +2169,7 @@ fn xe_position(len: usize, index: XeNum, what: &str) -> usize {
     let raw = xe_whole_number(index, &format!("{} index", what));
     let position = if raw < 0 { raw + len as i64 } else { raw };
     if position < 0 || position >= len as i64 {
-        xe_runtime_error(&format!(
+        xe_raise("IndexError", &format!(
             "{} index {} out of bounds (length {})",
             what, raw, len
         ));
@@ -1949,7 +2180,7 @@ fn xe_position(len: usize, index: XeNum, what: &str) -> usize {
 fn xe_index_number(index: &XeValue, what: &str) -> XeNum {
     match index {
         XeValue::Number(n) => *n,
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "{} index must be a number, got {}",
             what,
             other.type_name()
@@ -1970,16 +2201,16 @@ fn xe_index(object: &XeValue, index: &XeValue) -> XeValue {
             map.borrow()
                 .get(&key)
                 .cloned()
-                .unwrap_or_else(|| xe_runtime_error(&format!("key {} not found in map", key)))
+                .unwrap_or_else(|| xe_raise("KeyError", &format!("key {} not found in map", key)))
         }
         XeValue::Struct(object) => {
             let field = index.to_string();
             let object = object.borrow();
             object.get(&field).cloned().unwrap_or_else(|| {
-                xe_runtime_error(&format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
             })
         }
-        other => xe_runtime_error(&format!("cannot index into a {} value", other.type_name())),
+        other => xe_raise("TypeError", &format!("cannot index into a {} value", other.type_name())),
     }
 }
 
@@ -2007,9 +2238,9 @@ fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
         XeValue::Map(map) => map.borrow_mut().insert(XeKey::from_value(&index), value),
         XeValue::Struct(_) => xe_set_field(object, &index.to_string(), value),
         XeValue::Text(_) => {
-            xe_runtime_error("text cannot be changed in place; build a new text instead")
+            xe_raise("TypeError", "text cannot be changed in place; build a new text instead")
         }
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "cannot assign to an element of a {} value",
             other.type_name()
         )),
@@ -2022,17 +2253,17 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
             let object = object.borrow();
             object.get(field).cloned().unwrap_or_else(|| {
                 if object.is_enum {
-                    xe_runtime_error(&format!("{} has no field '{}'", object.name, field))
+                    xe_raise("AttributeError", &format!("{} has no field '{}'", object.name, field))
                 }
-                xe_runtime_error(&format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
             })
         }
         XeValue::Map(map) => map
             .borrow()
             .get(&XeKey::Text(field.to_string()))
             .cloned()
-            .unwrap_or_else(|| xe_runtime_error(&format!("map has no key \"{}\"", field))),
-        other => xe_runtime_error(&format!(
+            .unwrap_or_else(|| xe_raise("KeyError", &format!("map has no key \"{}\"", field))),
+        other => xe_raise("AttributeError", &format!(
             "cannot access field '{}' on a {} value",
             field,
             other.type_name()
@@ -2043,7 +2274,7 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
 fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
     match object {
         XeValue::Struct(object) if object.borrow().is_enum => {
-            xe_runtime_error(&format!(
+            xe_raise("TypeError", &format!(
                 "cannot set field '{}' of {}: enum values cannot be changed",
                 field,
                 object.borrow().name
@@ -2054,11 +2285,11 @@ fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
             let name = object.name.clone();
             match object.get_mut(field) {
                 Some(slot) => *slot = value,
-                None => xe_runtime_error(&format!("struct '{}' has no field '{}'", name, field)),
+                None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
             }
         }
         XeValue::Map(map) => map.borrow_mut().insert(XeKey::Text(field.to_string()), value),
-        other => xe_runtime_error(&format!(
+        other => xe_raise("AttributeError", &format!(
             "cannot set field '{}' on a {} value",
             field,
             other.type_name()
@@ -2081,7 +2312,7 @@ fn xe_slice_range(len: usize, start: Option<XeNum>, end: Option<XeNum>) -> (usiz
 fn xe_slice_positions(len: usize, start: Option<XeNum>, end: Option<XeNum>, step: Option<XeNum>) -> Vec<usize> {
     let step = step.map_or(1, |step| xe_whole_number(step, "slice step"));
     if step == 0 {
-        xe_runtime_error("slice step cannot be zero");
+        xe_raise("ValueError", "slice step cannot be zero");
     }
     let len = len as i64;
     let (low, high) = if step > 0 { (0, len) } else { (-1, len - 1) };
@@ -2123,7 +2354,7 @@ fn xe_slice_step(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>, ste
             }
             XeValue::from(result)
         }
-        other => xe_runtime_error(&format!("cannot slice a {} value", other.type_name())),
+        other => xe_raise("TypeError", &format!("cannot slice a {} value", other.type_name())),
     }
 }
 
@@ -2135,7 +2366,7 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
             xe_list_of(items.range(start..end).cloned().collect())
         }
         XeValue::Text(text) => XeValue::Text(xe_text_slice(text, start, end)),
-        other => xe_runtime_error(&format!("cannot slice a {} value", other.type_name())),
+        other => xe_raise("TypeError", &format!("cannot slice a {} value", other.type_name())),
     }
 }
 
@@ -2197,7 +2428,42 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
             .iter()
             .map(|(name, _)| XeValue::from(name.clone()))
             .collect(),
-        other => xe_runtime_error(&format!("cannot loop over a {} value", other.type_name())),
+        other => xe_raise("TypeError", &format!("cannot loop over a {} value", other.type_name())),
+    }
+}
+
+enum XeLoop {
+    List { items: Rc<RefCell<XeItems>>, next: usize },
+    Text { text: XeStr, offset: usize },
+    Snapshot(std::vec::IntoIter<XeValue>),
+}
+
+impl Iterator for XeLoop {
+    type Item = XeValue;
+
+    #[inline]
+    fn next(&mut self) -> Option<XeValue> {
+        match self {
+            XeLoop::List { items, next } => {
+                let item = items.borrow().get(*next).cloned();
+                *next += 1;
+                item
+            }
+            XeLoop::Text { text, offset } => {
+                let c = text.as_str()[*offset..].chars().next()?;
+                *offset += c.len_utf8();
+                Some(XeValue::from(c.to_string()))
+            }
+            XeLoop::Snapshot(items) => items.next(),
+        }
+    }
+}
+
+fn xe_loop(value: &XeValue) -> XeLoop {
+    match value {
+        XeValue::List(items) => XeLoop::List { items: items.clone(), next: 0 },
+        XeValue::Text(text) => XeLoop::Text { text: text.clone(), offset: 0 },
+        other => XeLoop::Snapshot(xe_iter(other).into_iter()),
     }
 }
 
@@ -2239,14 +2505,14 @@ impl Iterator for XeRange {
 
 fn xe_range(start: XeNum, stop: XeNum, step: XeNum) -> XeRange {
     if step.is_zero() {
-        xe_runtime_error("range() step cannot be zero");
+        xe_raise("ValueError", "range() step cannot be zero");
     }
     if let (XeNum::Int(start), XeNum::Int(stop), XeNum::Int(step)) = (start, stop, step) {
         return XeRange::Int { next: start, stop, step, done: false };
     }
     let (start, stop, step) = (start.f(), stop.f(), step.f());
     if !start.is_finite() || !stop.is_finite() || !step.is_finite() {
-        xe_runtime_error("range() arguments must be finite numbers");
+        xe_raise("ValueError", "range() arguments must be finite numbers");
     }
     XeRange::Float { next: start, stop, step }
 }
@@ -2254,7 +2520,7 @@ fn xe_range(start: XeNum, stop: XeNum, step: XeNum) -> XeRange {
 fn xe_repeat_count(count: XeNum) -> u64 {
     match count.as_whole() {
         Some(n) if n >= 0 => n as u64,
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("ValueError", &format!(
             "repeat count must be a non-negative whole number, got {}",
             count
         )),
@@ -2287,7 +2553,7 @@ fn xe_builtin_length(value: &XeValue) -> XeNum {
         XeValue::Map(map) => XeNum::from(map.borrow().len()),
         XeValue::Set(set) => XeNum::from(set.borrow().len()),
         XeValue::Struct(object) => XeNum::from(object.borrow().fields.len()),
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "length() expected text, list, map, or struct, got {}",
             other.type_name()
         )),
@@ -2305,14 +2571,14 @@ fn xe_builtin_convert(value: &XeValue, target: &str) -> XeValue {
             XeValue::Text(s) => match (s.trim().parse::<i64>(), s.trim().parse::<f64>()) {
                 (Ok(i), _) => XeValue::from(i),
                 (_, Ok(f)) => XeValue::from(f),
-                _ => xe_runtime_error(&format!("cannot convert text '{}' to number", s)),
+                _ => xe_raise("ValueError", &format!("cannot convert text '{}' to number", s)),
             },
             XeValue::Boolean(b) => XeValue::from(*b as i64),
-            other => xe_runtime_error(&format!("cannot convert {} to number", other.type_name())),
+            other => xe_raise("TypeError", &format!("cannot convert {} to number", other.type_name())),
         },
         "text" => XeValue::from(value.to_string()),
         "boolean" => XeValue::Boolean(xe_truthy(value)),
-        _ => xe_runtime_error(&format!("unsupported convert() target '{}'", target)),
+        _ => xe_raise("ValueError", &format!("unsupported convert() target '{}'", target)),
     }
 }
 
@@ -2325,7 +2591,7 @@ fn xe_builtin_pop(list: &XeValue, index: Option<XeNum>) -> XeValue {
     let items = list.list("pop()");
     let mut items = items.borrow_mut();
     if items.is_empty() {
-        xe_runtime_error("pop() called on an empty list");
+        xe_raise("IndexError", "pop() called on an empty list");
     }
     let position = match index {
         Some(index) => xe_position(items.len(), index, "list"),
@@ -2349,12 +2615,12 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
             let key = XeKey::from_value(key);
             map.borrow_mut()
                 .remove(&key)
-                .unwrap_or_else(|| xe_runtime_error(&format!("key {} not found in map", key)))
+                .unwrap_or_else(|| xe_raise("KeyError", &format!("key {} not found in map", key)))
         }
         XeValue::Set(set) => {
             let item = XeKey::from_value(key);
             if set.borrow_mut().remove(&item).is_none() {
-                xe_runtime_error(&format!("remove(): {} is not in the set", item));
+                xe_raise("KeyError", &format!("remove(): {} is not in the set", item));
             }
             key.clone()
         }
@@ -2362,17 +2628,17 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
             let mut items = items.borrow_mut();
             match items.iter().position(|item| xe_eq(item, key)) {
                 Some(position) => items.remove(position).unwrap_or(XeValue::None),
-                None => xe_runtime_error(&format!("remove(): {} is not in the list", key)),
+                None => xe_raise("ValueError", &format!("remove(): {} is not in the list", key)),
             }
         }
-        other => xe_runtime_error(&format!("remove() expected a map, set or list, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("remove() expected a map, set or list, got {}", other.type_name())),
     }
 }
 
 fn xe_builtin_keys(value: &XeValue) -> XeValue {
     match value {
         XeValue::Map(_) | XeValue::Struct(_) => xe_list(xe_iter(value)),
-        other => xe_runtime_error(&format!("keys() expected a map or struct, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("keys() expected a map or struct, got {}", other.type_name())),
     }
 }
 
@@ -2382,7 +2648,7 @@ fn xe_builtin_values(value: &XeValue) -> XeValue {
         XeValue::Struct(object) => {
             xe_list(object.borrow().fields.iter().map(|(_, v)| v.clone()).collect())
         }
-        other => xe_runtime_error(&format!("values() expected a map or struct, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("values() expected a map or struct, got {}", other.type_name())),
     }
 }
 
@@ -2402,7 +2668,7 @@ fn xe_builtin_contains(container: &XeValue, item: &XeValue) -> bool {
         XeValue::Text(s) => s.contains(&item.to_string()),
         XeValue::Map(_) | XeValue::Struct(_) => xe_builtin_has_key(container, item),
         XeValue::Set(set) => XeKey::try_from_value(item).is_ok_and(|item| set.borrow().get(&item).is_some()),
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "contains() expected a list, text, map, set or struct, got {}",
             other.type_name()
         )),
@@ -2412,7 +2678,7 @@ fn xe_builtin_contains(container: &XeValue, item: &XeValue) -> bool {
 fn xe_builtin_split(text: &str, separator: Option<&str>) -> XeValue {
     let parts: Vec<XeValue> = match separator {
         None => text.split_whitespace().map(XeValue::from).collect(),
-        Some("") => xe_runtime_error("split() separator cannot be empty"),
+        Some("") => xe_raise("ValueError", "split() separator cannot be empty"),
         Some(separator) => text.split(separator).map(XeValue::from).collect(),
     };
     xe_list(parts)
@@ -2445,7 +2711,7 @@ fn xe_builtin_trim(text: &str) -> String {
 
 fn xe_builtin_replace(text: &str, old: &str, new: &str) -> String {
     if old.is_empty() {
-        xe_runtime_error("replace() cannot replace empty text");
+        xe_raise("ValueError", "replace() cannot replace empty text");
     }
     text.replace(old, new)
 }
@@ -2469,9 +2735,15 @@ fn xe_builtin_find(text: &str, needle: &str) -> XeNum {
 fn xe_builtin_abs(n: XeNum) -> XeNum {
     match n {
         XeNum::Int(i) => XeNum::Int(i.checked_abs().unwrap_or_else(|| {
-            xe_runtime_error(&format!("integer overflow: abs({}) does not fit in 64 bits", i))
+            xe_raise("OverflowError", &format!("integer overflow: abs({}) does not fit in 64 bits", i))
         })),
         XeNum::Float(f) => XeNum::Float(f.abs()),
+        XeNum::Frac(n, d) => XeNum::Frac(
+            n.checked_abs().unwrap_or_else(|| {
+                xe_raise("OverflowError", &format!("integer overflow: abs({n}/{d}) does not fit in 64 bits"))
+            }),
+            d,
+        ),
     }
 }
 
@@ -2487,6 +2759,7 @@ fn xe_builtin_floor(n: XeNum) -> XeNum {
     match n {
         XeNum::Int(_) => n,
         XeNum::Float(f) => xe_whole_float(f.floor()),
+        XeNum::Frac(a, b) => XeNum::Int(xe_floor_div_i128(a as i128, b as i128) as i64),
     }
 }
 
@@ -2494,14 +2767,20 @@ fn xe_builtin_ceil(n: XeNum) -> XeNum {
     match n {
         XeNum::Int(_) => n,
         XeNum::Float(f) => xe_whole_float(f.ceil()),
+        XeNum::Frac(a, b) => XeNum::Int(-xe_floor_div_i128(-(a as i128), b as i128) as i64),
     }
 }
 
 fn xe_builtin_sqrt(n: XeNum) -> XeNum {
     if n.f() < 0.0 {
-        xe_runtime_error(&format!("sqrt() of a negative number ({})", n));
+        xe_raise("ValueError", &format!("sqrt() of a negative number ({})", n));
     }
     XeNum::Float(n.f().sqrt())
+}
+
+fn xe_round_half_away(n: i128, d: i128) -> i128 {
+    let rounded = (2 * n.abs() + d) / (2 * d);
+    if n < 0 { -rounded } else { rounded }
 }
 
 /// Rounds half away from zero, optionally to a number of decimal places.
@@ -2509,10 +2788,19 @@ fn xe_builtin_round(n: XeNum, digits: Option<XeNum>) -> XeNum {
     match (n, digits) {
         (XeNum::Int(_), None) => n,
         (XeNum::Float(f), None) => xe_whole_float(f.round()),
+        (XeNum::Frac(a, b), None) => xe_frac(xe_round_half_away(a as i128, b as i128), 1, "round()"),
         (_, Some(digits)) => {
             let digits = xe_whole_number(digits, "round() digits");
             if let (XeNum::Int(_), true) = (n, digits >= 0) {
                 return n;
+            }
+            if let (XeNum::Frac(a, b), -18..=18) = (n, digits) {
+                let scale = 10i128.pow(digits.unsigned_abs() as u32);
+                return if digits >= 0 {
+                    xe_frac(xe_round_half_away(a as i128 * scale, b as i128), scale, "round()")
+                } else {
+                    xe_frac(xe_round_half_away(a as i128, b as i128 * scale) * scale, 1, "round()")
+                };
             }
             let factor = 10f64.powi(digits.clamp(-400, 400) as i32);
             XeNum::Float((n.f() * factor).round() / factor)
@@ -2527,7 +2815,7 @@ fn xe_extremum_items(args: Vec<XeValue>, name: &str) -> Vec<XeValue> {
         _ => args,
     };
     if items.is_empty() {
-        xe_runtime_error(&format!("{}() of an empty list", name));
+        xe_raise("ValueError", &format!("{}() of an empty list", name));
     }
     items
 }
@@ -2583,7 +2871,7 @@ fn xe_builtin_get(target: &XeValue, key: &XeValue, default: Option<&XeValue>) ->
             .get(&XeKey::from_value(key))
             .cloned()
             .unwrap_or_else(|| default.cloned().unwrap_or(XeValue::None)),
-        other => xe_runtime_error(&format!("get() expected a map, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("get() expected a map, got {}", other.type_name())),
     }
 }
 
@@ -2597,7 +2885,7 @@ fn xe_builtin_setdefault(target: &XeValue, key: &XeValue, default: &XeValue) -> 
             map.borrow_mut().insert(key, default.clone());
             default.clone()
         }
-        other => xe_runtime_error(&format!("setdefault() expected a map, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("setdefault() expected a map, got {}", other.type_name())),
     }
 }
 
@@ -2624,7 +2912,7 @@ fn xe_int_args(args: Vec<XeValue>, name: &str) -> Vec<i64> {
         .iter()
         .map(|item| match item {
             XeValue::Number(n) => n.whole(&format!("{name}() argument")),
-            other => xe_runtime_error(&format!("{name}() expected numbers, got {}", other.type_name())),
+            other => xe_raise("TypeError", &format!("{name}() expected numbers, got {}", other.type_name())),
         })
         .collect()
 }
@@ -2641,7 +2929,7 @@ fn xe_builtin_gcd(args: Vec<XeValue>) -> XeNum {
     let ints = xe_int_args(args, "gcd");
     let result = ints.iter().fold(0, |g, n| xe_gcd(g, n.unsigned_abs()));
     XeNum::Int(i64::try_from(result).unwrap_or_else(|_| {
-        xe_runtime_error(&format!("gcd() result {result} is too large for a 64-bit integer"))
+        xe_raise("OverflowError", &format!("gcd() result {result} is too large for a 64-bit integer"))
     }))
 }
 
@@ -2656,7 +2944,7 @@ fn xe_builtin_lcm(args: Vec<XeValue>) -> XeNum {
         result = i64::try_from(n.unsigned_abs() / g)
             .ok()
             .and_then(|step| result.checked_mul(step))
-            .unwrap_or_else(|| xe_runtime_error("lcm() result is too large for a 64-bit integer"));
+            .unwrap_or_else(|| xe_raise("OverflowError", "lcm() result is too large for a 64-bit integer"));
     }
     XeNum::Int(result)
 }
@@ -2665,12 +2953,12 @@ fn xe_builtin_sum(items: &XeValue) -> XeNum {
     let add = |total: XeNum, item: &XeValue| match item {
         XeValue::Number(n) => total + *n,
         XeValue::Boolean(b) => total + XeNum::Int(*b as i64),
-        other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("sum() expected numbers, got {}", other.type_name())),
     };
     match items {
         XeValue::List(list) => list.borrow().iter().fold(XeNum::Int(0), add),
         XeValue::Set(_) => xe_iter(items).iter().fold(XeNum::Int(0), add),
-        other => xe_runtime_error(&format!("sum() expected a list or a set, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("sum() expected a list or a set, got {}", other.type_name())),
     }
 }
 
@@ -2715,9 +3003,9 @@ fn xe_builtin_index_of(container: &XeValue, item: &XeValue) -> XeNum {
         },
         XeValue::Text(text) => match item {
             XeValue::Text(needle) => xe_builtin_find(text, needle),
-            other => xe_runtime_error(&format!("index_of() on text expected text to look for, got {}", other.type_name())),
+            other => xe_raise("TypeError", &format!("index_of() on text expected text to look for, got {}", other.type_name())),
         },
-        other => xe_runtime_error(&format!("index_of() expected a list or text, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("index_of() expected a list or text, got {}", other.type_name())),
     }
 }
 
@@ -2732,7 +3020,7 @@ fn xe_builtin_sorted_by(items: &XeValue, key: &XeValue) -> XeValue {
 fn xe_heap_less(a: &XeValue, b: &XeValue, name: &str) -> bool {
     match xe_sort_order(a, b) {
         Ok(order) => order == std::cmp::Ordering::Less,
-        Err((x, y)) => xe_runtime_error(&format!("{name}() cannot compare {x} and {y}")),
+        Err((x, y)) => xe_raise("TypeError", &format!("{name}() cannot compare {x} and {y}")),
     }
 }
 
@@ -2755,7 +3043,7 @@ fn xe_builtin_heap_pop(heap: &XeValue) -> XeValue {
     let items = heap.list("heap_pop()");
     let mut items = items.borrow_mut();
     let Some(last) = items.pop_back() else {
-        xe_runtime_error("heap_pop() called on an empty list");
+        xe_raise("IndexError", "heap_pop() called on an empty list");
     };
     if items.is_empty() {
         return last;
@@ -2795,7 +3083,7 @@ fn xe_sort_cmp(
 
 fn xe_sort_check(failed: Option<(&'static str, &'static str)>) {
     if let Some((a, b)) = failed {
-        xe_runtime_error(&format!("sort() cannot compare {} and {}", a, b));
+        xe_raise("TypeError", &format!("sort() cannot compare {} and {}", a, b));
     }
 }
 
@@ -2857,7 +3145,7 @@ fn xe_set_items(value: &XeValue, context: &str) -> Vec<XeKey> {
         XeValue::Set(set) => set.borrow().iter().map(|(key, _)| key.clone()).collect(),
         XeValue::Map(map) => map.borrow().iter().map(|(key, _)| key.clone()).collect(),
         XeValue::List(_) | XeValue::Text(_) => xe_iter(value).iter().map(XeKey::from_value).collect(),
-        other => xe_runtime_error(&format!(
+        other => xe_raise("TypeError", &format!(
             "{} expected a list, text, set or map, got {}",
             context,
             other.type_name()
@@ -2877,7 +3165,7 @@ fn xe_builtin_set(items: Option<&XeValue>) -> XeValue {
 fn xe_builtin_add(set: &XeValue, item: &XeValue) -> bool {
     let XeValue::Set(set) = set else {
         let hint = if matches!(set, XeValue::List(_)) { "; use append() for lists" } else { "" };
-        xe_runtime_error(&format!("add() expected a set, got {}{}", set.type_name(), hint));
+        xe_raise("TypeError", &format!("add() expected a set, got {}{}", set.type_name(), hint));
     };
     let item = XeKey::from_value(item);
     let mut set = set.borrow_mut();
@@ -2968,12 +3256,12 @@ fn xe_builtin_exit(code: Option<XeNum>) {
 
 fn xe_builtin_read_file(path: &str) -> String {
     std::fs::read_to_string(path)
-        .unwrap_or_else(|e| xe_runtime_error(&format!("cannot read file '{}': {}", path, e)))
+        .unwrap_or_else(|e| xe_raise("IOError", &format!("cannot read file '{}': {}", path, e)))
 }
 
 fn xe_builtin_write_file(path: &str, text: &str) {
     if let Err(e) = std::fs::write(path, text) {
-        xe_runtime_error(&format!("cannot write file '{}': {}", path, e));
+        xe_raise("IOError", &format!("cannot write file '{}': {}", path, e));
     }
 }
 
@@ -2984,7 +3272,7 @@ fn xe_builtin_append_file(path: &str, text: &str) {
         .open(path)
         .and_then(|mut file| file.write_all(text.as_bytes()));
     if let Err(e) = result {
-        xe_runtime_error(&format!("cannot append to file '{}': {}", path, e));
+        xe_raise("IOError", &format!("cannot append to file '{}': {}", path, e));
     }
 }
 
@@ -3004,7 +3292,7 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
                 .map(|(name, v)| pair(XeValue::from(name.clone()), v.clone()))
                 .collect(),
         ),
-        other => xe_runtime_error(&format!("items() expected a map or struct, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("items() expected a map or struct, got {}", other.type_name())),
     }
 }
 
@@ -3029,15 +3317,24 @@ fn xe_builtin_zip(args: Vec<XeValue>) -> XeValue {
     )
 }
 
-fn xe_builtin_error(message: &XeValue) {
-    xe_runtime_error(&message.to_string());
+fn xe_builtin_error(message: &XeValue, kind: Option<XeValue>) {
+    let kind = kind.map_or_else(|| String::from("Error"), |kind| kind.to_string());
+    let valid = kind.starts_with(|c: char| c.is_ascii_uppercase())
+        && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        xe_raise(
+            "ValueError",
+            &format!("error kind must be a name that starts with a capital letter, like \"NotFound\", got {kind:?}"),
+        );
+    }
+    xe_raise(&kind, &message.to_string());
 }
 
 fn xe_builtin_assert(condition: &XeValue, message: Option<&XeValue>) {
     if !xe_truthy(condition) {
         match message {
-            Some(message) => xe_runtime_error(&format!("assertion failed: {}", message)),
-            None => xe_runtime_error("assertion failed"),
+            Some(message) => xe_raise("AssertionError", &format!("assertion failed: {}", message)),
+            None => xe_raise("AssertionError", "assertion failed"),
         }
     }
 }
@@ -3046,8 +3343,8 @@ fn xe_builtin_assert_equal(actual: &XeValue, expected: &XeValue, message: Option
     if !xe_eq(actual, expected) {
         let detail = format!("expected {}, got {}", XeItem(expected), XeItem(actual));
         match message {
-            Some(message) => xe_runtime_error(&format!("assertion failed: {}: {}", message, detail)),
-            None => xe_runtime_error(&format!("assertion failed: {}", detail)),
+            Some(message) => xe_raise("AssertionError", &format!("assertion failed: {}: {}", message, detail)),
+            None => xe_raise("AssertionError", &format!("assertion failed: {}", detail)),
         }
     }
 }

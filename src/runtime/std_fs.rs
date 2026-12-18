@@ -1,11 +1,11 @@
 // XE runtime module: fs. Added to a program only when it uses one of these builtins.
 
 fn xe_fs_fail(action: &str, path: &str, error: std::io::Error) -> ! {
-    xe_runtime_error(&format!("cannot {} '{}': {}", action, path, error))
+    xe_raise("IOError", &format!("cannot {} '{}': {}", action, path, error))
 }
 
 fn xe_fs_fail_pair(action: &str, from: &str, to: &str, error: std::io::Error) -> ! {
-    xe_runtime_error(&format!("cannot {} '{}' to '{}': {}", action, from, to, error))
+    xe_raise("IOError", &format!("cannot {} '{}' to '{}': {}", action, from, to, error))
 }
 
 fn xe_fs_text(text: &std::ffi::OsStr) -> String {
@@ -14,7 +14,7 @@ fn xe_fs_text(text: &std::ffi::OsStr) -> String {
 
 fn xe_fs_bytes(name: &str, value: &XeValue) -> Vec<u8> {
     let XeValue::List(items) = value else {
-        xe_runtime_error(&format!("{}() needs a list of bytes, got {}", name, value.type_name()));
+        xe_raise("TypeError", &format!("{}() needs a list of bytes, got {}", name, value.type_name()));
     };
     let items = items.borrow();
     let mut bytes = Vec::with_capacity(items.len());
@@ -23,13 +23,13 @@ fn xe_fs_bytes(name: &str, value: &XeValue) -> Vec<u8> {
             XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                 bytes.push(n.as_whole().unwrap() as u8)
             }
-            XeValue::Number(n) => xe_runtime_error(&format!(
+            XeValue::Number(n) => xe_raise("ValueError", &format!(
                 "{}() needs whole numbers from 0 to 255, but item {} is {}",
                 name,
                 index,
                 n
             )),
-            other => xe_runtime_error(&format!(
+            other => xe_raise("TypeError", &format!(
                 "{}() needs whole numbers from 0 to 255, but item {} is {} ({})",
                 name,
                 index,
@@ -148,7 +148,7 @@ fn xe_builtin_path_join(parts: Vec<XeValue>) -> String {
     for (index, part) in parts.iter().enumerate() {
         match part {
             XeValue::Text(text) => joined.push(text),
-            other => xe_runtime_error(&format!(
+            other => xe_raise("TypeError", &format!(
                 "path_join() needs text parts, but part {} is {} ({})",
                 index,
                 other.type_name(),

@@ -938,7 +938,7 @@ fn xe_regex_compile(pattern: &str) -> Rc<XeRegexProgram> {
     }
     let program = match xe_regex_parse(pattern) {
         Ok(program) => Rc::new(program),
-        Err(reason) => xe_runtime_error(&format!("invalid regular expression \"{}\": {}", pattern, reason)),
+        Err(reason) => xe_raise("ValueError", &format!("invalid regular expression \"{}\": {}", pattern, reason)),
     };
     XE_REGEX_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -970,7 +970,7 @@ enum XeRegexPiece {
 }
 
 fn xe_regex_parse_replacement(replacement: &str, groups: usize) -> Vec<XeRegexPiece> {
-    let fail = |reason: String| -> ! { xe_runtime_error(&format!("invalid replacement \"{}\": {}", replacement, reason)) };
+    let fail = |reason: String| -> ! { xe_raise("ValueError", &format!("invalid replacement \"{}\": {}", replacement, reason)) };
     let chars: Vec<char> = replacement.chars().collect();
     let mut pieces = Vec::new();
     let mut literal = String::new();
