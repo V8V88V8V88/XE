@@ -4,7 +4,7 @@ fn xe_builtin_ord(text: &str) -> XeNum {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => XeNum::from(c as u32),
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("TypeError", &format!(
             "ord() needs a text of exactly one character, got \"{}\"",
             text
         )),
@@ -15,7 +15,7 @@ fn xe_builtin_chr(code: XeNum) -> String {
     let point = xe_whole_number(code, "chr() code point");
     match u32::try_from(point).ok().and_then(char::from_u32) {
         Some(c) => c.to_string(),
-        None => xe_runtime_error(&format!("chr() code point {} is not a valid character", point)),
+        None => xe_raise("ValueError", &format!("chr() code point {} is not a valid character", point)),
     }
 }
 
@@ -24,7 +24,7 @@ fn xe_text_fill(fill: Option<&str>, name: &str) -> char {
     let mut chars = fill.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => c,
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("ValueError", &format!(
             "{}() fill must be exactly one character, got \"{}\"",
             name, fill
         )),
@@ -35,7 +35,7 @@ fn xe_text_padding(text: &str, width: XeNum, fill: Option<&str>, name: &str) -> 
     let fill = xe_text_fill(fill, name);
     let width = xe_whole_number(width, &format!("{}() width", name)).max(0);
     if width > 999_999 {
-        xe_runtime_error(&format!("{}() width must be at most 999999, got {}", name, width));
+        xe_raise("ValueError", &format!("{}() width must be at most 999999, got {}", name, width));
     }
     let width = width as usize;
     let missing = width.saturating_sub(text.chars().count());
@@ -79,16 +79,16 @@ fn xe_builtin_count(container: &XeValue, item: &XeValue) -> XeNum {
     match container {
         XeValue::Text(text) => match item {
             XeValue::Text(needle) if needle.is_empty() => {
-                xe_runtime_error("count() cannot count occurrences of an empty text")
+                xe_raise("ValueError", "count() cannot count occurrences of an empty text")
             }
             XeValue::Text(needle) => XeNum::from(text.matches(needle.as_str()).count()),
-            other => xe_runtime_error(&format!(
+            other => xe_raise("TypeError", &format!(
                 "count() in a text needs a text to look for, got {}",
                 other.type_name()
             )),
         },
         XeValue::List(items) => XeNum::from(items.borrow().iter().filter(|value| xe_eq(value, item)).count()),
-        other => xe_runtime_error(&format!("count() needs a text or a list, got {}", other.type_name())),
+        other => xe_raise("TypeError", &format!("count() needs a text or a list, got {}", other.type_name())),
     }
 }
 
@@ -97,13 +97,13 @@ fn xe_builtin_parse_int(text: &str, base: Option<XeNum>) -> XeNum {
     let base = base.unwrap_or(XeNum::Int(10));
     let base = match base.as_whole() {
         Some(b) if (2..=36).contains(&b) => b as u32,
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("ValueError", &format!(
             "parse_int() base must be a whole number from 2 to 36, got {}",
             base
         )),
     };
     let fail = || -> ! {
-        xe_runtime_error(&format!("cannot parse \"{}\" as a base-{} whole number", text, base))
+        xe_raise("ValueError", &format!("cannot parse \"{}\" as a base-{} whole number", text, base))
     };
     let trimmed = text.trim();
     let (negative, unsigned) = match trimmed.strip_prefix('-') {
@@ -145,7 +145,7 @@ fn xe_builtin_parse_int(text: &str, base: Option<XeNum>) -> XeNum {
     });
     match value {
         Some(value) => XeNum::Int(value),
-        None => xe_runtime_error(&format!(
+        None => xe_raise("OverflowError", &format!(
             "\"{}\" does not fit in a 64-bit whole number",
             trimmed
         )),
@@ -158,7 +158,7 @@ fn xe_builtin_to_bytes(text: &str) -> XeValue {
 
 fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
     let XeValue::List(items) = bytes else {
-        xe_runtime_error(&format!("from_bytes() needs a list of bytes, got {}", bytes.type_name()));
+        xe_raise("TypeError", &format!("from_bytes() needs a list of bytes, got {}", bytes.type_name()));
     };
     let mut raw = Vec::with_capacity(items.borrow().len());
     for item in items.borrow().iter() {
@@ -166,7 +166,7 @@ fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
             XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                 raw.push(n.as_whole().unwrap() as u8)
             }
-            other => xe_runtime_error(&format!(
+            other => xe_raise("TypeError", &format!(
                 "from_bytes() needs whole numbers from 0 to 255, got {}",
                 XeItem(other)
             )),
@@ -174,7 +174,7 @@ fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
     }
     match String::from_utf8(raw) {
         Ok(text) => text,
-        Err(_) => xe_runtime_error("from_bytes() cannot make text from bytes that are not valid UTF-8"),
+        Err(_) => xe_raise("ValueError", "from_bytes() cannot make text from bytes that are not valid UTF-8"),
     }
 }
 
@@ -191,7 +191,7 @@ struct XeTextSpec {
 }
 
 fn xe_text_spec_error(spec: &str, reason: &str) -> ! {
-    xe_runtime_error(&format!("invalid format specification \"{}\": {}", spec, reason))
+    xe_raise("ValueError", &format!("invalid format specification \"{}\": {}", spec, reason))
 }
 
 fn xe_text_spec_size(chars: &[char], at: &mut usize, spec: &str, what: &str) -> Option<usize> {
@@ -379,7 +379,7 @@ fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> Stri
     let whole_kind = matches!(kind, Some('d' | 'x' | 'X' | 'o' | 'b' | 'c'));
     if whole_kind {
         if !value.is_finite() || value.fract() != 0.0 {
-            xe_runtime_error(&format!(
+            xe_raise("TypeError", &format!(
                 "format type '{}' needs a whole number, got {}",
                 kind.unwrap_or('d'),
                 xe_format_number(value)
@@ -405,7 +405,7 @@ fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> Stri
         }
         let character = match u32::try_from(value as i64).ok().and_then(char::from_u32) {
             Some(c) => c.to_string(),
-            None => xe_runtime_error(&format!(
+            None => xe_raise("TypeError", &format!(
                 "format type 'c' needs a valid character code, got {}",
                 xe_format_number(value)
             )),
@@ -535,7 +535,7 @@ fn xe_builtin_format(value: &XeValue, spec: &str) -> String {
         XeValue::Number(n) if parsed.kind != Some('s') => xe_text_format_number(*n, &parsed, spec),
         other => {
             if let Some(kind) = parsed.kind.filter(|kind| *kind != 's') {
-                xe_runtime_error(&format!(
+                xe_raise("TypeError", &format!(
                     "format type '{}' needs a number, got {}",
                     kind,
                     other.type_name()

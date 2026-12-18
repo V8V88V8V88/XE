@@ -6,10 +6,10 @@ fn xe_builtin_pow(base: XeNum, exponent: XeNum, modulus: Option<XeNum>) -> XeNum
     let exponent = xe_whole_number(exponent, "pow() exponent");
     let modulus = xe_whole_number(modulus, "pow() modulus");
     if modulus == 0 {
-        xe_runtime_error("pow() modulus must not be zero");
+        xe_raise("ValueError", "pow() modulus must not be zero");
     }
     if exponent < 0 {
-        xe_runtime_error(&format!("pow() exponent must not be negative when a modulus is given, got {exponent}"));
+        xe_raise("ValueError", &format!("pow() exponent must not be negative when a modulus is given, got {exponent}"));
     }
     let m = modulus.unsigned_abs() as u128;
     let mut result: u128 = 1 % m;
@@ -34,7 +34,7 @@ fn xe_builtin_divmod(a: XeNum, b: XeNum) -> XeValue {
 fn xe_builtin_isqrt(n: XeNum) -> XeNum {
     let n = xe_whole_number(n, "isqrt() argument");
     if n < 0 {
-        xe_runtime_error(&format!("isqrt() of a negative number ({n})"));
+        xe_raise("ValueError", &format!("isqrt() of a negative number ({n})"));
     }
     let n = n as u64;
     let mut root = (n as f64).sqrt() as u64;
@@ -74,14 +74,14 @@ fn xe_builtin_bin(n: XeNum) -> String {
 fn xe_builtin_log(x: XeNum, base: Option<XeNum>) -> XeNum {
     let value = x.f();
     if value.is_nan() || value <= 0.0 {
-        xe_runtime_error(&format!("log() of a number that is not positive ({x})"));
+        xe_raise("ValueError", &format!("log() of a number that is not positive ({x})"));
     }
     let Some(base) = base else {
         return XeNum::Float(value.ln());
     };
     let b = base.f();
     if b.is_nan() || b <= 0.0 || b == 1.0 {
-        xe_runtime_error(&format!("log() base must be positive and not 1, got {base}"));
+        xe_raise("ValueError", &format!("log() base must be positive and not 1, got {base}"));
     }
     XeNum::Float(if b == 2.0 {
         value.log2()
@@ -109,7 +109,7 @@ const XE_MAX_ARRANGEMENTS: u128 = 10_000_000;
 fn xe_arrangement_size(name: &str, count: Option<u128>) -> usize {
     match count {
         Some(count) if count <= XE_MAX_ARRANGEMENTS => count as usize,
-        _ => xe_runtime_error(&format!(
+        _ => xe_raise("ValueError", &format!(
             "{name}() would make more than {XE_MAX_ARRANGEMENTS} lists; use fewer items"
         )),
     }
@@ -118,7 +118,7 @@ fn xe_arrangement_size(name: &str, count: Option<u128>) -> usize {
 fn xe_arrangement_length(name: &str, r: XeNum) -> usize {
     let r = xe_whole_number(r, &format!("{name}() length"));
     if r < 0 {
-        xe_runtime_error(&format!("{name}() length must not be negative, got {r}"));
+        xe_raise("ValueError", &format!("{name}() length must not be negative, got {r}"));
     }
     r as usize
 }

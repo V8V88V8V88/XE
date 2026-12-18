@@ -3125,7 +3125,7 @@ fn test_constant_errors() {
         "const X = 1\nfor X in range(2):\n    print(X)",
         "const X = 1\nfun f():\n    global X\n    X = 3",
         "const X = 1\nfun f():\n    X = 3",
-        "const X = 1\ntry:\n    error(\"e\")\ncatch X:\n    pass",
+        "const X = 1\ntry:\n    error(\"e\")\ncatch KeyError as X:\n    pass",
         "const X = 1\nconst X = 2",
     ];
     for source in cases {
@@ -4111,6 +4111,95 @@ catch e:
         let error = run_xe(source).unwrap_err();
         assert!(error.contains(message), "{source}: {error}");
     }
+}
+
+#[test]
+fn test_error_kinds() {
+    let source = r#"
+fun kind_of(action):
+    try:
+        action()
+    catch KeyError as e:
+        return "key: " + e
+    catch IndexError:
+        return "index"
+    catch ZeroDivisionError as e:
+        return "zero: " + e
+    catch NotFound as e:
+        return "custom: " + e
+    catch err:
+        return "other: " + err
+    return "fine"
+
+m = {"a": 1}
+print(kind_of(lambda: m["b"]))
+print(kind_of(lambda: [1][5]))
+print(kind_of(lambda: 1 // 0))
+print(kind_of(lambda: error("no user", "NotFound")))
+print(kind_of(lambda: convert("x", "number")))
+print(kind_of(lambda: 1))
+
+fun only_keys():
+    try:
+        x = 1 / 0
+    catch KeyError:
+        print("not here")
+    finally:
+        print("finally runs")
+
+try:
+    only_keys()
+catch ZeroDivisionError as e:
+    print("passed up:", e)
+
+try:
+    error("plain")
+catch Error as e:
+    print("Error catches all:", e)
+
+try:
+    error("bad", "lower")
+catch ValueError as e:
+    print(e)
+
+try:
+    try:
+        [].pop()
+    catch IndexError:
+        error("again", "Wrapped")
+catch Wrapped as w:
+    print("nested:", w)
+
+try:
+    convert("abc", "number")
+catch TypeError:
+    print("type")
+catch ValueError:
+    print("value")
+
+try:
+    sorted([1, "a"])
+catch TypeError:
+    print("type")
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "key: key \"b\" not found in map\nindex\nzero: division by zero\ncustom: no user\nother: cannot convert text 'x' to number\nfine\nfinally runs\npassed up: division by zero\nError catches all: plain\nerror kind must be a name that starts with a capital letter, like \"NotFound\", got \"lower\"\nnested: again\nvalue\ntype\n"
+    );
+
+    let uncaught =
+        run_xe("try:\n    error(\"x\", \"Custom\")\ncatch KeyError:\n    pass\n").unwrap_err();
+    assert!(uncaught.contains("at line 2: x"), "{uncaught}");
+
+    let order =
+        run_xe("try:\n    pass\ncatch e:\n    pass\ncatch KeyError:\n    pass\n").unwrap_err();
+    assert!(order.contains("must come last"), "{order}");
+
+    let lower = run_xe("try:\n    pass\ncatch err as e:\n    pass\n").unwrap_err();
+    assert!(
+        lower.contains("error kinds start with a capital letter"),
+        "{lower}"
+    );
 }
 
 #[test]

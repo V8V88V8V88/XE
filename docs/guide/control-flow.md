@@ -239,7 +239,7 @@ fun safe_divide(a, b):
 print(safe_divide(1, 0))
 ```
 
-Raise your own errors with `error("message")`.
+Raise your own errors with `error("message")`. To handle only one kind of error, name it: `catch KeyError as err:`. A `try` can have several of these. See [error kinds](runtime-and-errors.md#error-kinds).
 
 ## `finally`
 

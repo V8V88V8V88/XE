@@ -89,6 +89,53 @@ The name after `catch` is optional and receives the error message as text. `retu
 
 Add a `finally:` block for code that must run however the `try` ends. If an error is not caught, it is reported with its original line after the `finally` block has run.
 
+## Error kinds
+
+Every runtime error has a kind. Name a kind after `catch` to handle only that kind of error, and add `as name` to get the message. A `try` can have several `catch` blocks. They are checked in order, and the first one that matches runs:
+
+```xe
+fun price_of(prices, item):
+    try:
+        return prices[item] / prices["units"]
+    catch KeyError as err:
+        print("missing:", err)
+    catch ZeroDivisionError:
+        print("no units")
+    return 0
+
+prices = {"apple": 3, "units": 0}
+print(price_of(prices, "pear"))
+print(price_of(prices, "apple"))
+```
+
+If no `catch` matches, the error goes on to the next `try` around it, or stops the program. A `catch` with no kind catches everything, so it has to be the last one.
+
+| Kind | Raised when |
+| --- | --- |
+| `ValueError` | a value has the right type but cannot be used, like `convert("abc", "number")` or `sqrt(-1)` |
+| `TypeError` | a value has the wrong type, like `sorted([1, "a"])`, or a function gets the wrong arguments |
+| `IndexError` | a list index is out of range, or `pop()` is called on an empty list |
+| `KeyError` | a map has no such key, or `remove()` cannot find an item in a set |
+| `AttributeError` | a struct has no such field |
+| `ZeroDivisionError` | dividing by zero, or taking a remainder by zero |
+| `OverflowError` | a whole number does not fit in 64 bits, or a result is too large |
+| `IOError` | reading or writing files, running programs, or networking fails |
+| `AssertionError` | `assert` fails |
+| `NameError` | a variable is read before it is assigned |
+| `Error` | matches every kind |
+
+`error()` takes an optional kind as its second argument, so your own errors can be caught by kind too. A kind is a name that starts with a capital letter:
+
+```xe
+fun find_user(id):
+    error(f"no user {id}", "NotFound")
+
+try:
+    find_user(7)
+catch NotFound as err:
+    print(err)
+```
+
 ## Indexing rules
 
 Index access works on lists and text, and on maps by key:

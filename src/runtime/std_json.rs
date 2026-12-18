@@ -53,7 +53,7 @@ struct XeJsonWriter {
 impl XeJsonWriter {
     fn reserve(&self, extra: usize) {
         if self.out.len().saturating_add(extra) > XE_JSON_MAX_OUTPUT {
-            xe_runtime_error("to_json result would be larger than 1 GB");
+            xe_raise("OverflowError", "to_json result would be larger than 1 GB");
         }
     }
 
@@ -109,13 +109,13 @@ impl XeJsonWriter {
             XeValue::Boolean(b) => return self.out.push_str(if *b { "true" } else { "false" }),
             XeValue::Number(n) => {
                 if !n.f().is_finite() {
-                    xe_runtime_error(&format!("cannot convert {} to JSON", n));
+                    xe_raise("ValueError", &format!("cannot convert {} to JSON", n));
                 }
                 return self.out.push_str(&n.to_string());
             }
             XeValue::Text(s) => return self.text(s),
-            XeValue::Function(_) => xe_runtime_error("cannot convert a function to JSON"),
-            XeValue::Struct(object) if object.borrow().is_enum => xe_runtime_error(&format!(
+            XeValue::Function(_) => xe_raise("TypeError", "cannot convert a function to JSON"),
+            XeValue::Struct(object) if object.borrow().is_enum => xe_raise("ValueError", &format!(
                 "cannot convert the enum value {} to JSON; convert it to text or a map first",
                 object.borrow().name
             )),
@@ -130,7 +130,7 @@ impl XeJsonWriter {
             return self.out.push(closing);
         }
         if !self.open.insert(container.address()) {
-            xe_runtime_error("cannot convert a value that contains itself to JSON");
+            xe_raise("ValueError", "cannot convert a value that contains itself to JSON");
         }
         self.stack.push(XeJsonFrame { container, index: 0, started: false });
     }
@@ -173,7 +173,7 @@ impl XeJsonWriter {
                         other => {
                             let name = other.to_value().to_string();
                             if map.get(&XeKey::Text(name.clone())).is_some() {
-                                xe_runtime_error(&format!(
+                                xe_raise("ValueError", &format!(
                                     "cannot convert a map with both {} and {:?} as keys to JSON",
                                     name, name
                                 ));
@@ -203,7 +203,7 @@ fn xe_builtin_to_json(value: &XeValue, indent: Option<XeNum>) -> String {
     let indent = indent.map(|n| {
         let whole = xe_whole_number(n, "to_json indent");
         if whole < 0 || whole as f64 > XE_JSON_MAX_INDENT {
-            xe_runtime_error(&format!(
+            xe_raise("ValueError", &format!(
                 "to_json indent must be between 0 and {}, got {}",
                 XE_JSON_MAX_INDENT, n
             ));
@@ -243,7 +243,7 @@ impl XeJsonParser<'_> {
         let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
         let line_start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let column = before[line_start..].iter().filter(|&&b| b & 0xc0 != 0x80).count() + 1;
-        xe_runtime_error(&format!("invalid JSON at line {}, column {}: {}", line, column, message))
+        xe_raise("ValueError", &format!("invalid JSON at line {}, column {}: {}", line, column, message))
     }
 
     /// Fails at the current position, reporting the end of input when nothing is left.
