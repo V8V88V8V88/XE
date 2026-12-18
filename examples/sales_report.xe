@@ -1,0 +1,50 @@
+opts, files = flags({"by": "item", "sum": "amount", "top": 0, "out": none, "verbose": false})
+
+if opts.verbose:
+    log_level("debug")
+
+if length(files) == 0:
+    log_error("give one or more CSV files; run with --help to see the flags")
+    exit(2)
+
+totals = {}
+skipped = 0
+for path in files:
+    if not file_exists(path):
+        log_warn("skipping", path, "because it does not exist")
+        continue
+    rows = from_csv(read_file(path), true)
+    log_debug("read", length(rows), "rows from", path)
+    if length(rows) == 0:
+        continue
+    for column in [opts.by, opts.sum]:
+        if column not in rows[0]:
+            log_error(path, "has no column named", column)
+            exit(2)
+    for number, row in enumerate(rows, 2):
+        try:
+            amount = convert(row[opts.sum], "number")
+        catch ValueError:
+            log_warn(f"{path} line {number}: '{row[opts.sum]}' is not a number")
+            skipped += 1
+            continue
+        group = row[opts.by]
+        totals[group] = get(totals, group, 0) + amount
+
+ranked = sorted(items(totals), key = lambda pair: 0 - pair[1])
+if opts.top > 0:
+    ranked = ranked[:opts.top]
+
+if opts.out != none:
+    write_file(opts.out, to_csv([[opts.by, opts.sum]] + ranked))
+    log_info("wrote", length(ranked), "rows to", opts.out)
+else:
+    width = max([length(opts.by)] + [length(pair[0]) for pair in ranked])
+    print(pad_right(opts.by, width), opts.sum)
+    for pair in ranked:
+        print(pad_right(pair[0], width), pair[1])
+
+if skipped == 1:
+    log_warn("skipped 1 row with a bad", opts.sum)
+elif skipped > 1:
+    log_warn("skipped", skipped, "rows with a bad", opts.sum)

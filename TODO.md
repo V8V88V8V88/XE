@@ -7,10 +7,10 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Command-line flags
 - [x] CSV
 - [x] Nested structs
-- [ ] Logging
+- [x] Logging
 - [ ] Fast top-level variables that functions also use
 - [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
-- [ ] Two or three real command-line tools written in XE, as examples
+- [x] Two or three real command-line tools written in XE, as examples
 
 ## Planned
 
