@@ -9,7 +9,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Nested structs
 - [x] Logging
 - [x] Fast top-level variables that functions also use
-- [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
+- [x] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
 - [x] Two or three real command-line tools written in XE, as examples
 
 ## Planned
