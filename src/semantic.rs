@@ -230,7 +230,7 @@ struct FunctionInfo {
     defaults: Vec<TypedExpression>,
     return_type: XeType,
     is_struct: bool,
-    variadic: bool,
+    variadic: Option<usize>,
 }
 
 enum ArgSource<'a> {
@@ -333,12 +333,13 @@ impl SemanticAnalyzer {
                 StatementKind::FunctionDef {
                     name,
                     params,
+                    defaults,
                     body,
                     variadic,
-                    ..
                 } => {
                     self.check_new_definition(name, &stmt.span)?;
-                    self.register_function(name, params, body, None, *variadic, &stmt.span);
+                    let variadic = variadic.then(|| params.len() - defaults.len());
+                    self.register_function(name, params, body, None, variadic, &stmt.span);
                 }
                 StatementKind::StructDef {
                     name,
@@ -355,7 +356,7 @@ impl SemanticAnalyzer {
                         defaults: Vec::new(),
                         return_type: XeType::Struct(name.clone()),
                         is_struct: true,
-                        variadic: false,
+                        variadic: None,
                     });
                     member_names.extend(self.register_methods(name, XeType::Struct(name.clone()), "struct", methods)?);
                     check_unique_names(&member_names, &stmt.span)?;
@@ -385,7 +386,7 @@ impl SemanticAnalyzer {
                             defaults: Vec::new(),
                             return_type: XeType::Enum(name.clone()),
                             is_struct: true,
-                            variadic: false,
+                            variadic: None,
                         });
                     }
                     self.enums.insert(
@@ -519,7 +520,7 @@ impl SemanticAnalyzer {
         params: &[String],
         body: &[Statement],
         receiver: Option<XeType>,
-        variadic: bool,
+        variadic: Option<usize>,
         span: &Span,
     ) {
         let mut param_types = self
@@ -582,9 +583,9 @@ impl SemanticAnalyzer {
             let StatementKind::FunctionDef {
                 name: method_name,
                 params,
+                defaults,
                 body,
                 variadic,
-                ..
             } = &method.kind
             else {
                 unreachable!("methods are function definitions");
@@ -599,7 +600,8 @@ impl SemanticAnalyzer {
             }
             names.push(method_name.clone());
             let symbol = method_symbol(owner, method_name);
-            self.register_function(&symbol, params, body, Some(receiver.clone()), *variadic, &method.span);
+                        let variadic = variadic.then(|| params.len() - defaults.len());
+            self.register_function(&symbol, params, body, Some(receiver.clone()), variadic, &method.span);
             self.method_names
                 .entry(method_name.clone())
                 .or_default()
@@ -1338,7 +1340,7 @@ impl SemanticAnalyzer {
             name: name.to_string(),
             params: params.iter().cloned().zip(param_types).collect(),
             defaults: self.functions[name].defaults.clone(),
-            variadic: self.functions[name].variadic,
+            variadic: self.functions[name].variadic.is_some(),
             locals: state.locals,
             cells,
             body: typed_body,
@@ -2449,12 +2451,15 @@ impl SemanticAnalyzer {
         args: &[Expression],
         span: &Span,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
-        let Some(info) = self.functions.get(name).filter(|info| info.variadic) else {
+        let Some((info, required)) = self
+            .functions
+            .get(name)
+            .and_then(|info| info.variadic.map(|required| (info, required)))
+        else {
             return self.bound_call(name, receiver, args, span);
         };
         let rest = info.param_names.last().expect("a variadic function has a '*' parameter").clone();
         let fixed = info.params.len() - 1;
-        let required = fixed - (info.defaults.len() - 1);
         let (positional, keywords) = split_arguments(args);
         if let Some((_, _, keyword_span)) = keywords.iter().find(|(keyword, _, _)| **keyword == rest) {
             return Err(XeError::new(
@@ -2468,12 +2473,33 @@ impl SemanticAnalyzer {
         if keywords.is_empty() && given < required {
             return Err(XeError::new(
                 XeErrorKind::InvalidOperation(format!(
-                    "function '{name}' expects at least {required} arguments, got {given}"
+                    "function '{name}' expects {}, got {given}",
+                    argument_count(&format!("at least {required}"))
                 )),
                 Some(span.clone()),
             ));
         }
-        let spread = fixed.saturating_sub(usize::from(receiver.is_some()));
+        if fixed == 0
+            && let Some(receiver) = receiver
+        {
+            let mut items = vec![self.coerce_to_dynamic(receiver)];
+            for arg in &positional {
+                let typed = self.analyze_expression(arg)?;
+                items.push(self.coerce_to_dynamic(typed));
+            }
+            let collected = TypedExpression {
+                kind: TypedExpressionKind::List(items),
+                ty: XeType::List,
+                span: span.clone(),
+            };
+            let keywords: Vec<Expression> = args
+                .iter()
+                .filter(|arg| matches!(arg.kind, ExpressionKind::KeywordArg { .. }))
+                .cloned()
+                .collect();
+            return self.bound_call(name, Some(collected), &keywords, span);
+        }
+        let spread = fixed - usize::from(receiver.is_some());
         if positional.len() <= spread {
             return self.bound_call(name, receiver, args, span);
         }
@@ -2674,9 +2700,9 @@ impl SemanticAnalyzer {
         if !signature.accepts(count) {
             return Err(XeError::new(
                 XeErrorKind::InvalidOperation(format!(
-                    "function '{}' expects {} arguments, got {}",
+                    "function '{}' expects {}, got {}",
                     name,
-                    signature.describe_arity(),
+                    argument_count(&signature.describe_arity()),
                     count
                 )),
                 Some(span.clone()),
@@ -2906,6 +2932,14 @@ fn split_arguments(args: &[Expression]) -> (Vec<&Expression>, Vec<KeywordArgumen
         }
     }
     (positional, keywords)
+}
+
+pub fn argument_count(expected: &str) -> String {
+    if expected == "1" || expected.ends_with(" least 1") || expected.ends_with(" most 1") {
+        format!("{expected} argument")
+    } else {
+        format!("{expected} arguments")
+    }
 }
 
 fn wrong_argument_count(name: &str, required: usize, total: usize, got: usize, span: &Span) -> XeError {

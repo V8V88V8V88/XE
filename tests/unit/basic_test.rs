@@ -3537,7 +3537,7 @@ fn test_enum_errors() {
         ("c = Shape.Circle(1)\nc.radius = 2", "enum values cannot be changed"),
         ("fun f(s):\n    s.radius = 5\nf(Shape.Circle(1))", "enum values cannot be changed"),
         ("print(Color.Red())", "'Color.Red' has no fields"),
-        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 arguments, got 0"),
+        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 argument, got 0"),
         ("print(Shape.Rect(width = 1, depth = 2))", "variant 'Shape.Rect' has no field named 'depth'"),
         ("m = {Shape.Circle(1): 1}", "Shape.Circle has fields, so it cannot be used as a map key"),
         ("fun f(s):\n    return s.width\nprint(f(Shape.Circle(1)))", "Shape.Circle has no field 'width'"),
@@ -4069,13 +4069,33 @@ catch e:
 "#;
     assert_eq!(
         run_xe(source).unwrap(),
-        "0 6\n1 10 []\n1 2 [3, 4]\n5 10 []\n1 7 []\n9 10 []\n9 8 [7, 6]\n3 3 [1, 2, 3]\n[1, []] [1, [2, 3]] [7, [8]]\n[1] [1]\nfunction 'need' expects at least 1 arguments, got 0\n"
+        "0 6\n1 10 []\n1 2 [3, 4]\n5 10 []\n1 7 []\n9 10 []\n9 8 [7, 6]\n3 3 [1, 2, 3]\n[1, []] [1, [2, 3]] [7, [8]]\n[1] [1]\nfunction 'need' expects at least 1 argument, got 0\n"
+    );
+    let source = r#"
+fun a(x = total(1, 2)):
+    return x
+fun total(*n):
+    return length(n)
+fun tag(t, *xs):
+    return [t, xs]
+v = 5
+print(a(), v.total(1, 2), [1].total(), v.tag(1, 2))
+g = tag
+print(g(t = "k"), g("k", 1, 2))
+try:
+    g(1, xs = [2])
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "2 3 1 [5, [1, 2]]\n[\"k\", []] [\"k\", [1, 2]]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
     );
     for (source, message) in [
         ("fun f(*a, b):\n    pass", "must be the last parameter"),
         ("fun f(*a, *b):\n    pass", "must be the last parameter"),
         ("fun f(a, *rest):\n    pass\nf(1, rest=[2])", "cannot be given by keyword"),
-        ("fun f(a, *rest):\n    pass\nf()", "expects at least 1 arguments, got 0"),
+        ("fun f(a, *rest):\n    pass\nf()", "expects at least 1 argument, got 0"),
     ] {
         let error = run_xe(source).unwrap_err();
         assert!(error.contains(message), "{source}: {error}");

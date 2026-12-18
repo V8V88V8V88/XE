@@ -1253,8 +1253,10 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
                     None => format!("at least {}", function.min_args),
                 };
                 xe_runtime_error(&format!(
-                    "function '{}' expects {} arguments, got {}",
-                    function.name, expected, count
+                    "function '{}' expects {}, got {}",
+                    function.name,
+                    xe_argument_count(&expected),
+                    count
                 ));
             }
             (function.call)(args)
@@ -1263,11 +1265,33 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
     }
 }
 
-fn xe_call_kw(callee: &XeValue, args: Vec<XeValue>, keywords: Vec<(&str, XeValue)>) -> XeValue {
+fn xe_argument_count(expected: &str) -> String {
+    if expected == "1" || expected.ends_with(" least 1") || expected.ends_with(" most 1") {
+        format!("{expected} argument")
+    } else {
+        format!("{expected} arguments")
+    }
+}
+
+fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeValue)>) -> XeValue {
     let function = match callee {
         XeValue::Function(function) => function,
         other => xe_runtime_error(&format!("a {} value is not a function", other.type_name())),
     };
+    if function.variadic {
+        let fixed = function.params.len() - 1;
+        let rest = function.params[fixed];
+        if keywords.iter().any(|(name, _)| *name == rest) {
+            xe_runtime_error(&format!(
+                "'{}' collects the extra arguments of '{}' and cannot be given by keyword",
+                rest, function.name
+            ));
+        }
+        if args.len() > fixed {
+            let extras = args.split_off(fixed);
+            args.push(xe_list(extras));
+        }
+    }
     if function.params.is_empty() {
         xe_runtime_error(&format!(
             "function '{}' does not accept keyword arguments",
@@ -1277,9 +1301,9 @@ fn xe_call_kw(callee: &XeValue, args: Vec<XeValue>, keywords: Vec<(&str, XeValue
     let total = function.params.len();
     if args.len() > total {
         xe_runtime_error(&format!(
-            "function '{}' expects at most {} arguments, got {}",
+            "function '{}' expects {}, got {}",
             function.name,
-            total,
+            xe_argument_count(&format!("at most {total}")),
             args.len()
         ));
     }

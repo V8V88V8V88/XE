@@ -129,7 +129,8 @@ impl XeError {
                 got,
             } => {
                 format!(
-                    "function '{name}' expects {expected} arguments, got {got}"
+                    "function '{name}' expects {}, got {got}",
+                    crate::semantic::argument_count(&expected.to_string())
                 )
             }
             XeErrorKind::TypeMismatch { expected, got } => {
