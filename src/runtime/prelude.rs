@@ -2201,6 +2201,41 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
     }
 }
 
+enum XeLoop {
+    List { items: Rc<RefCell<XeItems>>, next: usize },
+    Text { text: XeStr, offset: usize },
+    Snapshot(std::vec::IntoIter<XeValue>),
+}
+
+impl Iterator for XeLoop {
+    type Item = XeValue;
+
+    #[inline]
+    fn next(&mut self) -> Option<XeValue> {
+        match self {
+            XeLoop::List { items, next } => {
+                let item = items.borrow().get(*next).cloned();
+                *next += 1;
+                item
+            }
+            XeLoop::Text { text, offset } => {
+                let c = text.as_str()[*offset..].chars().next()?;
+                *offset += c.len_utf8();
+                Some(XeValue::from(c.to_string()))
+            }
+            XeLoop::Snapshot(items) => items.next(),
+        }
+    }
+}
+
+fn xe_loop(value: &XeValue) -> XeLoop {
+    match value {
+        XeValue::List(items) => XeLoop::List { items: items.clone(), next: 0 },
+        XeValue::Text(text) => XeLoop::Text { text: text.clone(), offset: 0 },
+        other => XeLoop::Snapshot(xe_iter(other).into_iter()),
+    }
+}
+
 enum XeRange {
     Int { next: i64, stop: i64, step: i64, done: bool },
     Float { next: f64, stop: f64, step: f64 },

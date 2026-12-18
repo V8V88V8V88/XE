@@ -4114,6 +4114,33 @@ catch e:
 }
 
 #[test]
+fn test_for_loops_see_changes_to_the_list() {
+    let source = r#"
+items = [1, 2, 3]
+for x in items:
+    if x < 3:
+        items.append(x + 10)
+    print(x)
+print(items)
+nums = [1, 2, 3, 4]
+for n in nums:
+    if n == 2:
+        nums.remove(n)
+    print("n", n)
+for c in "héllo":
+    print(c)
+m = {"a": 1}
+for k in m:
+    m["b"] = 2
+    print(k)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1\n2\n3\n11\n12\n[1, 2, 3, 11, 12]\nn 1\nn 2\nn 4\nh\né\nl\nl\no\na\n"
+    );
+}
+
+#[test]
 fn test_nested_unpacking() {
     let source = r#"
 points = [[1, 2], [3, 4]]

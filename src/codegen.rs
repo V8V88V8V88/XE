@@ -988,7 +988,7 @@ impl CodeGenerator {
             None => {
                 let iterable = self.expr_as(iterable, &XeType::Unknown);
                 (
-                    format!("for __xe_item in xe_iter(&{iterable})"),
+                    format!("for __xe_item in xe_loop(&{iterable})"),
                     "__xe_item",
                     XeType::Unknown,
                 )

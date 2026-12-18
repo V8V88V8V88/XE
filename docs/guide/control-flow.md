@@ -94,6 +94,8 @@ for ch in "XE":
 
 For text, each iteration variable receives a one-character text value.
 
+A loop over a list reads it as it goes, without copying it. Items appended inside the loop are visited too, as in Python, so `for x in items: items.append(x)` never ends.
+
 A loop can unpack each item into several variables. `items`, `enumerate` and `zip` produce pairs that work well with this:
 
 ```xe

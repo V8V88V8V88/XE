@@ -17,6 +17,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.5
 
+*   **Faster `for` loops over lists**: A `for` loop over a list or text no longer copies it first. A loop that stops early over a long list is much faster. Change: like Python, a loop now sees items appended to the list while it runs, and removing an item skips the one after it.
+
 ### Fixed in v0.3.5
 
 *   `xe update` no longer stops for 30 seconds and fails when one of GitHub's download servers cannot be reached from your network. It now gives each server a few seconds and moves on to the next, says when it is downloading the signature, and tells you to check your connection if every server fails.

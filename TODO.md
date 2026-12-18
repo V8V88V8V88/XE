@@ -4,13 +4,10 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [x] `xe setup`, which installs the Rust toolchain when it is missing
-- [x] Clearer `xe update` output
-- [x] Booleans in arithmetic: `count += x == 0`
-- [x] `permutations`, `combinations` and `product`
-- [x] Nested unpacking: `for i, [r, c] in enumerate(points)`
-- [x] Variadic arguments: `fun f(a, *rest)`
-- [x] `xe fmt`
+- [x] `xe update` keeps working when a GitHub server is unreachable
+- [x] `for x in list` without copying the list
+- [ ] Error kinds, so `catch` can tell errors apart
+- [ ] Exact fractions
 
 ## Planned
 
@@ -18,13 +15,11 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
 - [ ] Nested structs
-- [ ] Error kinds, so `catch` can tell errors apart
 
 ### Standard library
 
 - [ ] Local time zones
 - [ ] HTTPS without the system `curl`
-- [ ] Exact fractions
 - [ ] Solving linear equations
 - [ ] An HTTP server module with request parsing and routing
 
@@ -33,7 +28,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Native struct layouts
 - [ ] Typed lists
 - [ ] Fast top-level variables that functions also use
-- [ ] `for x in list` without copying the list
 - [ ] Faster list keys in maps and sets
 
 ### Tooling
