@@ -213,8 +213,9 @@ fun area(width, height):
 - A function without a `return` value returns `none`.
 - `return a, b` returns the list `[a, b]`, which can be unpacked with `x, y = f()`.
 - `fun`, `fn` and `function` are interchangeable.
-- Structs can only be defined at the top level of a module. Functions can also be defined
-  inside other functions (see [Nested functions and closures](#nested-functions-and-closures)).
+- Functions can also be defined inside other functions (see
+  [Nested functions and closures](#nested-functions-and-closures)), and structs inside
+  functions or other structs (see [Nested structs](#nested-structs)).
 - Functions are values: they can be stored in variables, passed to other functions and
   returned from them.
 
@@ -358,6 +359,56 @@ print(p.move(1).norm2())   # 32
 When the compiler knows a value is a struct, calling its method is a direct native call.
 Otherwise the method is looked up when the program runs. Method names must differ from
 field names.
+
+### Nested structs
+
+A struct can be defined inside another struct. Use it through the outer struct's name:
+
+```xe
+struct Invoice:
+    struct Item:
+        name
+        price
+        count = 1
+
+    items = []
+
+    fun total(self):
+        return sum([item.price * item.count for item in self.items])
+
+bill = Invoice()
+append(bill.items, Invoice.Item("tea", 20, 2))
+append(bill.items, Invoice.Item("cake", 50))
+print(bill.total())
+```
+
+This prints `90`. `Invoice.Item` works in `match` patterns and through imports too, as in
+`shop.Invoice.Item(...)`. The inner struct is a separate type: it does not see the outer
+struct's fields, and its name must differ from the outer struct's fields and methods.
+
+A struct can also be defined inside a function, where only that function and the functions
+inside it can use it:
+
+```xe
+fun totals(rows):
+    struct Total:
+        name
+        amount = 0
+
+    result = {}
+    for row in rows:
+        if row[0] not in result:
+            result[row[0]] = Total(row[0])
+        result[row[0]].amount += row[1]
+    return result
+```
+
+Such a struct cannot use the function's variables or parameters. Pass the value in as a
+field or a method argument instead. Its name cannot also be used for a variable in the
+same function.
+
+Both kinds compile to ordinary structs, so they are as fast as structs defined at the top
+level. Enums can only be defined at the top level of a module.
 
 ## Enums
 

@@ -5,6 +5,7 @@ mod compiler;
 mod error;
 mod formatter;
 mod lexer;
+mod nesting;
 mod parser;
 mod semantic;
 

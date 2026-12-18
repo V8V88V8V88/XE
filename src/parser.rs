@@ -449,6 +449,10 @@ impl Parser {
                 methods.push(self.parse_function_def()?);
                 continue;
             }
+            if self.check(&TokenKind::Struct) {
+                methods.push(self.parse_struct_def()?);
+                continue;
+            }
             if self.check(&TokenKind::Pass) {
                 self.advance();
                 self.expect_statement_end()?;

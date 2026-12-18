@@ -6,7 +6,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [x] Command-line flags
 - [x] CSV
-- [ ] Nested structs
+- [x] Nested structs
 - [ ] Logging
 - [ ] Fast top-level variables that functions also use
 - [ ] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
@@ -35,6 +35,12 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [ ] A language server: errors, go to definition and hover in the editor
 
+### Testing
+
+- [ ] Golden-file tests: one `.xe` file per test with its expected output or error next to it
+- [ ] A command that updates the expected output files when the output changes on purpose
+- [ ] Differential tests that run the same program in XE and Python and compare the output
+
 ### Docs
 
 - [ ] A diagram of the compiler stages on the contributing page
@@ -50,6 +56,8 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] SQLite and compression
 - [ ] `xe doc` and `xe bench`
 - [ ] Debugger and profiler support
+- [ ] Fuzzing the compiler with random programs
+- [ ] Benchmarks in CI that fail when a change makes XE slower
 - [ ] Editor support beyond VS Code
 - [ ] An online playground
 - [ ] A stable language specification for 1.0

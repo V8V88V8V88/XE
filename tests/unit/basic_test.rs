@@ -4519,7 +4519,8 @@ fn test_nested_function_errors() {
             "fun f():\n    x = 1\n    fun g():\n        global x\n        nonlocal x\n    g()",
             "both global and nonlocal",
         ),
-        ("fun f():\n    struct P:\n        x\n    return 1", "structs can only be defined at the top level"),
+        ("if true:\n    struct P:\n        x", "structs can only be defined at the top level of a module, inside a function or inside another struct"),
+        ("fun f():\n    enum C:\n        Red\n    return 1", "enums can only be defined at the top level of a module"),
         ("if true:\n    fun f():\n        return 1", "inside another function"),
         ("fun f():\n    for i in range(3):\n        fun g():\n            break\n    return 1", "break can only be used inside a loop"),
         ("fun f():\n    fun g(a, b):\n        return a\n    return g(1)\nf()", "function 'f.g' expects 2 arguments, got 1"),
@@ -4795,4 +4796,72 @@ fn test_pattern_captures_and_duplicate_enum_methods_are_checked() {
         let err = run_xe(source).unwrap_err();
         assert!(err.contains(expected), "{source}: {err}");
     }
+}
+
+#[test]
+fn test_structs_inside_structs() {
+    let source = "struct Invoice:\n    struct Item:\n        name\n        price\n        count = 1\n        fun total(self):\n            return self.price * self.count\n\n    items = []\n    fun total(self):\n        return sum([item.total() for item in self.items])\n\nbill = Invoice()\nappend(bill.items, Invoice.Item(\"tea\", 20, 2))\nappend(bill.items, Invoice.Item(\"cake\", 50))\nprint(bill.total())\nprint(bill.items[0])\nmake = Invoice.Item\nprint(make(\"x\", 1))\nmatch bill.items[1]:\n    case Invoice.Item(name, price, _):\n        print(name, price)\nstruct A:\n    struct B:\n        struct C:\n            v\n        w = 1\n        fun make(self):\n            return A.B.C(self.w)\nprint(A.B().make(), A.B.C(2))\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "90\nInvoice.Item { name: \"tea\", price: 20, count: 2 }\nInvoice.Item { name: \"x\", price: 1, count: 1 }\ncake 50\nA.B.C { v: 1 } A.B.C { v: 2 }\n"
+    );
+}
+
+#[test]
+fn test_structs_inside_functions() {
+    let source = "fun report(rows):\n    struct Total:\n        name\n        amount = 0\n        fun add(self, x):\n            self.amount += x\n\n    totals = {}\n    for row in rows:\n        if row[0] not in totals:\n            totals[row[0]] = Total(row[0])\n        totals[row[0]].add(row[1])\n    return totals\n\nfun other():\n    struct Total:\n        x\n    struct Pair:\n        struct Side:\n            v\n        fun build(self):\n            return Pair.Side(Total(2))\n    return [Total(1), Pair().build()]\n\nfun outer():\n    struct Point:\n        x\n    fun inner():\n        return Point(2)\n    fun shadow():\n        struct Point:\n            y\n        return Point(3)\n    g = lambda v: Point(v * 10)\n    return [inner(), shadow(), g(1), [Point(i) for i in [7]]]\n\nstruct Total:\n    top\nprint(report([[\"a\", 1], [\"b\", 2], [\"a\", 5]]))\nprint(other())\nprint(outer())\nprint(Total(0))\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "{\"a\": Total { name: \"a\", amount: 6 }, \"b\": Total { name: \"b\", amount: 2 }}\n[Total { x: 1 }, Pair.Side { v: Total { x: 2 } }]\n[Point { x: 2 }, Point { y: 3 }, Point { x: 10 }, [Point { x: 7 }]]\nTotal { top: 0 }\n"
+    );
+}
+
+#[test]
+fn test_nested_struct_errors() {
+    let cases = [
+        (
+            "fun f(rate):\n    struct P:\n        x\n        fun g(self):\n            return self.x * rate\n    return P(1).g()\nprint(f(2))",
+            "struct 'P' is defined inside a function, so it cannot use the function's variable 'rate'; pass it in as a field or an argument",
+        ),
+        (
+            "fun f():\n    base = 3\n    struct P:\n        x = base\n    return P()\nprint(f())",
+            "cannot use the function's variable 'base'",
+        ),
+        ("fun f():\n    struct P:\n        x\n    P = 3\n    return P", "'P' is a struct in this function and cannot also be used as a variable"),
+        ("fun f():\n    struct P:\n        x\n    if true:\n        struct P:\n            y\n    return 1", "struct 'P' is defined twice in this function"),
+        ("struct A:\n    Item\n    struct Item:\n        x", "'Item' is already a field, method or struct of 'A'"),
+        ("struct A:\n    struct B:\n        x\nprint(A.B())", "function 'A.B' expects 1 argument, got 0"),
+    ];
+    for (source, expected) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}
+
+#[test]
+fn test_nested_structs_across_modules() {
+    let shop = "struct Invoice:\n    struct Item:\n        name\n        price\n    items = []\n";
+    let main = "import shop\nfrom shop import Invoice\nprint(shop.Invoice.Item(\"a\", 1), Invoice.Item(\"b\", 2))\nmatch Invoice.Item(\"d\", 4):\n    case shop.Invoice.Item(n, p):\n        print(n, p)\nstruct Invoice_Item:\n    z\nprint(Invoice_Item(1))\n";
+    assert_eq!(
+        run_xe_project("main.xe", &[("main.xe", main), ("shop.xe", shop)]).unwrap(),
+        "Invoice.Item { name: \"a\", price: 1 } Invoice.Item { name: \"b\", price: 2 }\nd 4\nInvoice_Item { z: 1 }\n"
+    );
+}
+
+#[test]
+fn test_struct_inside_function_scoping() {
+    let source = "count = 10\nfun f():\n    struct P:\n        x\n    g = lambda P: P + 1\n    fun h(P):\n        return P * 2\n    fun k():\n        P = 5\n        return P\n    return [g(1), h(3), k(), [P for P in [9]], P(0)]\nfun bump():\n    global count\n    count += 1\n    struct S:\n        v\n        fun show(self):\n            return self.v + count\n    return S(1).show()\nfun deep():\n    struct Helper:\n        n\n    struct Outer:\n        struct In:\n            q\n            fun make(self):\n                return Helper(self.q)\n    struct Other:\n        fun make(self):\n            struct Helper:\n                other\n            return Helper(1)\n    return [Outer.In(3).make(), Other().make()]\nprint(f())\nprint(bump())\nprint(deep())\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[2, 6, 5, [9], P { x: 0 }]\n12\n[Helper { n: 3 }, Helper { other: 1 }]\n"
+    );
+    let err = run_xe("fun f(rate):\n    struct Outer:\n        struct In:\n            q\n            fun bad(self):\n                return rate\n    return 1\nprint(f(1))").unwrap_err();
+    assert!(err.contains("struct 'In' is defined inside a function, so it cannot use the function's variable 'rate'"), "{err}");
+    for prefix in ["rate = 0.5\n", ""] {
+        let source = format!("{prefix}fun outer(rate):\n    fun inner():\n        struct P:\n            x\n            fun g(self):\n                return self.x * rate\n        return P(2).g()\n    return inner()\nprint(outer(10))\n");
+        let err = run_xe(&source).unwrap_err();
+        assert!(err.contains("struct 'P' is defined inside a function, so it cannot use the function's variable 'rate'"), "{err}");
+    }
+    let source = "struct A:\n    top\nfun outer():\n    struct A:\n        x\n    fun inner():\n        struct B:\n            fun make(self):\n                return A(1)\n        return B().make()\n    return inner()\nprint(outer())\n";
+    assert_eq!(run_xe(source).unwrap(), "A { x: 1 }\n");
 }

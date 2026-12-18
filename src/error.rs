@@ -191,7 +191,7 @@ impl XeError {
                 "variable '{name}' might not be assigned yet; assign it on every path before using it"
             ),
             XeErrorKind::NestedDefinition => {
-                "structs can only be defined at the top level of a module".to_string()
+                "structs can only be defined at the top level of a module, inside a function or inside another struct".to_string()
             }
             XeErrorKind::InvalidOperation(msg) => msg.clone(),
             XeErrorKind::IoError(msg) => format!("I/O error: {msg}"),
@@ -282,6 +282,13 @@ fn demangle_modules(text: &str) -> String {
             .is_some_and(|c| c.is_alphanumeric() || c == '_');
         if digits > 0 && after[digits..].starts_with('_') && at_word_start {
             rest = &after[digits + 1..];
+            if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                let end = rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                output.push_str(&crate::nesting::display_symbol_body(&rest[..end]));
+                rest = &rest[end..];
+            }
         } else {
             output.push_str("xe_m");
             rest = after;
