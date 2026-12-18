@@ -15,6 +15,13 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.5
+
+### Fixed in v0.3.5
+
+*   `xe update` no longer stops for 30 seconds and fails when one of GitHub's download servers cannot be reached from your network. It now gives each server a few seconds and moves on to the next, says when it is downloading the signature, and tells you to check your connection if every server fails.
+*   The install script now points to `xe setup` after installing, and says so when Rust is not installed yet.
+
 ## New in v0.3.4
 
 *   **`xe setup`**: Checks that the Rust toolchain is ready before your first build. When Rust is missing, it installs it with rustup, and when it is older than 1.100, it offers `rustup update stable`. It then builds a small test program, so a missing C linker is reported together with the command that installs one. `-y` answers yes to every question.
