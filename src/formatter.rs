@@ -12,6 +12,7 @@ enum Line {
 }
 
 pub fn format_source(source: &str) -> XeResult<String> {
+    let line_break = if source.contains("\r\n") { "\r\n" } else { "\n" };
     let source = source.replace("\r\n", "\n");
     let tokens = Lexer::new(&source).tokenize_with_end_lines()?;
     let lines: Vec<&str> = source.split('\n').collect();
@@ -109,7 +110,7 @@ pub fn format_source(source: &str) -> XeResult<String> {
             None,
         ));
     }
-    Ok(formatted)
+    Ok(formatted.replace('\n', line_break))
 }
 
 fn indent_width(text: &str) -> usize {
@@ -214,6 +215,13 @@ mod tests {
         let source = "fun f(a):\n\tif a:\n\t\treturn [a,\n\t\t\ta]\n\treturn f\"{a}  \"\n";
         let once = format(source);
         assert_eq!(format(&once), once);
+    }
+
+    #[test]
+    fn keeps_windows_line_endings() {
+        let tidy = "if true:\r\n    x = 1\r\n";
+        assert_eq!(format(tidy), tidy);
+        assert_eq!(format("if true:\r\n  x = 1  \r\n\r\n"), tidy);
     }
 
     #[test]

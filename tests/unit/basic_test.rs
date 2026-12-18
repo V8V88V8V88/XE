@@ -4082,6 +4082,15 @@ v = 5
 print(a(), v.total(1, 2), [1].total(), v.tag(1, 2))
 g = tag
 print(g(t = "k"), g("k", 1, 2))
+struct Bag:
+    items = []
+    fun add(self, *things):
+        for t in things:
+            self.items.append(t)
+        return length(self.items)
+fun use(bag):
+    return [bag.add(1, 2, 3), bag.add()]
+print(use(Bag()))
 try:
     g(1, xs = [2])
 catch e:
@@ -4089,7 +4098,7 @@ catch e:
 "#;
     assert_eq!(
         run_xe(source).unwrap(),
-        "2 3 1 [5, [1, 2]]\n[\"k\", []] [\"k\", [1, 2]]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
+        "2 3 1 [5, [1, 2]]\n[\"k\", []] [\"k\", [1, 2]]\n[3, 3]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
     );
     for (source, message) in [
         ("fun f(*a, b):\n    pass", "must be the last parameter"),
