@@ -230,6 +230,40 @@ config["runs"] = config["runs"] + 1
 write_file("config.json", to_json(config, 2))
 ```
 
+## CSV
+
+| Function | Purpose |
+| --- | --- |
+| `from_csv(text)` | Parse CSV text into a list of rows, each a list of text |
+| `from_csv(text, true)` | Use the first row as the header, and give each other row as a map |
+| `to_csv(rows)` | Write a list of lists, or a list of maps, as CSV text |
+
+Fields stay text, so convert numbers with `convert(field, "number")`. Quoted fields can
+hold commas, quotes written as `""`, and line breaks. Blank lines are skipped, and both
+`\n` and `\r\n` line endings work. With a header, a short row gets `none` for its
+missing fields, and a row with more fields than the header is an error.
+
+`to_csv` quotes a field only when it needs it. A list of maps gets a header row from the
+keys of the first map, and a later map with a key the first one lacks is an error. `none`
+is written as an empty field.
+
+```xe
+total = 0
+for sale in from_csv(read_file("sales.csv"), true):
+    total += convert(sale.amount, "number")
+print(total)
+
+write_file("report.csv", to_csv([{"item": "tea", "count": 3}, {"item": "milk, oat", "count": 1}]))
+```
+
+`report.csv` then holds:
+
+```text
+item,count
+tea,3
+"milk, oat",1
+```
+
 ## Hashing, base64 and secure random
 
 | Function | Purpose |

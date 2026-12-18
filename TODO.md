@@ -5,7 +5,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 ## Next release
 
 - [x] Command-line flags
-- [ ] CSV
+- [x] CSV
 - [ ] Nested structs
 - [ ] Logging
 - [ ] Fast top-level variables that functions also use

@@ -18,6 +18,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 ## New in v0.3.6
 
 *   **Command-line flags**: `opts, files = flags({"count": 1, "verbose": false})` reads `--count 3` and `--verbose` from the command line, and gives back the other arguments in order. The type of each default decides how its flag is read, and `--help` lists every flag. See [command-line flags](standard-library.md#command-line-flags).
+*   **CSV**: `from_csv(text)` reads CSV into lists of text, and `from_csv(text, true)` gives each row as a map keyed by the header. `to_csv(rows)` writes lists or maps back, quoting fields only where needed. See [CSV](standard-library.md#csv).
 
 ## New in v0.3.5
 
