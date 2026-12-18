@@ -3,6 +3,7 @@ mod builtins;
 mod codegen;
 mod compiler;
 mod error;
+mod formatter;
 mod lexer;
 mod parser;
 mod semantic;
@@ -15,7 +16,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use compiler::{compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE};
+use compiler::{
+    compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE, TEST_DONE_EXIT_CODE,
+    TEST_DONE_VARIABLE,
+};
 
 fn print_usage() {
     eprintln!("XE Programming Language Compiler");
@@ -28,6 +32,9 @@ fn print_usage() {
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
     eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
+    eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
+    eprintln!("  xe fmt -                       Format standard input and print the result");
+    eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -308,6 +315,14 @@ fn install_rust_toolchain() -> Result<(), String> {
     }
 }
 
+fn install_rust_and_find() -> Result<PathBuf, String> {
+    install_rust_toolchain()?;
+    refresh_path_with_cargo_bin();
+    resolve_rustc().ok_or_else(|| {
+        "Rust was installed, but rustc is still not available. Open a new shell or add Cargo's bin directory to PATH, then try again.".to_string()
+    })
+}
+
 fn ensure_rustc_available() -> PathBuf {
     if let Some(rustc) = resolve_rustc() {
         return rustc;
@@ -316,28 +331,201 @@ fn ensure_rustc_available() -> PathBuf {
     eprintln!("XE needs the Rust compiler (rustc) to build programs, but it was not found.");
     let preapproved = env::var("XE_INSTALL_RUST").is_ok_and(|value| value == "1");
     if !preapproved && !prompt_yes_no("Install the Rust toolchain now using rustup (https://rustup.rs)?") {
-        eprintln!("Install Rust from https://rustup.rs/ and run the command again.");
+        eprintln!("Install Rust from https://rustup.rs/ or run `xe setup`, then run the command again.");
         eprintln!("(Set XE_INSTALL_RUST=1 to let XE install it without asking.)");
         std::process::exit(1);
     }
 
     eprintln!("Installing the Rust toolchain with rustup...");
-    if let Err(message) = install_rust_toolchain() {
+    match install_rust_and_find() {
+        Ok(rustc) => {
+            eprintln!("Rust toolchain installed successfully.");
+            rustc
+        }
+        Err(message) => {
+            eprintln!("Error: {message}");
+            eprintln!("Install Rust manually from https://rustup.rs/ and run the command again.");
+            std::process::exit(1);
+        }
+    }
+}
+
+const MIN_RUST_VERSION: &str = env!("CARGO_PKG_RUST_VERSION");
+
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let core = text.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = match parts.next() {
+        Some(part) => part.parse().ok()?,
+        None => 0,
+    };
+    Some((major, minor, patch))
+}
+
+fn parse_rustc_version(output: &str) -> Option<(u64, u64, u64)> {
+    let mut words = output.split_whitespace();
+    if words.next()? != "rustc" {
+        return None;
+    }
+    parse_version(words.next()?)
+}
+
+fn rustc_version_line(rustc: &Path) -> Option<String> {
+    let output = Command::new(rustc).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn rustc_sysroot(rustc: &Path) -> Option<PathBuf> {
+    let output = Command::new(rustc).args(["--print", "sysroot"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    fs::canonicalize(text).ok()
+}
+
+fn rustup_sysroot(rustup: &Path) -> Option<PathBuf> {
+    let output = Command::new(rustup).args(["which", "rustc"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    fs::canonicalize(Path::new(&text).parent()?.parent()?).ok()
+}
+
+fn resolve_rustup() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "rustup.exe" } else { "rustup" };
+    let path_lookup = PathBuf::from(name);
+    if command_available(&path_lookup) {
+        return Some(path_lookup);
+    }
+    let cargo_rustup = cargo_bin_dir()?.join(name);
+    command_available(&cargo_rustup).then_some(cargo_rustup)
+}
+
+fn linker_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Install the Xcode Command Line Tools with `xcode-select --install`, then run `xe setup` again."
+    } else if cfg!(windows) {
+        "Install the Visual Studio Build Tools, or switch to the GNU toolchain with `rustup default stable-x86_64-pc-windows-gnu`, then run `xe setup` again."
+    } else {
+        "Install a C compiler and linker, for example with `sudo apt install build-essential` or `sudo dnf install gcc`, then run `xe setup` again."
+    }
+}
+
+fn check_test_build(rustc: &Path) -> Result<(), String> {
+    let temp_dir = create_private_temp_dir("xe_setup")?;
+    let result = (|| {
+        let source = temp_dir.join("hello.xe");
+        let program = temp_dir.join(if cfg!(windows) { "hello.exe" } else { "hello" });
+        fs::write(&source, "fun main():\n    print(\"ok\")\n\nmain()\n")
+            .map_err(|e| format!("cannot write the test program: {e}"))?;
+        let compiled = compile_in_thread(&source, CompileMode::Program)
+            .map_err(|_| "the test program did not compile".to_string())?;
+        build_binary(rustc, &compiled.code, &program)?;
+        let output = Command::new(&program)
+            .output()
+            .map_err(|e| format!("cannot run the test program: {e}"))?;
+        if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "ok" {
+            Ok(())
+        } else {
+            Err("the test program built, but did not print the expected output".to_string())
+        }
+    })();
+    clean_temp_dir(&temp_dir);
+    result
+}
+
+fn run_setup(args: &[String]) -> i32 {
+    let assume_yes = args.iter().any(|arg| arg == "-y" || arg == "--yes")
+        || env::var("XE_INSTALL_RUST").is_ok_and(|value| value == "1");
+    let ask = |message: &str| assume_yes || prompt_yes_no(message);
+    let minimum = parse_version(MIN_RUST_VERSION).expect("the minimum Rust version is valid");
+
+    println!("Checking for the Rust compiler...");
+    let rustc = match resolve_rustc() {
+        Some(rustc) => rustc,
+        None => {
+            println!("The Rust compiler (rustc) was not found. XE uses it to build programs.");
+            if !ask("Install Rust now with rustup (https://rustup.rs)?") {
+                println!("Install Rust from https://rustup.rs/, then run `xe setup` again.");
+                return 1;
+            }
+            println!("Installing Rust with rustup...");
+            match install_rust_and_find() {
+                Ok(rustc) => rustc,
+                Err(message) => {
+                    eprintln!("Error: {message}");
+                    return 1;
+                }
+            }
+        }
+    };
+
+    let Some(mut line) = rustc_version_line(&rustc) else {
+        eprintln!("Error: cannot read the version of {}", rustc.display());
+        return 1;
+    };
+    println!("Found {line}");
+
+    if parse_rustc_version(&line).is_none_or(|found| found < minimum) {
+        println!("XE needs Rust {MIN_RUST_VERSION} or newer.");
+        let Some(rustup) = resolve_rustup() else {
+            println!("Update Rust from https://rustup.rs/, then run `xe setup` again.");
+            return 1;
+        };
+        if let (Some(selected), Some(managed)) = (rustc_sysroot(&rustc), rustup_sysroot(&rustup))
+            && selected != managed
+        {
+            println!(
+                "The Rust compiler that runs first comes from {}, not from rustup, so `rustup update` cannot update it.",
+                selected.display()
+            );
+            match cargo_bin_dir() {
+                Some(dir) => println!(
+                    "Update it with your package manager, or put {} before it on PATH, then run `xe setup` again.",
+                    dir.display()
+                ),
+                None => println!("Update it with your package manager, then run `xe setup` again."),
+            }
+            return 1;
+        }
+        if !ask("Update Rust now with `rustup update stable`?") {
+            println!("Run `rustup update stable`, then run `xe setup` again.");
+            return 1;
+        }
+        let updated = Command::new(&rustup).args(["update", "stable"]).status();
+        if !updated.is_ok_and(|status| status.success()) {
+            eprintln!("Error: `rustup update stable` did not finish.");
+            return 1;
+        }
+        match rustc_version_line(&rustc) {
+            Some(new_line) if parse_rustc_version(&new_line).is_some_and(|found| found >= minimum) => {
+                println!("Updated to {new_line}");
+                line = new_line;
+            }
+            _ => {
+                eprintln!("Error: Rust is still older than {MIN_RUST_VERSION}. Check that `rustup default stable` is set.");
+                return 1;
+            }
+        }
+    }
+
+    println!("Building a test program...");
+    if let Err(message) = check_test_build(&rustc) {
         eprintln!("Error: {message}");
-        eprintln!("Install Rust manually from https://rustup.rs/ and run the command again.");
-        std::process::exit(1);
+        if message.contains("linker") || message.contains("link.exe") {
+            eprintln!("{}", linker_hint());
+        }
+        return 1;
     }
-
-    refresh_path_with_cargo_bin();
-
-    if let Some(rustc) = resolve_rustc() {
-        eprintln!("Rust toolchain installed successfully.");
-        return rustc;
-    }
-
-    eprintln!("Error: Rust installation completed, but rustc is still not available.");
-    eprintln!("Open a new shell or add Cargo's bin directory to PATH, then retry.");
-    std::process::exit(1);
+    println!("XE is ready to build programs with {line}.");
+    0
 }
 
 #[cfg(unix)]
@@ -900,6 +1088,127 @@ fn starts_test_block(line: &str) -> bool {
     after.len() < rest.len() && after.starts_with(['"', '\''])
 }
 
+fn collect_xe_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let file_type = entry.file_type().map_err(unreadable)?;
+        if file_type.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                collect_xe_files(&path, files)?;
+            }
+        } else if file_type.is_file() && name.ends_with(".xe") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn run_fmt(args: &[String]) -> i32 {
+    let check = args.iter().any(|arg| arg == "--check");
+    let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--check").collect();
+    if let Some(unknown) = paths.iter().find(|arg| arg.starts_with("--")) {
+        eprintln!("Error: unknown option '{unknown}'");
+        eprintln!("Usage: xe fmt [--check] [paths...]");
+        return 1;
+    }
+    if paths.len() == 1 && paths[0] == "-" {
+        let mut source = String::new();
+        if let Err(e) = io::Read::read_to_string(&mut io::stdin(), &mut source) {
+            eprintln!("Error: cannot read standard input: {e}");
+            return 1;
+        }
+        return match formatter::format_source(&source) {
+            Ok(formatted) if check => {
+                if formatted == source {
+                    0
+                } else {
+                    eprintln!("Standard input needs formatting.");
+                    1
+                }
+            }
+            Ok(formatted) => {
+                print!("{formatted}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{}", error.render_with_source(&source));
+                1
+            }
+        };
+    }
+
+    let roots: Vec<PathBuf> = if paths.is_empty() {
+        vec![PathBuf::from(".")]
+    } else {
+        paths.iter().map(PathBuf::from).collect()
+    };
+    let mut files = Vec::new();
+    for root in &roots {
+        if root.is_file() {
+            files.push(root.clone());
+        } else if root.is_dir() {
+            if let Err(message) = collect_xe_files(root, &mut files) {
+                eprintln!("Error: {message}");
+                return 1;
+            }
+        } else {
+            eprintln!("Error: '{}' does not exist", root.display());
+            return 1;
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut changed = 0;
+    let mut failed = 0;
+    for file in &files {
+        let source = match fs::read_to_string(file) {
+            Ok(source) => source,
+            Err(e) => {
+                eprintln!("Error: cannot read '{}': {e}", file.display());
+                failed += 1;
+                continue;
+            }
+        };
+        let formatted = match formatter::format_source(&source) {
+            Ok(formatted) => formatted,
+            Err(error) => {
+                eprintln!("{}: {}", file.display(), error.render_with_source(&source));
+                failed += 1;
+                continue;
+            }
+        };
+        if formatted == source {
+            continue;
+        }
+        changed += 1;
+        if check {
+            println!("{}", file.display());
+        } else if let Err(e) = fs::write(file, &formatted) {
+            eprintln!("Error: cannot write '{}': {e}", file.display());
+            failed += 1;
+        } else {
+            println!("Formatted {}", file.display());
+        }
+    }
+
+    let total = files.len();
+    if check && changed > 0 {
+        let files = if total == 1 { "file" } else { "files" };
+        eprintln!("{changed} of {total} {files} need formatting. Run 'xe fmt' to fix them.");
+    } else if changed == 0 && failed == 0 {
+        match total {
+            0 => println!("No .xe files found."),
+            1 => println!("The file is already formatted."),
+            _ => println!("All {total} files are already formatted."),
+        }
+    }
+    if failed > 0 || (check && changed > 0) { 1 } else { 0 }
+}
+
 fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
     for entry in fs::read_dir(dir).map_err(unreadable)? {
@@ -918,12 +1227,24 @@ fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String
     Ok(())
 }
 
-fn run_test_binary(program: &Path, file: &Path, block: Option<usize>) -> Result<std::process::Output, String> {
+fn test_done_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    format!("xe-test-done-{:016x}", hasher.finish())
+}
+
+fn run_test_binary(
+    program: &Path,
+    file: &Path,
+    block: Option<usize>,
+    token: &str,
+) -> Result<std::process::Output, String> {
     let absolute = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let dir = absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let executable = std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf());
     let mut command = Command::new(executable);
-    command.current_dir(dir).stdin(Stdio::null());
+    command.current_dir(dir).stdin(Stdio::null()).env(TEST_DONE_VARIABLE, token);
     match block {
         Some(index) => command.env(TEST_BLOCK_VARIABLE, index.to_string()),
         None => command.env_remove(TEST_BLOCK_VARIABLE),
@@ -931,16 +1252,39 @@ fn run_test_binary(program: &Path, file: &Path, block: Option<usize>) -> Result<
     command.output().map_err(|e| format!("Failed to run test: {e}"))
 }
 
-fn report_test(label: &str, started: std::time::Instant, outcome: Result<std::process::Output, String>) -> bool {
+fn report_test(
+    label: &str,
+    started: std::time::Instant,
+    outcome: Result<std::process::Output, String>,
+    block: Option<&str>,
+) -> bool {
+    let outcome = outcome.map(|mut output| {
+        let marker = block.map(|token| format!("{token}\n"));
+        let reached = marker.as_ref().is_some_and(|marker| output.stderr.ends_with(marker.as_bytes()));
+        if let (true, Some(marker)) = (reached, &marker) {
+            output.stderr.truncate(output.stderr.len() - marker.len());
+        }
+        (output, reached)
+    });
+    let finished = |(output, reached): &(std::process::Output, bool)| {
+        if block.is_some() {
+            *reached && output.status.code() == Some(TEST_DONE_EXIT_CODE)
+        } else {
+            output.status.success()
+        }
+    };
     match outcome {
-        Ok(output) if output.status.success() => {
+        Ok(output) if finished(&output) => {
             println!("test {label} ... ok ({:.2}s)", started.elapsed().as_secs_f64());
             true
         }
-        Ok(output) => {
+        Ok((output, reached)) => {
             println!("test {label} ... FAILED");
             io::stdout().write_all(&output.stdout).ok();
             io::stderr().write_all(&output.stderr).ok();
+            if block.is_some() && !reached && matches!(output.status.code(), Some(0) | Some(TEST_DONE_EXIT_CODE)) {
+                eprintln!("The program exited before the test finished. Does it call exit() before the end of the test?");
+            }
             false
         }
         Err(message) => {
@@ -973,6 +1317,7 @@ fn run_tests(root: PathBuf) -> i32 {
         return 0;
     }
 
+    let token = test_done_token();
     let rustc = ensure_rustc_available();
     let mut passed = 0;
     let mut failed = Vec::new();
@@ -1002,7 +1347,7 @@ fn run_tests(root: PathBuf) -> i32 {
             }
         };
         if whole_file {
-            if report_test(&file_label, started, run_test_binary(program.path(), file, None)) {
+            if report_test(&file_label, started, run_test_binary(program.path(), file, None, &token), None) {
                 passed += 1;
             } else {
                 failed.push(file_label);
@@ -1012,7 +1357,7 @@ fn run_tests(root: PathBuf) -> i32 {
         for (index, name) in compiled.tests.iter().enumerate() {
             let label = format!("{file_label}: {name}");
             let started = std::time::Instant::now();
-            if report_test(&label, started, run_test_binary(program.path(), file, Some(index))) {
+            if report_test(&label, started, run_test_binary(program.path(), file, Some(index), &token), Some(&token)) {
                 passed += 1;
             } else {
                 failed.push(label);
@@ -1055,6 +1400,9 @@ fn main() {
         "install" => {
             install_binary(&args[2..]);
         }
+        "setup" => {
+            std::process::exit(run_setup(&args[2..]));
+        }
         "compile" => {
             if args.len() < 3 {
                 eprintln!("Error: No input file specified");
@@ -1079,6 +1427,9 @@ fn main() {
                 eprintln!("Usage: xe compile <file.xe> [-o <output>]");
                 std::process::exit(1);
             }
+        }
+        "fmt" => {
+            std::process::exit(run_fmt(&args[2..]));
         }
         "test" => {
             std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));
@@ -1127,7 +1478,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_yes, verify_release_signature};
+    use super::{is_yes, parse_rustc_version, parse_version, verify_release_signature, MIN_RUST_VERSION};
 
     const KEY: &str = "RWRvzb3yqc419eDcThP7ciYXXyJWgiZZr3/Btfs4UcKLcm3ksi0vR6oX";
     const SUMS: &str = "aaaa  xe-x86_64-unknown-linux-gnu.tar.gz\n";
@@ -1136,6 +1487,18 @@ RURvzb3yqc419XiPYzUn7dYGou5+9V9O8MEcPw1vln0vbxYAbbY1VWckuX3PWf0JGSL85GBN+dAyu/RL
 trusted comment: xe v9.9.9
 o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAnWXBaCQ==
 ";
+
+    #[test]
+    fn reads_rustc_versions() {
+        assert_eq!(parse_rustc_version("rustc 1.100.0 (abc 2026-11-01)"), Some((1, 100, 0)));
+        assert_eq!(parse_rustc_version("rustc 1.102.0-nightly (def 2026-12-10)"), Some((1, 102, 0)));
+        assert_eq!(parse_rustc_version("rustc 1.99.1"), Some((1, 99, 1)));
+        assert_eq!(parse_rustc_version("cargo 1.100.0"), None);
+        assert_eq!(parse_rustc_version("rustc"), None);
+        assert_eq!(parse_version(MIN_RUST_VERSION), Some((1, 100, 0)));
+        assert!(parse_version("1.99.9").unwrap() < parse_version(MIN_RUST_VERSION).unwrap());
+        assert!(parse_version("1.100.1").unwrap() > parse_version(MIN_RUST_VERSION).unwrap());
+    }
 
     #[test]
     fn update_prompt_answers() {

@@ -1,16 +1,26 @@
 mod support;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 use support::{error_of, output_of, run_full};
 
+static NEXT_PORT: AtomicU16 = AtomicU16::new(0);
+
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    let base = (std::process::id() % 4000) as u16;
+    let mut last_error = None;
+    for _ in 0..200 {
+        let offset = NEXT_PORT.fetch_add(1, Ordering::SeqCst) % 12000;
+        let port = 20000 + (base + offset) % 12000;
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(_) => return port,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => last_error = Some(e),
+            Err(e) => panic!("cannot bind a test port: {e}"),
+        }
+    }
+    panic!("no free test port after 200 tries: {last_error:?}");
 }
 
 fn connect_with_retry(port: u16) -> TcpStream {

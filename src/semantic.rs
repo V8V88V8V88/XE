@@ -230,6 +230,7 @@ struct FunctionInfo {
     defaults: Vec<TypedExpression>,
     return_type: XeType,
     is_struct: bool,
+    variadic: Option<usize>,
 }
 
 enum ArgSource<'a> {
@@ -268,6 +269,7 @@ struct FunctionState {
     /// Locals definitely assigned at the current point; `None` when unreachable.
     assigned: Option<HashSet<String>>,
     scope_base: usize,
+    defined_once: HashSet<String>,
 }
 
 struct ClosureFrame {
@@ -328,9 +330,16 @@ impl SemanticAnalyzer {
         // Pass 1: Collect function signatures, structs and module-level variables
         for stmt in &program.statements {
             match &stmt.kind {
-                StatementKind::FunctionDef { name, params, body, .. } => {
+                StatementKind::FunctionDef {
+                    name,
+                    params,
+                    defaults,
+                    body,
+                    variadic,
+                } => {
                     self.check_new_definition(name, &stmt.span)?;
-                    self.register_function(name, params, body, None, &stmt.span);
+                    let variadic = variadic.then(|| params.len() - defaults.len());
+                    self.register_function(name, params, body, None, variadic, &stmt.span);
                 }
                 StatementKind::StructDef {
                     name,
@@ -347,6 +356,7 @@ impl SemanticAnalyzer {
                         defaults: Vec::new(),
                         return_type: XeType::Struct(name.clone()),
                         is_struct: true,
+                        variadic: None,
                     });
                     member_names.extend(self.register_methods(name, XeType::Struct(name.clone()), "struct", methods)?);
                     check_unique_names(&member_names, &stmt.span)?;
@@ -376,6 +386,7 @@ impl SemanticAnalyzer {
                             defaults: Vec::new(),
                             return_type: XeType::Enum(name.clone()),
                             is_struct: true,
+                            variadic: None,
                         });
                     }
                     self.enums.insert(
@@ -509,6 +520,7 @@ impl SemanticAnalyzer {
         params: &[String],
         body: &[Statement],
         receiver: Option<XeType>,
+        variadic: Option<usize>,
         span: &Span,
     ) {
         let mut param_types = self
@@ -532,6 +544,7 @@ impl SemanticAnalyzer {
             defaults: Vec::new(),
             return_type,
             is_struct: false,
+            variadic,
         });
 
         let mut declared_globals = Vec::new();
@@ -570,13 +583,14 @@ impl SemanticAnalyzer {
             let StatementKind::FunctionDef {
                 name: method_name,
                 params,
+                defaults,
                 body,
-                ..
+                variadic,
             } = &method.kind
             else {
                 unreachable!("methods are function definitions");
             };
-            if params.is_empty() {
+            if params.is_empty() || (*variadic && params.len() == 1) {
                 return Err(XeError::new(
                     XeErrorKind::InvalidOperation(format!(
                         "method '{method_name}' must take the {kind} as its first parameter, like '{method_name}(self)'"
@@ -586,7 +600,8 @@ impl SemanticAnalyzer {
             }
             names.push(method_name.clone());
             let symbol = method_symbol(owner, method_name);
-            self.register_function(&symbol, params, body, Some(receiver.clone()), &method.span);
+                        let variadic = variadic.then(|| params.len() - defaults.len());
+            self.register_function(&symbol, params, body, Some(receiver.clone()), variadic, &method.span);
             self.method_names
                 .entry(method_name.clone())
                 .or_default()
@@ -726,10 +741,11 @@ impl SemanticAnalyzer {
                 name,
                 params,
                 defaults,
+                variadic,
                 body,
             } => {
                 if self.function.is_some() {
-                    let closure = self.analyze_nested_function(name, params, defaults, body, &stmt.span)?;
+                    let closure = self.analyze_nested_function(name, params, defaults, *variadic, body, &stmt.span)?;
                     let value = self.assign_variable(name, closure, &stmt.span)?;
                     TypedStatementKind::Assignment {
                         name: name.clone(),
@@ -746,41 +762,7 @@ impl SemanticAnalyzer {
             StatementKind::Unpack { targets, value } => {
                 let typed_value = self.analyze_expression(value)?;
                 let typed_value = self.coerce_to_dynamic(typed_value);
-                let mut assignments = Vec::with_capacity(targets.len());
-                for (i, target) in targets.iter().enumerate() {
-                    let item = TypedExpression {
-                        kind: TypedExpressionKind::UnpackItem(i),
-                        ty: XeType::Unknown,
-                        span: target.span.clone(),
-                    };
-                    let kind = match &target.kind {
-                        ExpressionKind::Identifier(name) => TypedStatementKind::Assignment {
-                            name: name.clone(),
-                            value: self.assign_variable(name, item, &stmt.span)?,
-                        },
-                        ExpressionKind::Index { object, index } => {
-                            self.index_assignment(object, index, item, None, &stmt.span)?
-                        }
-                        ExpressionKind::FieldAccess { object, field } => {
-                            self.field_assignment(object, field, item, None, &stmt.span)?
-                        }
-                        _ => {
-                            return Err(XeError::new(
-                                XeErrorKind::ExpectedToken("valid assignment target".to_string()),
-                                Some(target.span.clone()),
-                            ));
-                        }
-                    };
-                    assignments.push(TypedStatement {
-                        kind,
-                        span: stmt.span.clone(),
-                    });
-                }
-                TypedStatementKind::Unpack {
-                    value: typed_value,
-                    count: targets.len(),
-                    assignments,
-                }
+                self.unpack_into(targets, typed_value, &stmt.span)?
             }
             StatementKind::Return { value } => {
                 if self.function.is_none() {
@@ -1030,7 +1012,7 @@ impl SemanticAnalyzer {
                     }
                     fields.push((index, self.analyze_pattern(sub, slots, bound)?));
                 }
-                TypedPattern::Fields { name: display, fields }
+                TypedPattern::Fields { name, fields }
             }
             PatternKind::List { before, rest, after } => {
                 let mut typed_before = Vec::with_capacity(before.len());
@@ -1096,7 +1078,7 @@ impl SemanticAnalyzer {
                 {
                     let display = crate::error::demangle(enum_name);
                     return match variants.iter().find(|(name, _)| name == field) {
-                        Some((_, Some(fields))) => Ok((format!("{enum_name}.{field}"), fields.clone())),
+                        Some((_, Some(fields))) => Ok((variant_symbol(enum_name, field), fields.clone())),
                         Some((_, None)) => Err(XeError::new(
                             XeErrorKind::InvalidOperation(format!(
                                 "variant '{display}.{field}' has no fields; use 'case {display}.{field}:'"
@@ -1329,6 +1311,7 @@ impl SemanticAnalyzer {
             locals: Vec::new(),
             assigned: Some(params.iter().cloned().collect()),
             scope_base: 0,
+            defined_once: functions_defined_once(body),
         });
 
         let typed_body = self.analyze_statements(body);
@@ -1357,6 +1340,7 @@ impl SemanticAnalyzer {
             name: name.to_string(),
             params: params.iter().cloned().zip(param_types).collect(),
             defaults: self.functions[name].defaults.clone(),
+            variadic: self.functions[name].variadic.is_some(),
             locals: state.locals,
             cells,
             body: typed_body,
@@ -1381,11 +1365,54 @@ impl SemanticAnalyzer {
             .collect()
     }
 
+    fn unpack_into(
+        &mut self,
+        targets: &[Expression],
+        value: TypedExpression,
+        span: &Span,
+    ) -> XeResult<TypedStatementKind> {
+        let mut assignments = Vec::with_capacity(targets.len());
+        for (i, target) in targets.iter().enumerate() {
+            let item = TypedExpression {
+                kind: TypedExpressionKind::UnpackItem(i),
+                ty: XeType::Unknown,
+                span: target.span.clone(),
+            };
+            let kind = match &target.kind {
+                ExpressionKind::Identifier(name) => TypedStatementKind::Assignment {
+                    name: name.clone(),
+                    value: self.assign_variable(name, item, span)?,
+                },
+                ExpressionKind::Index { object, index } => self.index_assignment(object, index, item, None, span)?,
+                ExpressionKind::FieldAccess { object, field } => {
+                    self.field_assignment(object, field, item, None, span)?
+                }
+                ExpressionKind::List(inner) if !inner.is_empty() => self.unpack_into(inner, item, span)?,
+                _ => {
+                    return Err(XeError::new(
+                        XeErrorKind::ExpectedToken("valid assignment target".to_string()),
+                        Some(target.span.clone()),
+                    ));
+                }
+            };
+            assignments.push(TypedStatement {
+                kind,
+                span: span.clone(),
+            });
+        }
+        Ok(TypedStatementKind::Unpack {
+            value,
+            count: targets.len(),
+            assignments,
+        })
+    }
+
     fn analyze_nested_function(
         &mut self,
         name: &str,
         params: &[String],
         defaults: &[Expression],
+        variadic: bool,
         body: &[Statement],
         span: &Span,
     ) -> XeResult<TypedExpression> {
@@ -1434,6 +1461,7 @@ impl SemanticAnalyzer {
             locals: Vec::new(),
             assigned: Some(params.iter().cloned().collect()),
             scope_base: scope_index,
+            defined_once: functions_defined_once(body),
         });
 
         let typed_body = self.analyze_statements(body);
@@ -1444,12 +1472,16 @@ impl SemanticAnalyzer {
         self.scopes.truncate(scope_index);
         self.loop_depth = saved_loop_depth;
         let typed_body = typed_body?;
+        let refers_to_itself = frame.captures.iter().any(|captured| captured == name)
+            && self.function.as_ref().is_some_and(|outer| outer.defined_once.contains(name));
 
         Ok(TypedExpression {
             kind: TypedExpressionKind::Closure {
                 name: display,
+                self_name: refers_to_itself.then(|| name.to_string()),
                 params: params.to_vec(),
                 defaults: typed_defaults,
+                variadic,
                 captures: frame.captures,
                 locals: state.locals,
                 cells: sorted(frame.cells),
@@ -1794,6 +1826,7 @@ impl SemanticAnalyzer {
 
             ExpressionKind::UnaryOp { op, operand } => {
                 let o = self.analyze_expression(operand)?;
+                let o = if *op == UnaryOperator::Negate { bool_as_int(o) } else { o };
                 match op {
                     UnaryOperator::Negate => {
                         let ty = if o.ty == XeType::Int { XeType::Int } else { XeType::Number };
@@ -2091,10 +2124,18 @@ impl SemanticAnalyzer {
         let mut typed_clauses = Vec::with_capacity(clauses.len());
         for clause in clauses {
             typed_clauses.push(match clause {
-                ComprehensionClause::For { variables, iterable } => {
+                ComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                } => {
                     let (iterable, variables) = self.loop_variables(variables, iterable, span)?;
                     self.scopes.push(Self::variable_scope(&variables, span));
-                    TypedComprehensionClause::For { variables, iterable }
+                    TypedComprehensionClause::For {
+                        variables,
+                        iterable,
+                        unpack: *unpack,
+                    }
                 }
                 ComprehensionClause::If(condition) => {
                     TypedComprehensionClause::If(self.analyze_condition(condition)?)
@@ -2226,6 +2267,22 @@ impl SemanticAnalyzer {
             op,
             right: Box::new(r),
         };
+        let arithmetic = matches!(
+            op,
+            BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::FloorDivide
+                | BinaryOperator::Modulo
+                | BinaryOperator::Power
+        );
+        let joins_text = op == BinaryOperator::Add && (matches!(l.ty, Text | Unknown) || matches!(r.ty, Text | Unknown));
+        let (l, r) = if arithmetic && !joins_text {
+            (bool_as_int(l), bool_as_int(r))
+        } else {
+            (l, r)
+        };
 
         Ok(match op {
             BinaryOperator::Add => match (&l.ty, &r.ty) {
@@ -2244,7 +2301,7 @@ impl SemanticAnalyzer {
                     Text,
                 ),
                 (List, List) => (node(l, r), List),
-                (Unknown, Number | Int | List | Unknown) | (Number | Int | List, Unknown) => (
+                (Unknown, Number | Int | List | Boolean | Unknown) | (Number | Int | List | Boolean, Unknown) => (
                     node(self.coerce_to_dynamic(l), self.coerce_to_dynamic(r)),
                     Unknown,
                 ),
@@ -2396,6 +2453,79 @@ impl SemanticAnalyzer {
 
     /// Calls `name(receiver?, args...)`: a user function, struct constructor, or builtin.
     fn named_call(
+        &mut self,
+        name: &str,
+        receiver: Option<TypedExpression>,
+        args: &[Expression],
+        span: &Span,
+    ) -> XeResult<(TypedExpressionKind, XeType)> {
+        let Some((info, required)) = self
+            .functions
+            .get(name)
+            .and_then(|info| info.variadic.map(|required| (info, required)))
+        else {
+            return self.bound_call(name, receiver, args, span);
+        };
+        let rest = info.param_names.last().expect("a variadic function has a '*' parameter").clone();
+        let fixed = info.params.len() - 1;
+        let (positional, keywords) = split_arguments(args);
+        if let Some((_, _, keyword_span)) = keywords.iter().find(|(keyword, _, _)| **keyword == rest) {
+            return Err(XeError::new(
+                XeErrorKind::InvalidOperation(format!(
+                    "'{rest}' collects the extra arguments of '{name}' and cannot be given by keyword"
+                )),
+                Some((*keyword_span).clone()),
+            ));
+        }
+        let given = usize::from(receiver.is_some()) + positional.len();
+        if keywords.is_empty() && given < required {
+            return Err(XeError::new(
+                XeErrorKind::InvalidOperation(format!(
+                    "function '{name}' expects {}, got {given}",
+                    argument_count(&format!("at least {required}"))
+                )),
+                Some(span.clone()),
+            ));
+        }
+        if fixed == 0
+            && let Some(receiver) = receiver
+        {
+            let mut items = vec![self.coerce_to_dynamic(receiver)];
+            for arg in &positional {
+                let typed = self.analyze_expression(arg)?;
+                items.push(self.coerce_to_dynamic(typed));
+            }
+            let collected = TypedExpression {
+                kind: TypedExpressionKind::List(items),
+                ty: XeType::List,
+                span: span.clone(),
+            };
+            let keywords: Vec<Expression> = args
+                .iter()
+                .filter(|arg| matches!(arg.kind, ExpressionKind::KeywordArg { .. }))
+                .cloned()
+                .collect();
+            return self.bound_call(name, Some(collected), &keywords, span);
+        }
+        let spread = (fixed - usize::from(receiver.is_some())).min(positional.len());
+        let extras: Vec<Expression> = positional[spread..].iter().map(|arg| (*arg).clone()).collect();
+        let extras_span = extras.first().map_or_else(|| span.clone(), |extra| extra.span.clone());
+        let mut packed: Vec<Expression> = positional[..spread].iter().map(|arg| (*arg).clone()).collect();
+        packed.extend(args.iter().filter(|arg| matches!(arg.kind, ExpressionKind::KeywordArg { .. })).cloned());
+        packed.push(Expression {
+            kind: ExpressionKind::KeywordArg {
+                name: rest,
+                value: Box::new(Expression {
+                    kind: ExpressionKind::List(extras),
+                    span: extras_span.clone(),
+                }),
+            },
+            span: extras_span,
+        });
+        self.bound_call(name, receiver, &packed, span)
+    }
+
+    fn bound_call(
         &mut self,
         name: &str,
         receiver: Option<TypedExpression>,
@@ -2575,9 +2705,9 @@ impl SemanticAnalyzer {
         if !signature.accepts(count) {
             return Err(XeError::new(
                 XeErrorKind::InvalidOperation(format!(
-                    "function '{}' expects {} arguments, got {}",
+                    "function '{}' expects {}, got {}",
                     name,
-                    signature.describe_arity(),
+                    argument_count(&signature.describe_arity()),
                     count
                 )),
                 Some(span.clone()),
@@ -2809,6 +2939,14 @@ fn split_arguments(args: &[Expression]) -> (Vec<&Expression>, Vec<KeywordArgumen
     (positional, keywords)
 }
 
+pub fn argument_count(expected: &str) -> String {
+    if expected == "1" || expected.ends_with(" least 1") || expected.ends_with(" most 1") {
+        format!("{expected} argument")
+    } else {
+        format!("{expected} arguments")
+    }
+}
+
 fn wrong_argument_count(name: &str, required: usize, total: usize, got: usize, span: &Span) -> XeError {
     if required == total {
         return XeError::new(
@@ -2883,13 +3021,7 @@ fn check_unique_names(names: &[String], span: &Span) -> XeResult<()> {
 fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<String>) {
     match &statement.kind {
         StatementKind::Assignment { name, .. } => targets.push(name.clone()),
-        StatementKind::Unpack { targets: items, .. } => {
-            for item in items {
-                if let ExpressionKind::Identifier(name) = &item.kind {
-                    targets.push(name.clone());
-                }
-            }
-        }
+        StatementKind::Unpack { targets: items, .. } => targets.extend(unpack_names(items)),
         StatementKind::Try {
             body,
             catch_variable,
@@ -2991,10 +3123,8 @@ fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonloc
         match &statement.kind {
             StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => add(name, names),
             StatementKind::Unpack { targets, .. } => {
-                for target in targets {
-                    if let ExpressionKind::Identifier(name) = &target.kind {
-                        add(name, names);
-                    }
+                for name in unpack_names(targets) {
+                    add(&name, names);
                 }
             }
             StatementKind::Nonlocal { names: declared } => nonlocals.extend(declared.iter().cloned()),
@@ -3040,6 +3170,143 @@ fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonloc
     }
 }
 
+fn bool_as_int(value: TypedExpression) -> TypedExpression {
+    if value.ty != XeType::Boolean {
+        return value;
+    }
+    let span = value.span.clone();
+    let int = |n: i64| TypedExpression {
+        kind: TypedExpressionKind::Number(NumberLiteral::Int(n)),
+        ty: XeType::Int,
+        span: span.clone(),
+    };
+    TypedExpression {
+        kind: TypedExpressionKind::Conditional {
+            condition: Box::new(value),
+            then_value: Box::new(int(1)),
+            else_value: Box::new(int(0)),
+        },
+        ty: XeType::Int,
+        span: span.clone(),
+    }
+}
+
+fn functions_defined_once(body: &[Statement]) -> HashSet<String> {
+    fn walk(
+        statements: &[Statement],
+        in_loop: bool,
+        defs: &mut HashMap<String, usize>,
+        reassigned: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match &statement.kind {
+                StatementKind::FunctionDef { name, body, .. } => {
+                    *defs.entry(name.clone()).or_default() += 1;
+                    if in_loop {
+                        reassigned.insert(name.clone());
+                    }
+                    let mut declared = Vec::new();
+                    nonlocal_names_deep(body, &mut declared);
+                    reassigned.extend(declared);
+                }
+                StatementKind::Assignment { name, .. } | StatementKind::Const { name, .. } => {
+                    reassigned.insert(name.clone());
+                }
+                StatementKind::Unpack { targets, .. } => reassigned.extend(unpack_names(targets)),
+                StatementKind::For { variables, body, .. } => {
+                    reassigned.extend(variables.iter().cloned());
+                    walk(body, true, defs, reassigned);
+                }
+                StatementKind::While { body, .. } | StatementKind::Repeat { body, .. } => {
+                    walk(body, true, defs, reassigned);
+                }
+                StatementKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    walk(then_block, in_loop, defs, reassigned);
+                    if let Some(else_block) = else_block {
+                        walk(else_block, in_loop, defs, reassigned);
+                    }
+                }
+                StatementKind::Try {
+                    body,
+                    catch_variable,
+                    handler,
+                    finally,
+                } => {
+                    if let Some(name) = catch_variable {
+                        reassigned.insert(name.clone());
+                    }
+                    walk(body, in_loop, defs, reassigned);
+                    for block in handler.iter().chain(finally.iter()) {
+                        walk(block, in_loop, defs, reassigned);
+                    }
+                }
+                StatementKind::Match { cases, .. } => {
+                    for case in cases {
+                        let mut captured = Vec::new();
+                        case.pattern.capture_names(&mut captured);
+                        reassigned.extend(captured);
+                        walk(&case.body, in_loop, defs, reassigned);
+                    }
+                }
+                StatementKind::Nonlocal { names } | StatementKind::Global { names } => {
+                    reassigned.extend(names.iter().cloned());
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut defs = HashMap::new();
+    let mut reassigned = HashSet::new();
+    walk(body, false, &mut defs, &mut reassigned);
+    defs.into_iter()
+        .filter(|(name, count)| *count == 1 && !reassigned.contains(name))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+fn nonlocal_names_deep(statements: &[Statement], names: &mut Vec<String>) {
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::Nonlocal { names: declared } => names.extend(declared.iter().cloned()),
+            StatementKind::FunctionDef { body, .. }
+            | StatementKind::While { body, .. }
+            | StatementKind::Repeat { body, .. }
+            | StatementKind::For { body, .. } => nonlocal_names_deep(body, names),
+            StatementKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                nonlocal_names_deep(then_block, names);
+                if let Some(else_block) = else_block {
+                    nonlocal_names_deep(else_block, names);
+                }
+            }
+            StatementKind::Try {
+                body,
+                handler,
+                finally,
+                ..
+            } => {
+                nonlocal_names_deep(body, names);
+                for block in handler.iter().chain(finally.iter()) {
+                    nonlocal_names_deep(block, names);
+                }
+            }
+            StatementKind::Match { cases, .. } => {
+                for case in cases {
+                    nonlocal_names_deep(&case.body, names);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn sorted(names: HashSet<String>) -> Vec<String> {
     let mut names: Vec<String> = names.into_iter().collect();
     names.sort();
@@ -3063,7 +3330,7 @@ fn check_regex_order(builtin: Builtin, name: &str, args: &[TypedExpression]) -> 
     let rest = if builtin == Builtin::RegexReplace { ", replacement" } else { "" };
     Err(XeError::new(
         XeErrorKind::InvalidOperation(format!(
-            "{name}() takes the text first and the pattern second, but the first argument looks like a pattern; write {name}(text, {literal:?}{rest})"
+            "{name}() takes the text first and the pattern second, but the first argument looks like a pattern; write {name}(text, {literal:?}{rest}), or put the text in a variable first if it is meant literally"
         )),
         Some(first.span.clone()),
     ))

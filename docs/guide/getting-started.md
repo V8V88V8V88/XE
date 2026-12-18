@@ -4,7 +4,7 @@ XE is an expressive, indentation-based programming language that translates into
 
 ## System Prerequisites
 
-Because XE generates Rust code and invokes `rustc` with native optimizations (`-C opt-level=3`), you need the **Rust toolchain** (`rustc` and `cargo`) installed on your system.
+Because XE generates Rust code and invokes `rustc` with native optimizations (`-C opt-level=3`), you need the **Rust toolchain** (`rustc` and `cargo`) installed on your system. After installing XE, you can also run `xe setup`, which installs or updates Rust with rustup if needed. It cannot install the C build tools, so keep the first step of your platform below.
 
 ::: code-group
 
@@ -155,6 +155,14 @@ Expected output:
 ```text
 xe version 0.3.3
 ```
+
+Then check that XE can build programs:
+
+```bash
+xe setup
+```
+
+It installs or updates the Rust compiler if needed, then builds a small test program. The last line starts with `XE is ready to build programs`.
 
 > **PATH Troubleshooting:** If `xe` is not recognized after installation:
 > - **Bash / Zsh:** Ensure `export PATH="$HOME/.local/bin:$PATH"` is present in `~/.bashrc` or `~/.zshrc`.

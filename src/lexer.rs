@@ -168,6 +168,23 @@ impl Lexer {
         }
     }
 
+    pub fn tokenize_with_end_lines(&mut self) -> XeResult<Vec<(Token, usize)>> {
+        let mut tokens = Vec::new();
+        loop {
+            let token = self.next_token()?;
+            let is_eof = token.kind == TokenKind::Eof;
+            let end_line = match token.kind {
+                TokenKind::String(_) | TokenKind::FString(_) => self.line,
+                _ => token.span.line,
+            };
+            tokens.push((token, end_line));
+            if is_eof {
+                break;
+            }
+        }
+        Ok(tokens)
+    }
+
     pub fn tokenize(&mut self) -> XeResult<Vec<Token>> {
         let mut tokens = Vec::new();
 

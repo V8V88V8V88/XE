@@ -160,6 +160,16 @@ print(max(words, key = length))             # banana
 print(min(pairs, key = lambda p: p[1]))     # ["c", 1]
 ```
 
+`permutations`, `combinations` and `product` return every ordering, selection or pairing as a list of lists, in the same order as Python's `itertools`:
+
+```xe
+print(permutations([1, 2, 3], 2))   # [[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]
+print(combinations("abc", 2))       # [["a", "b"], ["a", "c"], ["b", "c"]]
+print(product([0, 1], "xy"))        # [[0, "x"], [0, "y"], [1, "x"], [1, "y"]]
+```
+
+`permutations(items)` without a length uses every item. All three stop with an error instead of building more than 10 million lists.
+
 `*` repeats a list, which is handy for making a grid:
 
 ```xe

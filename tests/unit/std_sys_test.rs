@@ -515,6 +515,12 @@ fn main_runs_after_top_level_code_once() {
     assert_eq!(output_of("fun main():\n    print(\"once\")\nif true:\n    result = [main()]\n"), "once\n");
     assert_eq!(output_of("fun main(n = 2):\n    print(n)\n"), "2\n");
     assert_eq!(output_of("fun helper():\n    print(\"no main\")\nhelper()\n"), "no main\n");
+    assert_eq!(output_of("fun main():\n    print(\"main\")\nif false:\n    main()\n"), "main\n");
+    assert_eq!(
+        output_of("fun main():\n    print(\"main\")\nfor main in [lambda: print(\"other\")]:\n    main()\n"),
+        "other\nmain\n"
+    );
+    assert_eq!(output_of("fun main():\n    xe_main_ran = false\n    print(\"once\")\nmain()\n"), "once\n");
     assert!(error_of("fun main(n):\n    print(n)\n").contains("parameters need default values"));
 }
 
@@ -531,6 +537,22 @@ fn imported_main_and_test_blocks_never_run() {
         .expect("run xe");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_only_globals_do_not_clash_with_imports_in_xe_run() {
+    let dir = scratch_dir();
+    std::fs::write(dir.join("lib.xe"), "x = 1\n").unwrap();
+    std::fs::write(dir.join("main.xe"), "from lib import x\nprint(x)\ntest \"t\":\n    global x\n    x = 2\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_xe"))
+        .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+        .arg("run")
+        .arg(dir.join("main.xe"))
+        .output()
+        .expect("run xe");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -600,4 +622,68 @@ fn test_discovery_accepts_any_spacing_before_the_test_name() {
     assert!(!output.status.success(), "{stdout}");
     assert!(stdout.contains("day.xe: spaced"), "{stdout}");
     assert!(stdout.contains("1 passed; 1 failed"), "{stdout}");
+}
+
+#[test]
+fn test_block_must_finish_to_pass() {
+    let dir = scratch_dir();
+    std::fs::write(dir.join("early.xe"), "exit(0)\ntest \"fails\":\n    assert(false)\n").unwrap();
+    std::fs::write(dir.join("inside.xe"), "test \"exits\":\n    exit(0)\n").unwrap();
+    std::fs::write(dir.join("fine.xe"), "print(\"top\")\ntest \"passes\":\n    assert(true)\n").unwrap();
+    std::fs::write(dir.join("code.xe"), "test \"exit code\":\n    exit(86)\n    assert(false)\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_xe"))
+        .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+        .arg("test")
+        .arg(&dir)
+        .output()
+        .expect("run xe test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("early.xe: fails ... FAILED"), "{stdout}");
+    assert!(stdout.contains("inside.xe: exits ... FAILED"), "{stdout}");
+    assert!(stdout.contains("fine.xe: passes ... ok"), "{stdout}");
+    assert!(stdout.contains("code.xe: exit code ... FAILED"), "{stdout}");
+    assert!(stderr.contains("exited before the test finished"), "{stderr}");
+    assert!(stdout.contains("1 passed; 3 failed"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fmt_reindents_files_and_checks_them() {
+    let dir = scratch_dir();
+    let messy = "fun f(a):\n  if a:   \n\treturn [a,\n\t  a]\n\n\n\n\n  # done\n  return \"\"\"\n  kept  \"\"\"\n";
+    let tidy = "fun f(a):\n    if a:\n        return [a,\n          a]\n\n\n    # done\n    return \"\"\"\n  kept  \"\"\"\n";
+    std::fs::write(dir.join("messy.xe"), messy).unwrap();
+    std::fs::write(dir.join("tidy.xe"), tidy).unwrap();
+    let xe = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_xe")).args(args).arg(&dir).output().expect("run xe fmt");
+
+    let check = xe(&["fmt", "--check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let listed = String::from_utf8_lossy(&check.stdout);
+    assert!(listed.contains("messy.xe") && !listed.contains("tidy.xe"), "{listed}");
+    assert_eq!(std::fs::read_to_string(dir.join("messy.xe")).unwrap(), messy);
+
+    let format = xe(&["fmt"]);
+    assert_eq!(format.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("messy.xe")).unwrap(), tidy);
+    let again = xe(&["fmt", "--check"]);
+    assert_eq!(again.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("All 2 files are already formatted"));
+
+    std::fs::write(dir.join("broken.xe"), "x = \"open\n").unwrap();
+    let broken = xe(&["fmt"]);
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("broken.xe"));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_xe"))
+        .args(["fmt", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run xe fmt -");
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), messy.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), tidy);
+    let _ = std::fs::remove_dir_all(&dir);
 }

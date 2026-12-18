@@ -129,11 +129,12 @@ impl CodeGenerator {
                     name,
                     params,
                     defaults,
+                    variadic,
                     locals,
                     cells,
                     body,
                     return_type,
-                } => self.generate_function(name, params, defaults, locals, cells, body, return_type),
+                } => self.generate_function(name, params, defaults, *variadic, locals, cells, body, return_type),
                 TypedStatementKind::StructDef {
                     name,
                     fields,
@@ -229,6 +230,7 @@ impl CodeGenerator {
         name: &str,
         params: &[(String, XeType)],
         defaults: &[TypedExpression],
+        variadic: bool,
         locals: &[(String, XeType)],
         cells: &[String],
         body: &[TypedStatement],
@@ -305,12 +307,14 @@ impl CodeGenerator {
         self.line(&cached_function_value(
             &function_value_name(name),
             &format!(
-                "xe_user_function({:?}, vec![{}], {}, {}, Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {} }}))",
+                "{}xe_user_function({:?}, vec![{}], {}, {}, Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {} }})){}",
+                if variadic { "xe_variadic(" } else { "" },
                 display_name(name),
                 names,
                 params.len() - defaults.len(),
                 default_values,
                 call,
+                if variadic { ")" } else { "" },
             ),
         ));
         self.emit("\n");
@@ -344,7 +348,7 @@ impl CodeGenerator {
             match fields {
                 None => self.line(&cached_function_value(
                     &symbol,
-                    &format!("xe_make_enum({display:?}, &[], vec![], {methods_function})"),
+                    &format!("xe_make_enum({display:?}, {symbol:?}, &[], vec![], {methods_function})"),
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -361,7 +365,7 @@ impl CodeGenerator {
                         .collect::<Vec<_>>()
                         .join(", ");
                     self.line(&format!(
-                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
+                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, {symbol:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
                     ));
                     let args = (0..fields.len())
                         .map(|i| format!("__xe_args[{i}].clone()"))
@@ -404,8 +408,9 @@ impl CodeGenerator {
             .join(", ");
         self.line(&format!("fn {name}({params}) -> XeValue {{"));
         self.line(&format!(
-            "    xe_make_struct({:?}, &[{}], vec![{}], {})",
+            "    xe_make_struct({:?}, {:?}, &[{}], vec![{}], {})",
             display_name(name),
+            name,
             field_literals,
             field_values,
             methods_function
@@ -592,7 +597,7 @@ impl CodeGenerator {
                 iterable,
                 body,
             } => {
-                let (header, bindings) = self.loop_header(variables, iterable);
+                let (header, bindings) = self.loop_header(variables, iterable, false);
                 self.line(&format!("{header} {{"));
                 self.generate_loop_body(body, variables, &bindings);
                 self.line("}");
@@ -949,7 +954,12 @@ impl CodeGenerator {
         }
     }
 
-    fn loop_header(&mut self, variables: &[(String, XeType)], iterable: &TypedExpression) -> (String, String) {
+    fn loop_header(
+        &mut self,
+        variables: &[(String, XeType)],
+        iterable: &TypedExpression,
+        unpack: bool,
+    ) -> (String, String) {
         let range_args = match &iterable.kind {
             TypedExpressionKind::BuiltinCall {
                 builtin: Builtin::Range,
@@ -985,7 +995,7 @@ impl CodeGenerator {
             }
         };
         let bindings = match variables {
-            [(name, ty)] => format!("{} ", self.binding(name, ty, &convert(item, &item_type, ty))),
+            [(name, ty)] if !unpack => format!("{} ", self.binding(name, ty, &convert(item, &item_type, ty))),
             _ => {
                 let mut code = format!(
                     "let __xe_parts = xe_unpack({}, {}); ",
@@ -1314,13 +1324,15 @@ impl CodeGenerator {
             } => self.lambda(params, captures, cells, body),
             TypedExpressionKind::Closure {
                 name,
+                self_name,
                 params,
                 defaults,
+                variadic,
                 captures,
                 locals,
                 cells,
                 body,
-            } => self.closure(name, params, defaults, captures, locals, cells, body),
+            } => self.closure(name, self_name.as_deref(), params, defaults, *variadic, captures, locals, cells, body),
             TypedExpressionKind::Index { object, index } => {
                 let (target, function) = if object.ty == XeType::Text {
                     (XeType::Text, "xe_text_index")
@@ -1413,8 +1425,12 @@ impl CodeGenerator {
         let mut open = 0;
         for clause in clauses {
             match clause {
-                TypedComprehensionClause::For { variables, iterable } => {
-                    let (header, bindings) = self.loop_header(variables, iterable);
+                TypedComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                } => {
+                    let (header, bindings) = self.loop_header(variables, iterable, *unpack);
                     code.push_str(&format!("{header} {{ {bindings}"));
                     let scope = self.scope_for(variables);
                     self.scopes.push(scope);
@@ -1794,8 +1810,10 @@ impl CodeGenerator {
     fn closure(
         &mut self,
         name: &str,
+        self_name: Option<&str>,
         params: &[String],
         defaults: &[TypedExpression],
+        variadic: bool,
         captures: &[String],
         locals: &[(String, XeType)],
         cells: &[String],
@@ -1811,8 +1829,20 @@ impl CodeGenerator {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let (copies, mut header, mut scope) = self.capture_environment(params, captures);
+        let outer_captures = captures
+            .iter()
+            .filter(|captured| Some(captured.as_str()) != self_name)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (copies, mut header, mut scope) = self.capture_environment(params, &outer_captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
+        if let Some(own) = self_name
+            && !params.iter().any(|param| param == own)
+        {
+            scope.insert(own.to_string(), self.local_for(own, &XeType::Unknown));
+            let code = self.binding(own, &XeType::Unknown, "xe_self_function(&__xe_self)");
+            header.push_str(&format!("{code} "));
+        }
         for (i, param) in params.iter().enumerate() {
             scope.insert(param.clone(), self.local_for(param, &XeType::Unknown));
             let code = self.binding(param, &XeType::Unknown, &format!("__xe_args[{i}].clone()"));
@@ -1846,10 +1876,17 @@ impl CodeGenerator {
             .map(|param| format!("{param:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
-            "{{ {copies}xe_user_function({name:?}, vec![{names}], {}, vec![{default_values}], Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}})) }}",
+        let function = format!(
+            "xe_user_function({name:?}, vec![{names}], {}, __xe_defaults, Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ {header}\n{body_code}}}))",
             params.len() - defaults.len(),
-        )
+        );
+        let function = if variadic { format!("xe_variadic({function})") } else { function };
+        let defaults = format!("let __xe_defaults: Vec<Rc<dyn Fn() -> XeValue>> = vec![{default_values}]; ");
+        if self_name.is_some() {
+            format!("{{ {copies}{defaults}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
+        } else {
+            format!("{{ {copies}{defaults}{function} }}")
+        }
     }
 
     fn local(&self, name: &str) -> Option<Local> {
@@ -2235,7 +2272,7 @@ impl AssignmentFlow {
                 let saved = self.assigned.clone();
                 for clause in clauses {
                     match clause {
-                        TypedComprehensionClause::For { variables, iterable } => {
+                        TypedComprehensionClause::For { variables, iterable, .. } => {
                             self.expression(iterable);
                             self.assigned.extend(variables.iter().map(|(name, _)| name.clone()));
                         }
@@ -2379,7 +2416,7 @@ fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>
         TypedExpressionKind::Comprehension { kind, clauses } => {
             for clause in clauses {
                 match clause {
-                    TypedComprehensionClause::For { variables, iterable } => {
+                    TypedComprehensionClause::For { variables, iterable, .. } => {
                         names.extend(variables.iter().map(|(name, _)| name.clone()));
                         names_in_expression(iterable, names);
                     }

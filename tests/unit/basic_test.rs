@@ -3194,10 +3194,19 @@ print(early())
         run_xe(source).unwrap().trim(),
         "big\n16\n0\n3\nv 1\nw 1\nv 2\nw 2\nrep\nrep\ncaught q\ndone\n9\nnone"
     );
-    for source in ["if true: if true: print(1)", "x = 1; if x: print(1)", "if true: for i in []: pass"] {
+    for source in [
+        "if true: if true: print(1)",
+        "x = 1; if x: print(1)",
+        "if true: for i in []: pass",
+        "pass; enum E:\n    A",
+        "if true: match 1:\n    case 1:\n        pass",
+        "x = 1; test \"t\":\n    pass",
+    ] {
         let err = run_xe(source).unwrap_err();
         assert!(err.contains("must start on its own line"), "{source}: {err}");
     }
+    assert_eq!(run_xe("enum = 3; match = 4; test = 5\nif true: print(enum, match, test)").unwrap(), "3 4 5\n");
+    assert!(run_xe("print(fooxe_v_2Ab_c)").unwrap_err().contains("undefined variable 'fooxe_v_2Ab_c'"));
 }
 
 #[test]
@@ -3528,7 +3537,7 @@ fn test_enum_errors() {
         ("c = Shape.Circle(1)\nc.radius = 2", "enum values cannot be changed"),
         ("fun f(s):\n    s.radius = 5\nf(Shape.Circle(1))", "enum values cannot be changed"),
         ("print(Color.Red())", "'Color.Red' has no fields"),
-        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 arguments, got 0"),
+        ("print(Shape.Circle())", "function 'Shape.Circle' expects 1 argument, got 0"),
         ("print(Shape.Rect(width = 1, depth = 2))", "variant 'Shape.Rect' has no field named 'depth'"),
         ("m = {Shape.Circle(1): 1}", "Shape.Circle has fields, so it cannot be used as a map key"),
         ("fun f(s):\n    return s.width\nprint(f(Shape.Circle(1)))", "Shape.Circle has no field 'width'"),
@@ -3770,6 +3779,45 @@ fun describe(light):
 }
 
 #[test]
+fn test_same_named_enums_and_structs_in_two_modules_stay_apart() {
+    let shared = "enum E:\n    A\n    B(x)\n\nstruct P:\n    x\n";
+    let output = run_xe_project(
+        "main.xe",
+        &[
+            (
+                "main.xe",
+                r#"import a
+import b
+
+m = {a.E.A: 1, b.E.A: 2}
+print(length(m), m[a.E.A], m[b.E.A])
+print(a.E.A == b.E.A, a.E.A == a.E.A, a.E.B(1) == b.E.B(1), a.E.B(1) == a.E.B(1))
+print(a.P(x = 1) == b.P(x = 1), a.P(x = 1) == a.P(x = 1))
+match b.E.B(3):
+    case a.E.B(x):
+        print("a", x)
+    case b.E.B(x):
+        print("b", x)
+match a.P(x = 5):
+    case b.P(x = v):
+        print("b", v)
+    case a.P(x = v):
+        print("a", v)
+print(a.E.A, b.E.B(2), b.P(x = 1))
+"#,
+            ),
+            ("a.xe", shared),
+            ("b.xe", shared),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        "2 1 2\nfalse true false true\nfalse true\nb 3\na 5\nE.A E.B(x: 2) P { x: 1 }\n"
+    );
+}
+
+#[test]
 fn test_enums_with_sets_json_and_one_line_cases() {
     let source = r#"
 enum Color:
@@ -3942,6 +3990,313 @@ print(named(), early())
 }
 
 #[test]
+fn test_booleans_count_as_one_and_zero_in_arithmetic() {
+    let source = r#"
+c = 0
+x = 0
+c += x == 0
+print(c)
+print(true + true, true * 3, 5 - true, true / 2, -true, 2 ** false, 7 % true, 7 // true)
+print(sum([v > 1 for v in [1, 2, 3]]), sum(n % 2 == 1 for n in [3, 1, 4]))
+fun f(a, b):
+    return a + b
+print(f(true, true), f(1, false), f("a", true))
+print("n" + true, [1] * true, "ab" * true)
+d = {"k": true}
+print(d["k"] + 1, d["k"] * 2.5)
+count = 0
+for n in [3, 1, 4, 1, 5]:
+    count += n > 2
+print(count)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "1\n2 3 4 0.5 -1 1 0 7\n2 2\n2 1 atrue\nntrue [1] ab\n2 2.5\n3\n"
+    );
+    assert!(run_xe("print(true & false)").unwrap_err().contains("not defined for boolean and boolean"));
+}
+
+#[test]
+fn test_variadic_arguments() {
+    let source = r#"
+fun total(*nums):
+    s = 0
+    for n in nums:
+        s += n
+    return s
+
+fun opt(a, b=10, *rest):
+    print(a, b, rest)
+
+print(total(), total(1, 2, 3))
+opt(1)
+opt(1, 2, 3, 4)
+opt(a=5)
+opt(1, b=7)
+f = opt
+f(9)
+f(9, 8, 7, 6)
+
+struct Bag:
+    items = []
+    fun add(self, *things):
+        for t in things:
+            self.items.append(t)
+        return length(self.items)
+
+b = Bag()
+print(b.add(1, 2, 3), b.add(), b.items)
+
+fun outer():
+    fun inner(x, *more):
+        return [x, more]
+    h = inner
+    print(inner(1), inner(1, 2, 3), h(7, 8))
+outer()
+
+fun fresh(*xs):
+    xs.append(1)
+    return xs
+print(fresh(), fresh())
+g = total
+fun need(a, *rest):
+    return rest
+h = need
+try:
+    h()
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "0 6\n1 10 []\n1 2 [3, 4]\n5 10 []\n1 7 []\n9 10 []\n9 8 [7, 6]\n3 3 [1, 2, 3]\n[1, []] [1, [2, 3]] [7, [8]]\n[1] [1]\nfunction 'need' expects at least 1 argument, got 0\n"
+    );
+    let source = r#"
+fun a(x = total(1, 2)):
+    return x
+fun none_given(x = total()):
+    return x
+fun total(*n):
+    return length(n)
+fun tag(t, *xs):
+    return [t, xs]
+v = 5
+print(a(), v.total(1, 2), [1].total(), v.tag(1, 2), none_given())
+g = tag
+print(g(t = "k"), g("k", 1, 2))
+struct Bag:
+    items = []
+    fun add(self, *things):
+        for t in things:
+            self.items.append(t)
+        return length(self.items)
+fun use(bag):
+    return [bag.add(1, 2, 3), bag.add()]
+print(use(Bag()))
+try:
+    g(1, xs = [2])
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "2 3 1 [5, [1, 2]] 0\n[\"k\", []] [\"k\", [1, 2]]\n[3, 3]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
+    );
+    for (source, message) in [
+        ("fun f(*a, b):\n    pass", "must be the last parameter"),
+        ("fun f(*a, *b):\n    pass", "must be the last parameter"),
+        ("fun f(a, *rest):\n    pass\nf(1, rest=[2])", "cannot be given by keyword"),
+        ("fun f(a, *rest):\n    pass\nf()", "expects at least 1 argument, got 0"),
+    ] {
+        let error = run_xe(source).unwrap_err();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+}
+
+#[test]
+fn test_nested_unpacking() {
+    let source = r#"
+points = [[1, 2], [3, 4]]
+for i, [r, c] in enumerate(points):
+    print(i, r, c)
+for i, (r, c) in enumerate(points):
+    print(i, r + c)
+a, [b, c] = 1, [2, 3]
+x, (y, [z, w]) = [1, [2, [3, 4]]]
+print(a, b, c, x, y, z, w)
+print([r * c for i, [r, c] in enumerate(points)])
+print([[i, z] for i, [a2, [b2, z]] in enumerate([[0, [1, 2]], [3, [4, 5]]]) if z > 2])
+grid = {}
+for (r, c), v in [[[0, 0], "a"], [[1, 2], "b"]]:
+    grid[[r, c]] = v
+print(grid)
+fun f(pairs):
+    total = 0
+    for k, [p, q] in enumerate(pairs):
+        if k == 1:
+            continue
+        total += p * q
+        if k == 2:
+            break
+    return total
+print(f([[1, 2], [10, 10], [3, 3], [100, 100]]))
+for (a, b) in [[1, 2]]:
+    print(a, b)
+try:
+    for i, [r, c] in enumerate([[1, 2, 3]]):
+        print(r)
+catch e:
+    print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "0 1 2\n1 3 4\n0 3\n1 7\n1 2 3 1 2 3 4\n[2, 12]\n[[1, 5]]\n{[0, 0]: \"a\", [1, 2]: \"b\"}\n11\n1 2\ntoo many values to unpack (expected 2, got 3)\n"
+    );
+    assert!(run_xe("a, [] = 1, []").is_err());
+    let source = r#"
+for [a] in [[1]]:
+    print(a)
+for (a) in [[1]]:
+    print(a)
+for (a,) in [[1]]:
+    print(a)
+for [[a]] in [[[1]]]:
+    print(a)
+print([a for [a] in [[5]]], [a for (a) in [[5]]], [x for i, [x] in enumerate([[42]])])
+x = 10
+fun local():
+    a, [x] = 0, [2]
+    return x
+fun outer():
+    fun g():
+        nonlocal y
+        return y
+    a, [y] = 0, [5]
+    return g()
+fun rebound():
+    fun f(n):
+        return "old" if n == 0 else f(n - 1)
+    saved = f
+    a, [f] = 0, [lambda n: "new"]
+    return saved(1)
+b, [t] = 1, [7]
+fun read_top():
+    return t
+print(local(), x, outer(), rebound(), read_top())
+"#;
+    assert_eq!(run_xe(source).unwrap(), "1\n[1]\n1\n1\n[5] [[5]] [42]\n2 10 5 new 7\n");
+    assert!(run_xe("const C = 1\na, [C] = 0, [2]").unwrap_err().contains("cannot assign to constant 'C'"));
+    assert!(run_xe("print([x for i, [x] in enumerate([[1, 2]])])").unwrap_err().contains("expected 1, got 2"));
+    let deep = format!("for {}a{} in []:\n    pass", "[".repeat(5000), "]".repeat(5000));
+    assert!(run_xe(&deep).unwrap_err().contains("nested too deeply"));
+}
+
+#[test]
+fn test_permutations_combinations_and_product() {
+    let source = r#"
+print(permutations([1, 2, 3]))
+print(permutations("abcd", 2)[5], length(permutations("abcd", 2)), permutations([1], 3))
+print(combinations([1, 2, 3, 4], 2), combinations("abc", 0))
+print(product([1, 2], "ab"), product([1, 2], []), length(product(range(3), range(4), range(2))))
+print(length(combinations(list(range(128)), 128)), product(range(300), range(300), range(300), []))
+p = permutations(list(range(5)))
+print(p[59], p[119], combinations(list(range(6)), 3)[7])
+f = permutations
+print(f([1, 2]))
+for bad in [lambda: permutations(list(range(12))), lambda: combinations([1], -1)]:
+    try:
+        bad()
+    catch e:
+        print(e)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]\n\
+[\"b\", \"d\"] 12 []\n\
+[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]] [[]]\n\
+[[1, \"a\"], [1, \"b\"], [2, \"a\"], [2, \"b\"]] [] 24\n1 []\n\
+[2, 1, 4, 3, 0] [4, 3, 2, 1, 0] [0, 3, 4]\n\
+[[1, 2], [2, 1]]\n\
+permutations() would make more than 10000000 lists; use fewer items\n\
+combinations() length must not be negative, got -1\n"
+    );
+    assert_eq!(run_xe("fun product(x):\n    return x * 2\nprint(product(3))").unwrap(), "6\n");
+}
+
+#[test]
+fn test_recursive_nested_functions_keep_their_meaning() {
+    let source = r#"
+fun make():
+    fun f(n):
+        if n <= 1:
+            return 1
+        return n * f(n - 1)
+    return f
+
+fun reassigned():
+    fun k(n):
+        return k(n) if n > 0 else "first"
+    first = k
+    k = lambda n: "second"
+    return first(1)
+
+fun in_loop():
+    found = []
+    for i in range(2):
+        fun r(n):
+            return i if n == 0 else r(n - 1)
+        append(found, r)
+    return [f(2) for f in found]
+
+fun changed_inside():
+    fun g(n):
+        nonlocal g
+        g = lambda n: "replaced"
+        return "original"
+    fun call():
+        return g(0)
+    return [call(), call()]
+
+fun rebound_by_parent():
+    fun f(n):
+        return 1
+    saved = []
+    fun define():
+        nonlocal f
+        fun f(n):
+            return "self" if n == 0 else f(n - 1)
+        saved.append(f)
+    define()
+    fun other(n):
+        return "changed"
+    fun rebind():
+        nonlocal f
+        f = other
+    rebind()
+    return saved[0](1)
+
+fun default_from_outside():
+    base = 10
+    fun f(n, step = base):
+        return step if n == 0 else f(n - 1)
+    base = 20
+    return f(1)
+
+print(rebound_by_parent(), default_from_outside())
+g = make()
+print(g(5), reassigned(), in_loop(), changed_inside())
+total = 0
+for i in range(20000):
+    total += make()(3)
+print(total)
+"#;
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "changed 20\n120 second [1, 1] [\"original\", \"replaced\"]\n120000\n"
+    );
+}
+
+#[test]
 fn test_closures_over_loop_variables_bind_per_iteration() {
     let source = r#"
 fs = []
@@ -3989,6 +4344,10 @@ fn test_nested_function_errors() {
         (
             "fun f():\n    y = 1\n    fun g():\n        nonlocal x\n        x = 2\n    g()",
             "no variable named 'x' in an enclosing function",
+        ),
+        (
+            "fun f():\n    for i in range(1):\n        pass\n    fun g():\n        nonlocal i\n        i = 5\n    g()",
+            "no variable named 'i' in an enclosing function",
         ),
         (
             "fun f():\n    x = 1\n    fun g(x):\n        nonlocal x\n    g(1)",

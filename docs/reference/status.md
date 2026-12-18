@@ -15,6 +15,29 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.4
+
+*   **`xe setup`**: Checks that the Rust toolchain is ready before your first build. When Rust is missing, it installs it with rustup, and when it is older than 1.100, it offers `rustup update stable`. It then builds a small test program, so a missing C linker is reported together with the command that installs one. `-y` answers yes to every question.
+*   **Clearer `xe update` output**: `xe update` now shows the current and latest version, and says when the release signature and checksum have been verified. Before, it printed status lines from the update library that talked about "exe" files on every platform.
+*   **Booleans in arithmetic**: `true` counts as 1 and `false` as 0 in `+`, `-`, `*`, `/`, `//`, `%` and `**`, and in `sum()`. `count += x == 0` adds one for each match, and `sum(n > 2 for n in items)` counts the items above 2. Joined with text, a boolean is still written as `true` or `false`.
+*   **`xe fmt`**: Formats `.xe` files: 4-space indentation, no trailing spaces, at most two blank lines in a row. Comments and strings are kept as written. `xe fmt --check` lists the files that need it, for CI.
+*   **Any number of arguments**: `fun total(*numbers)` and `fun greet(greeting, *names)` collect extra arguments into a list.
+*   **Nested unpacking**: `for i, [r, c] in enumerate(points)`, `[r * c for i, (r, c) in pairs]` and `a, [b, c] = 1, [2, 3]` unpack items that are themselves lists, to any depth.
+*   **`permutations`, `combinations` and `product`**: Every ordering, selection or pairing of items as a list of lists, in the same order as Python's `itertools`. They stop with an error instead of building more than 10 million lists. Programs that already use these names keep working.
+*   **Change: a test block has to finish to pass**: `xe test` used to count a test block as passed if the program exited with status 0, even when an `exit(0)` at the top level ended the program before the block ran. Now the block has to run to its end. A block that exits early fails with a note saying so.
+*   **Change: enums and structs from different modules stay apart**: Two modules that each define `enum E` with a variant `A` used to produce values that were equal and shared one map key. Now `a.E.A == b.E.A` is false, and the two are separate keys. The same goes for structs with the same name, and for `match` patterns.
+
+### Fixed in v0.3.4
+
+*   A nested function that calls itself by name no longer leaks memory each time the function around it runs.
+*   `main()` now runs after the top-level code unless it actually ran. Before, `if false: main()`, or a loop variable named `main`, kept it from running.
+*   A `global` declared inside a test block no longer breaks an import of the same name under `xe run`.
+*   `xe setup` explains when the Rust compiler that runs first is not managed by rustup, so `rustup update` cannot update it.
+*   `enum`, `match` and `test` blocks after `:` or `;` on one line are now rejected, as other blocks are.
+*   `nonlocal` no longer accepts a loop variable after its loop has ended.
+*   The error for a regex argument that looks like a pattern now says how to pass literal text.
+*   Error messages show undefined names exactly as they were written.
+
 ## New in v0.3.3
 
 *   **Breaking: lambdas use variables by reference**: A lambda now sees later changes to the variables it uses, as in Python. Before, it kept a copy of their values from when it was created. Each iteration of a `for` loop still gets its own loop variable, so lambdas made in a loop keep that iteration's value.

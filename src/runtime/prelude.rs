@@ -599,13 +599,13 @@ enum XeKey {
 
 #[derive(Clone)]
 struct XeEnumKey {
-    name: String,
+    id: &'static str,
     value: XeValue,
 }
 
 impl PartialEq for XeEnumKey {
     fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
+        self.id == other.id
     }
 }
 
@@ -613,7 +613,7 @@ impl Eq for XeEnumKey {}
 
 impl std::hash::Hash for XeEnumKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.name.hash(state);
+        self.id.hash(state);
     }
 }
 
@@ -660,7 +660,7 @@ impl XeKey {
                     ));
                 }
                 Ok(XeKey::Enum(XeEnumKey {
-                    name: object.name.clone(),
+                    id: object.id,
                     value: value.clone(),
                 }))
             }
@@ -944,6 +944,7 @@ impl<V> XeMap<V> {
 #[derive(Clone)]
 struct XeStruct {
     name: String,
+    id: &'static str,
     fields: Vec<(String, XeValue)>,
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
@@ -972,6 +973,7 @@ struct XeFunction {
     max_args: Option<usize>,
     params: Vec<&'static str>,
     defaults: Vec<Rc<dyn Fn() -> XeValue>>,
+    variadic: bool,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
 }
 
@@ -1058,6 +1060,7 @@ impl XeValue {
     fn as_num(&self) -> XeNum {
         match self {
             XeValue::Number(n) => *n,
+            XeValue::Boolean(b) => XeNum::Int(*b as i64),
             other => xe_runtime_error(&format!("expected a number, got {}", other.type_name())),
         }
     }
@@ -1116,6 +1119,7 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
 
 fn xe_make_struct(
     name: &str,
+    id: &'static str,
     field_names: &[&str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
@@ -1127,6 +1131,7 @@ fn xe_make_struct(
         .collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         name: name.to_string(),
+        id,
         fields,
         methods,
         is_enum: false,
@@ -1135,6 +1140,7 @@ fn xe_make_struct(
 
 fn xe_make_enum(
     name: &str,
+    id: &'static str,
     field_names: &[&str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
@@ -1146,6 +1152,7 @@ fn xe_make_enum(
         .collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         name: name.to_string(),
+        id,
         fields,
         methods,
         is_enum: true,
@@ -1164,6 +1171,7 @@ fn xe_function(
         max_args,
         params: Vec::new(),
         defaults: Vec::new(),
+        variadic: false,
         call,
     }))
 }
@@ -1181,13 +1189,52 @@ fn xe_user_function(
         max_args: Some(params.len()),
         params,
         defaults,
+        variadic: false,
         call,
     }))
+}
+
+fn xe_variadic(value: XeValue) -> XeValue {
+    match value {
+        XeValue::Function(mut function) => {
+            if let Some(inner) = Rc::get_mut(&mut function) {
+                inner.variadic = true;
+                inner.max_args = None;
+            }
+            XeValue::Function(function)
+        }
+        other => other,
+    }
+}
+
+type XeSelf = Rc<RefCell<std::rc::Weak<XeFunction>>>;
+
+fn xe_recursive_function(make: impl FnOnce(XeSelf) -> XeValue) -> XeValue {
+    let slot: XeSelf = Rc::new(RefCell::new(std::rc::Weak::new()));
+    let function = make(slot.clone());
+    if let XeValue::Function(inner) = &function {
+        *slot.borrow_mut() = Rc::downgrade(inner);
+    }
+    function
+}
+
+fn xe_self_function(slot: &XeSelf) -> XeValue {
+    match slot.borrow().upgrade() {
+        Some(function) => XeValue::Function(function),
+        None => xe_runtime_error("a function was called after it was freed"),
+    }
 }
 
 fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
     match callee {
         XeValue::Function(function) => {
+            if function.variadic {
+                let fixed = function.params.len() - 1;
+                if args.len() > fixed {
+                    let rest = args.split_off(fixed);
+                    args.push(xe_list(rest));
+                }
+            }
             if args.len() >= function.min_args && args.len() < function.params.len() {
                 for i in args.len()..function.params.len() {
                     match function.defaults.get(i - function.min_args) {
@@ -1206,8 +1253,10 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
                     None => format!("at least {}", function.min_args),
                 };
                 xe_runtime_error(&format!(
-                    "function '{}' expects {} arguments, got {}",
-                    function.name, expected, count
+                    "function '{}' expects {}, got {}",
+                    function.name,
+                    xe_argument_count(&expected),
+                    count
                 ));
             }
             (function.call)(args)
@@ -1216,11 +1265,33 @@ fn xe_call(callee: &XeValue, mut args: Vec<XeValue>) -> XeValue {
     }
 }
 
-fn xe_call_kw(callee: &XeValue, args: Vec<XeValue>, keywords: Vec<(&str, XeValue)>) -> XeValue {
+fn xe_argument_count(expected: &str) -> String {
+    if expected == "1" || expected.ends_with(" least 1") || expected.ends_with(" most 1") {
+        format!("{expected} argument")
+    } else {
+        format!("{expected} arguments")
+    }
+}
+
+fn xe_call_kw(callee: &XeValue, mut args: Vec<XeValue>, keywords: Vec<(&str, XeValue)>) -> XeValue {
     let function = match callee {
         XeValue::Function(function) => function,
         other => xe_runtime_error(&format!("a {} value is not a function", other.type_name())),
     };
+    if function.variadic {
+        let fixed = function.params.len() - 1;
+        let rest = function.params[fixed];
+        if keywords.iter().any(|(name, _)| *name == rest) {
+            xe_runtime_error(&format!(
+                "'{}' collects the extra arguments of '{}' and cannot be given by keyword",
+                rest, function.name
+            ));
+        }
+        if args.len() > fixed {
+            let extras = args.split_off(fixed);
+            args.push(xe_list(extras));
+        }
+    }
     if function.params.is_empty() {
         xe_runtime_error(&format!(
             "function '{}' does not accept keyword arguments",
@@ -1230,9 +1301,9 @@ fn xe_call_kw(callee: &XeValue, args: Vec<XeValue>, keywords: Vec<(&str, XeValue
     let total = function.params.len();
     if args.len() > total {
         xe_runtime_error(&format!(
-            "function '{}' expects at most {} arguments, got {}",
+            "function '{}' expects {}, got {}",
             function.name,
-            total,
+            xe_argument_count(&format!("at most {total}")),
             args.len()
         ));
     }
@@ -1630,6 +1701,9 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
 fn xe_add(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
+        (XeValue::Boolean(_), XeValue::Number(_) | XeValue::Boolean(_)) | (XeValue::Number(_), XeValue::Boolean(_)) => {
+            XeValue::Number(left.as_num() + right.as_num())
+        }
         (XeValue::Text(a), _) => XeValue::from(format!("{}{}", a, right)),
         (_, XeValue::Text(b)) => XeValue::from(format!("{}{}", left, b)),
         (XeValue::List(a), XeValue::List(b)) => {
@@ -1675,6 +1749,8 @@ fn xe_repeat_text(text: &str, times: XeNum) -> String {
 fn xe_mul(left: XeValue, right: XeValue) -> XeValue {
     match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a * *b),
+        (XeValue::Boolean(_), _) => xe_mul(XeValue::Number(left.as_num()), right),
+        (_, XeValue::Boolean(_)) => xe_mul(left, XeValue::Number(right.as_num())),
         _ => xe_repeat(left, right),
     }
 }
@@ -1782,7 +1858,7 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
             }
             xe_eq_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, || {
                 let (a, b) = (a.borrow(), b.borrow());
-                a.name == b.name
+                a.id == b.id
                     && a.fields.len() == b.fields.len()
                     && a.fields
                         .iter()
@@ -2063,9 +2139,9 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
     }
 }
 
-fn xe_match_struct(value: &XeValue, name: &str) -> bool {
+fn xe_match_struct(value: &XeValue, id: &str) -> bool {
     match value {
-        XeValue::Struct(object) => object.borrow().name == name,
+        XeValue::Struct(object) => object.borrow().id == id,
         _ => false,
     }
 }
@@ -2588,6 +2664,7 @@ fn xe_builtin_lcm(args: Vec<XeValue>) -> XeNum {
 fn xe_builtin_sum(items: &XeValue) -> XeNum {
     let add = |total: XeNum, item: &XeValue| match item {
         XeValue::Number(n) => total + *n,
+        XeValue::Boolean(b) => total + XeNum::Int(*b as i64),
         other => xe_runtime_error(&format!("sum() expected numbers, got {}", other.type_name())),
     };
     match items {

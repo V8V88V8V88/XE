@@ -7,7 +7,10 @@ xe compile <file.xe>
 xe compile <file.xe> -o <output>
 xe install [--to <directory>]
 xe run <file.xe> [arguments...]
+xe setup [-y]
 xe test [path]
+xe fmt [--check] [paths...]
+xe fmt -
 xe update
 xe help
 ```
@@ -63,9 +66,26 @@ test result: ok. 2 passed; 0 failed
 
 `xe run day6.xe` calls `main()` and leaves the test blocks out.
 
+## `fmt`
+
+- Formats every `.xe` file under the given files or folders, or under the current folder when none are given, and rewrites the files that change
+- Each block is indented with 4 spaces, and tabs become spaces. Lines inside brackets move along with their statement, and comments line up with the code around them
+- Spaces at the ends of lines are removed, runs of more than two blank lines become two, and the file ends with a single newline
+- Text inside strings, including multi-line strings, is never changed
+- `--check` lists the files that would change and exits with status 1 if there are any, without writing anything. Use it in CI
+- `xe fmt -` reads a program from standard input and prints the formatted program, for editors
+- A file that does not lex is reported and left alone. Before writing a file, `xe fmt` checks that the program still reads the same; if it does not, the file is left alone
+
 ## Rust toolchain
 
-`run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking.
+`run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking. To check the toolchain before your first build, run `xe setup`.
+
+## `setup`
+
+- Finds `rustc` and prints its version
+- Offers to install Rust with rustup when it is missing, and to run `rustup update stable` when it is older than 1.100
+- Builds and runs a small test program, so a missing linker shows up before your first build
+- `-y` (or `XE_INSTALL_RUST=1`) answers yes to every question
 
 ## `install`
 

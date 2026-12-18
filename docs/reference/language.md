@@ -529,6 +529,9 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `gcd(...)`, `lcm(...)` | Greatest common divisor and least common multiple of whole numbers, given separately or as one list; `gcd([])` is `0` and `lcm([])` is `1` |
 | `pow(a, b)`, `pow(a, b, mod)` | `a ** b`; with `mod`, `a ** b % mod` computed without overflow, for whole numbers |
 | `divmod(a, b)` | `[a // b, a % b]` |
+| `permutations(items)`, `permutations(items, r)` | Every ordering of the items, or of `r` of them, as a list of lists |
+| `combinations(items, r)` | Every selection of `r` items, keeping their order |
+| `product(a, b, ...)` | Every list made of one item from each input |
 | `isqrt(n)` | The whole square root of a whole number from 0 up, rounded down and exact for every 64-bit integer |
 | `hex(n)`, `oct(n)`, `bin(n)` | Text of a whole number in base 16, 8 or 2: `hex(255)` is `"0xff"` and `bin(-5)` is `"-0b101"` |
 | `log(x)`, `log(x, base)`, `exp(x)`, `sin(x)`, `cos(x)`, `pi` | Natural or base-`base` logarithm, `e ** x`, sine and cosine in radians, and the constant π; `pi` can still be used as a variable name |

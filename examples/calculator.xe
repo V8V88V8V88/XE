@@ -7,7 +7,7 @@ running = true
 while running:
     print("")
     num1_text = input("First number: ")
-    
+
     if num1_text == "q":
         running = false
     else:
@@ -15,7 +15,7 @@ while running:
         op = input("Operator (+, -, *, /, %): ")
         num2_text = input("Second number: ")
         num2 = convert(num2_text, "number")
-        
+
         if op == "+":
             result = num1 + num2
             print("Result: " + convert(result, "text"))

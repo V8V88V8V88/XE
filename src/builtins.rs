@@ -132,6 +132,9 @@ pub enum Builtin {
     Pow,
     Divmod,
     Isqrt,
+    Permutations,
+    Combinations,
+    Product,
     Hex,
     Oct,
     Bin,
@@ -353,6 +356,9 @@ impl Builtin {
         Builtin::Pow,
         Builtin::Divmod,
         Builtin::Isqrt,
+        Builtin::Permutations,
+        Builtin::Combinations,
+        Builtin::Product,
         Builtin::Hex,
         Builtin::Oct,
         Builtin::Bin,
@@ -518,6 +524,9 @@ impl Builtin {
             Builtin::Pow => "pow",
             Builtin::Divmod => "divmod",
             Builtin::Isqrt => "isqrt",
+            Builtin::Permutations => "permutations",
+            Builtin::Combinations => "combinations",
+            Builtin::Product => "product",
             Builtin::Hex => "hex",
             Builtin::Oct => "oct",
             Builtin::Bin => "bin",
@@ -627,6 +636,9 @@ impl Builtin {
             Builtin::Pow
             | Builtin::Divmod
             | Builtin::Isqrt
+            | Builtin::Permutations
+            | Builtin::Combinations
+            | Builtin::Product
             | Builtin::Hex
             | Builtin::Oct
             | Builtin::Bin
@@ -766,6 +778,9 @@ impl Builtin {
             Builtin::Gcd | Builtin::Lcm => sig(1, None, vec![Unknown], Number),
             Builtin::Pow => sig(2, Some(3), vec![Number, Number, Number], Number),
             Builtin::Divmod => sig(2, Some(2), vec![Number, Number], List),
+            Builtin::Permutations => sig(1, Some(2), vec![Unknown, Number], List),
+            Builtin::Combinations => sig(2, Some(2), vec![Unknown, Number], List),
+            Builtin::Product => sig(1, None, vec![Unknown], List),
             Builtin::Hex | Builtin::Oct | Builtin::Bin => sig(1, Some(1), vec![Number], Text),
             Builtin::Log => sig(1, Some(2), vec![Number, Number], Number),
             Builtin::Isqrt | Builtin::Exp | Builtin::Sin | Builtin::Cos => sig(1, Some(1), vec![Number], Number),

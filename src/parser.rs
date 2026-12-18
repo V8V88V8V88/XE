@@ -6,7 +6,15 @@ pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
+    unpack_counter: usize,
 }
+
+enum LoopTarget {
+    Name(String),
+    Group(Vec<LoopTarget>, Span),
+}
+
+type UnpackGroup = (String, Vec<LoopTarget>, Span);
 
 const MAX_DEPTH: usize = 1000;
 
@@ -16,6 +24,7 @@ impl Parser {
             tokens,
             pos: 0,
             depth: 0,
+            unpack_counter: 0,
         }
     }
 
@@ -35,17 +44,17 @@ impl Parser {
 
     fn parse_statement(&mut self) -> XeResult<Statement> {
         let span = self.current_span();
+        let inline = matches!(self.previous_kind(), Some(TokenKind::Colon | TokenKind::Semicolon));
+        let own_line_error = |word: String, span: Span| {
+            XeError::new(XeErrorKind::Syntax(format!("'{word}' must start on its own line")), Some(span))
+        };
 
-        if self.starts_compound_statement()
-            && matches!(self.previous_kind(), Some(TokenKind::Colon | TokenKind::Semicolon))
-        {
-            return Err(XeError::new(
-                XeErrorKind::Syntax(format!(
-                    "'{}' must start on its own line",
-                    format_token_kind(self.peek_kind())
-                )),
-                Some(span),
-            ));
+        if inline && self.starts_compound_statement() {
+            let word = match self.peek_kind() {
+                TokenKind::Identifier(word) => word.clone(),
+                other => format_token_kind(other).to_string(),
+            };
+            return Err(own_line_error(word, span));
         }
 
         match self.peek_kind() {
@@ -95,6 +104,9 @@ impl Parser {
             TokenKind::Identifier(word) if word == "match" => {
                 let saved = (self.pos, self.depth);
                 if let Some(statement) = self.try_parse_match()? {
+                    if inline {
+                        return Err(own_line_error("match".to_string(), span));
+                    }
                     return Ok(statement);
                 }
                 (self.pos, self.depth) = saved;
@@ -210,17 +222,17 @@ impl Parser {
             });
         }
 
-        for target in &items {
-            if !matches!(
-                target.kind,
-                ExpressionKind::Identifier(_) | ExpressionKind::Index { .. } | ExpressionKind::FieldAccess { .. }
-            ) {
-                return Err(XeError::new(
+        fn check_target(target: &Expression) -> XeResult<()> {
+            match &target.kind {
+                ExpressionKind::Identifier(_) | ExpressionKind::Index { .. } | ExpressionKind::FieldAccess { .. } => Ok(()),
+                ExpressionKind::List(items) if !items.is_empty() => items.iter().try_for_each(check_target),
+                _ => Err(XeError::new(
                     XeErrorKind::ExpectedToken("valid assignment target".to_string()),
                     Some(target.span.clone()),
-                ));
+                )),
             }
         }
+        items.iter().try_for_each(check_target)?;
         let value = self.parse_expression_list()?;
         self.expect_statement_end()?;
         Ok(Statement {
@@ -263,6 +275,12 @@ impl Parser {
     }
 
     fn starts_compound_statement(&self) -> bool {
+        if let TokenKind::Identifier(word) = self.peek_kind() {
+            return (word == "enum"
+                && matches!(self.peek_kind_at(1), Some(TokenKind::Identifier(_)))
+                && self.peek_kind_at(2) == Some(&TokenKind::Colon))
+                || (word == "test" && matches!(self.peek_next_kind(), Some(TokenKind::String(_))));
+        }
         matches!(
             self.peek_kind(),
             TokenKind::If
@@ -351,8 +369,27 @@ impl Parser {
 
         let mut params = Vec::new();
         let mut defaults = Vec::new();
+        let mut variadic = false;
         while !self.check(&TokenKind::RightParen) {
             let param_span = self.current_span();
+            if variadic {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax("a '*' parameter must be the last parameter".to_string()),
+                    Some(param_span),
+                ));
+            }
+            if self.match_token(&TokenKind::Star) {
+                params.push(self.expect_identifier()?);
+                defaults.push(Expression {
+                    kind: ExpressionKind::List(Vec::new()),
+                    span: param_span,
+                });
+                variadic = true;
+                if !self.match_token(&TokenKind::Comma) {
+                    break;
+                }
+                continue;
+            }
             let param = self.expect_identifier()?;
             if self.match_token(&TokenKind::Equal) {
                 defaults.push(self.parse_expression()?);
@@ -378,6 +415,7 @@ impl Parser {
                 name,
                 params,
                 defaults,
+                variadic,
                 body,
             },
             span,
@@ -795,11 +833,23 @@ impl Parser {
         let span = self.current_span();
         self.advance(); // consume 'for'
 
-        let variables = self.parse_loop_variables()?;
+        let targets = self.parse_loop_variables()?;
         self.expect(&TokenKind::In)?;
         let iterable = self.parse_expression()?;
         self.expect(&TokenKind::Colon)?;
-        let body = self.parse_body()?;
+        let mut body = self.parse_body()?;
+        let (variables, groups) = self.flatten_loop_targets(targets);
+        let unpacks = groups.into_iter().map(|(temp, targets, span)| Statement {
+            kind: StatementKind::Unpack {
+                targets: targets.into_iter().map(|target| loop_target_expression(target, &span)).collect(),
+                value: Expression {
+                    kind: ExpressionKind::Identifier(temp),
+                    span: span.clone(),
+                },
+            },
+            span,
+        });
+        body.splice(0..0, unpacks);
 
         Ok(Statement {
             kind: StatementKind::For {
@@ -811,19 +861,66 @@ impl Parser {
         })
     }
 
-    fn parse_loop_variables(&mut self) -> XeResult<Vec<String>> {
-        let parenthesized = self.match_token(&TokenKind::LeftParen);
-        let mut variables = vec![self.expect_identifier()?];
+    fn parse_loop_variables(&mut self) -> XeResult<Vec<LoopTarget>> {
+        let mut variables = vec![self.parse_loop_target()?];
         while self.match_token(&TokenKind::Comma) {
-            if self.check(&TokenKind::In) || self.check(&TokenKind::RightParen) {
+            if self.check(&TokenKind::In) {
                 break;
             }
-            variables.push(self.expect_identifier()?);
+            variables.push(self.parse_loop_target()?);
         }
-        if parenthesized {
-            self.expect(&TokenKind::RightParen)?;
+        if let [LoopTarget::Group(inner, _)] = variables.as_slice()
+            && inner.len() > 1
+            && let Some(LoopTarget::Group(inner, _)) = variables.pop()
+        {
+            return Ok(inner);
         }
         Ok(variables)
+    }
+
+    fn parse_loop_target(&mut self) -> XeResult<LoopTarget> {
+        let span = self.current_span();
+        let close = if self.match_token(&TokenKind::LeftBracket) {
+            TokenKind::RightBracket
+        } else if self.match_token(&TokenKind::LeftParen) {
+            TokenKind::RightParen
+        } else {
+            return Ok(LoopTarget::Name(self.expect_identifier()?));
+        };
+        let saved = self.depth;
+        self.enter()?;
+        let mut targets = vec![self.parse_loop_target()?];
+        let mut trailing_comma = false;
+        while self.match_token(&TokenKind::Comma) {
+            if self.check(&close) {
+                trailing_comma = true;
+                break;
+            }
+            targets.push(self.parse_loop_target()?);
+        }
+        self.expect(&close)?;
+        self.depth = saved;
+        if close == TokenKind::RightParen && targets.len() == 1 && !trailing_comma {
+            return Ok(targets.pop().expect("one target"));
+        }
+        Ok(LoopTarget::Group(targets, span))
+    }
+
+    fn flatten_loop_targets(&mut self, targets: Vec<LoopTarget>) -> (Vec<String>, Vec<UnpackGroup>) {
+        let mut names = Vec::new();
+        let mut groups = Vec::new();
+        for target in targets {
+            match target {
+                LoopTarget::Name(name) => names.push(name),
+                LoopTarget::Group(inner, span) => {
+                    self.unpack_counter += 1;
+                    let temp = format!("{}unpack", self.unpack_counter);
+                    names.push(temp.clone());
+                    groups.push((temp, inner, span));
+                }
+            }
+        }
+        (names, groups)
     }
 
     fn parse_try_statement(&mut self) -> XeResult<Statement> {
@@ -965,10 +1062,28 @@ impl Parser {
     fn parse_comprehension_clauses(&mut self) -> XeResult<Vec<ComprehensionClause>> {
         let mut clauses = Vec::new();
         while self.match_token(&TokenKind::For) {
-            let variables = self.parse_loop_variables()?;
+            let targets = self.parse_loop_variables()?;
             self.expect(&TokenKind::In)?;
             let iterable = self.parse_binary_expression(0)?;
-            clauses.push(ComprehensionClause::For { variables, iterable });
+            let mut pending = vec![(targets, iterable, false)];
+            while let Some((targets, iterable, unpack)) = pending.pop() {
+                let (variables, groups) = self.flatten_loop_targets(targets);
+                clauses.push(ComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                });
+                for (temp, inner, span) in groups.into_iter().rev() {
+                    let single = Expression {
+                        kind: ExpressionKind::List(vec![Expression {
+                            kind: ExpressionKind::Identifier(temp),
+                            span: span.clone(),
+                        }]),
+                        span,
+                    };
+                    pending.push((inner, single, true));
+                }
+            }
             while self.match_token(&TokenKind::If) {
                 clauses.push(ComprehensionClause::If(self.parse_binary_expression(0)?));
             }
@@ -1744,5 +1859,18 @@ fn check_format_spec(spec: &str) -> Result<(), String> {
     match chars.get(at) {
         Some(c) => Err(format!("unexpected '{c}'")),
         None => Ok(()),
+    }
+}
+
+fn loop_target_expression(target: LoopTarget, span: &Span) -> Expression {
+    match target {
+        LoopTarget::Name(name) => Expression {
+            kind: ExpressionKind::Identifier(name),
+            span: span.clone(),
+        },
+        LoopTarget::Group(targets, span) => Expression {
+            kind: ExpressionKind::List(targets.into_iter().map(|target| loop_target_expression(target, &span)).collect()),
+            span,
+        },
     }
 }

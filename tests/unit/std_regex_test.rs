@@ -526,6 +526,7 @@ fn test_regex_arguments_in_the_wrong_order() {
         ("line = \"x 12\"\nprint(regex_find_all(\"\\\\d+\", line))", "regex_find_all() takes the text first and the pattern second"),
         ("p = \"x\"\nprint(regex_replace(\"[a-z]+\", p, \"y\"))", "write regex_replace(text, \"[a-z]+\", replacement)"),
         ("p = \"x\"\nprint(regex_test(\"(?i)a\", p))", "regex_test() takes the text first"),
+        ("p = \"error\"\nprint(regex_test(\"error.*\", p))", "put the text in a variable first"),
     ];
     for (source, expected) in cases {
         let err = error_of(source);
@@ -533,4 +534,5 @@ fn test_regex_arguments_in_the_wrong_order() {
     }
     let source = "print(regex_find_all(\"a.c\", \"abc\"))\np = \"a+\"\nprint(regex_test(\"(555) 123\", p))\nline = \"x 12 y 345\"\nprint(regex_find_all(line, \"\\\\d+\"), line.regex_find_all(\"[a-z]+\"))";
     assert_eq!(output_of(source), "[]\nfalse\n[[\"12\"], [\"345\"]] [[\"x\"], [\"y\"]]\n");
+    assert_eq!(output_of("text = \"error.*\"\np = \"error\"\nprint(regex_test(text, p))\n"), "true\n");
 }

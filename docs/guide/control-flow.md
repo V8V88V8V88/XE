@@ -108,6 +108,19 @@ for name, score in zip(["Ada", "Bob"], [90, 85]):
     print(name, score)
 ```
 
+Square brackets or parentheses unpack an item that is itself a list. This works in loops, comprehensions and assignments:
+
+```xe
+points = [[1, 2], [3, 4]]
+for i, [r, c] in enumerate(points):
+    print(i, r, c)
+
+areas = [r * c for i, (r, c) in enumerate(points)]
+a, [b, c] = 1, [2, 3]
+```
+
+Names unpacked this way inside a loop keep their values after the loop, like other variables assigned in its body.
+
 ## Conditional expressions
 
 `a if condition else b` picks one of two values:
