@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 enum XeNum {
     Int(i64),
     Float(f64),
+    Frac(i64, u32),
 }
 
 /// Integers from -2^63 up to (not including) 2^63, as floats.
@@ -46,6 +47,7 @@ impl XeNum {
         match self {
             XeNum::Int(i) => i as f64,
             XeNum::Float(f) => f,
+            XeNum::Frac(n, d) => n as f64 / d as f64,
         }
     }
 
@@ -53,6 +55,15 @@ impl XeNum {
         match self {
             XeNum::Int(i) => i != 0,
             XeNum::Float(f) => f != 0.0,
+            XeNum::Frac(..) => true,
+        }
+    }
+
+    fn exact(self) -> Option<(i128, i128)> {
+        match self {
+            XeNum::Int(i) => Some((i as i128, 1)),
+            XeNum::Frac(n, d) => Some((n as i128, d as i128)),
+            XeNum::Float(_) => None,
         }
     }
 
@@ -67,7 +78,7 @@ impl XeNum {
             XeNum::Float(f) if f.fract() == 0.0 && (XE_I64_MIN_F..XE_I64_END_F).contains(&f) => {
                 Some(f as i64)
             }
-            XeNum::Float(_) => None,
+            XeNum::Float(_) | XeNum::Frac(..) => None,
         }
     }
 
@@ -121,8 +132,117 @@ impl fmt::Display for XeNum {
         match self {
             XeNum::Int(i) => write!(f, "{}", i),
             XeNum::Float(n) => write!(f, "{}", xe_format_number(*n)),
+            XeNum::Frac(n, d) => write!(f, "{}/{}", n, d),
         }
     }
+}
+
+fn xe_gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+#[inline(never)]
+fn xe_frac(n: i128, d: i128, op: &str) -> XeNum {
+    if d == 0 {
+        xe_raise("ZeroDivisionError", "division by zero");
+    }
+    let g = xe_gcd_i128(n, d);
+    let (mut n, mut d) = (n / g, d / g);
+    if d < 0 {
+        n = -n;
+        d = -d;
+    }
+    match (i64::try_from(n), u32::try_from(d)) {
+        (Ok(n), Ok(1)) => XeNum::Int(n),
+        (Ok(n), Ok(d)) => XeNum::Frac(n, d),
+        _ => xe_raise(
+            "OverflowError",
+            &format!(
+                "the fraction from {op} is too large: a fraction needs a 64-bit numerator and a denominator of at most {}",
+                u32::MAX
+            ),
+        ),
+    }
+}
+
+#[inline(never)]
+fn xe_frac_op(a: XeNum, b: XeNum, op: &str) -> Option<XeNum> {
+    let ((an, ad), (bn, bd)) = (a.exact()?, b.exact()?);
+    let overflow = || -> ! { xe_overflow(op, a, b) };
+    let mul = |x: i128, y: i128| x.checked_mul(y).unwrap_or_else(|| overflow());
+    Some(match op {
+        "+" => xe_frac(mul(an, bd).checked_add(mul(bn, ad)).unwrap_or_else(|| overflow()), mul(ad, bd), op),
+        "-" => xe_frac(mul(an, bd).checked_sub(mul(bn, ad)).unwrap_or_else(|| overflow()), mul(ad, bd), op),
+        "*" => xe_frac(mul(an, bn), mul(ad, bd), op),
+        "/" => xe_frac(mul(an, bd), mul(ad, bn), op),
+        "//" => {
+            let (n, d) = (mul(an, bd), mul(ad, bn));
+            if d == 0 {
+                xe_raise("ZeroDivisionError", "division by zero");
+            }
+            xe_frac(xe_floor_div_i128(n, d), 1, op)
+        }
+        _ => unreachable!("not a fraction operator"),
+    })
+}
+
+#[inline(never)]
+fn xe_frac_arith(a: XeNum, b: XeNum, op: &str) -> XeNum {
+    xe_frac_op(a, b, op).unwrap_or_else(|| {
+        let (x, y) = (a.f(), b.f());
+        XeNum::Float(match op {
+            "+" => x + y,
+            "-" => x - y,
+            "*" => x * y,
+            "/" => x / y,
+            _ => (x / y).floor(),
+        })
+    })
+}
+
+fn xe_floor_div_i128(n: i128, d: i128) -> i128 {
+    let q = n / d;
+    if n % d != 0 && ((n < 0) != (d < 0)) { q - 1 } else { q }
+}
+
+#[inline(never)]
+fn xe_frac_cmp_float(n: i64, d: u32, f: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::*;
+    if f.is_nan() {
+        return None;
+    }
+    let q = xe_floor_div_i128(n as i128, d as i128) as i64;
+    let r = (n as i128 - q as i128 * d as i128) as u128;
+    let floor = f.floor();
+    match xe_cmp_int_float(q, floor) {
+        Some(Equal) => {}
+        order => return order,
+    }
+    let g = f - floor;
+    if g == 0.0 {
+        return Some(if r == 0 { Equal } else { Greater });
+    }
+    let bits = g.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mut mantissa, mut shift) = if exponent == 0 {
+        (fraction, 1074)
+    } else {
+        (fraction | (1u64 << 52), 1075 - exponent)
+    };
+    let zeros = mantissa.trailing_zeros().min(shift as u32);
+    mantissa >>= zeros;
+    shift -= zeros as i32;
+    let right = mantissa as u128 * d as u128;
+    if shift >= 128 || r.leading_zeros() < shift as u32 {
+        return Some(if r == 0 { Less } else { Greater });
+    }
+    Some((r << shift).cmp(&right))
 }
 
 fn xe_overflow(op: &str, a: impl fmt::Display, b: impl fmt::Display) -> ! {
@@ -234,6 +354,7 @@ fn xe_num_to_int(n: XeNum) -> i64 {
     match n {
         XeNum::Int(i) => i,
         XeNum::Float(f) => xe_raise("ValueError", &format!("expected a whole number, got {}", xe_format_number(f))),
+        XeNum::Frac(..) => xe_raise("ValueError", &format!("expected a whole number, got {n}")),
     }
 }
 
@@ -242,7 +363,10 @@ impl std::ops::Add for XeNum {
     fn add(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_add(a, b)),
-            (a, b) => XeNum::Float(a.f() + b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() + b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "+"),
         }
     }
 }
@@ -252,7 +376,10 @@ impl std::ops::Sub for XeNum {
     fn sub(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_sub(a, b)),
-            (a, b) => XeNum::Float(a.f() - b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() - b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "-"),
         }
     }
 }
@@ -262,7 +389,10 @@ impl std::ops::Mul for XeNum {
     fn mul(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mul(a, b)),
-            (a, b) => XeNum::Float(a.f() * b.f()),
+            (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+                XeNum::Float(a.f() * b.f())
+            }
+            (a, b) => xe_frac_arith(a, b, "*"),
         }
     }
 }
@@ -273,6 +403,7 @@ impl std::ops::Neg for XeNum {
         match self {
             XeNum::Int(a) => XeNum::Int(xe_int_neg(a)),
             XeNum::Float(f) => XeNum::Float(-f),
+            XeNum::Frac(n, d) => XeNum::Frac(xe_int_neg(n), d),
         }
     }
 }
@@ -309,6 +440,12 @@ impl PartialOrd for XeNum {
             (XeNum::Float(a), XeNum::Float(b)) => a.partial_cmp(&b),
             (XeNum::Int(a), XeNum::Float(b)) => xe_cmp_int_float(a, b),
             (XeNum::Float(a), XeNum::Int(b)) => xe_cmp_int_float(b, a).map(|o| o.reverse()),
+            (XeNum::Frac(n, d), XeNum::Float(f)) => xe_frac_cmp_float(n, d, f),
+            (XeNum::Float(f), XeNum::Frac(n, d)) => xe_frac_cmp_float(n, d, f).map(|o| o.reverse()),
+            (a, b) => {
+                let ((an, ad), (bn, bd)) = (a.exact()?, b.exact()?);
+                Some((an * bd).cmp(&(bn * ad)))
+            }
         }
     }
 }
@@ -591,6 +728,7 @@ impl fmt::Debug for XeStr {
 enum XeKey {
     Int(i64),
     Float(u64),
+    Frac(i64, u32),
     Text(String),
     Boolean(bool),
     List(Vec<XeKey>),
@@ -632,6 +770,9 @@ impl XeKey {
                 (Some(i), _) => Ok(XeKey::Int(i)),
                 (None, XeNum::Float(f)) if f.is_nan() => {
                     Err("NaN cannot be used as a map key or set item".to_string())
+                }
+                (None, XeNum::Frac(a, b)) if xe_frac_cmp_float(*a, *b, n.f()) != Some(std::cmp::Ordering::Equal) => {
+                    Ok(XeKey::Frac(*a, *b))
                 }
                 (None, _) => Ok(XeKey::Float(n.f().to_bits())),
             },
@@ -675,6 +816,7 @@ impl XeKey {
         match self {
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
             XeKey::Float(bits) => XeValue::Number(XeNum::Float(f64::from_bits(*bits))),
+            XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
             XeKey::Text(s) => XeValue::from(s.as_str()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
@@ -1666,7 +1808,10 @@ fn xe_div(left: XeNum, right: XeNum) -> XeNum {
             Some(_) => XeNum::Float(a as f64 / b as f64),
             None => xe_overflow("/", a, b),
         },
-        (a, b) => XeNum::Float(a.f() / b.f()),
+        (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+            XeNum::Float(a.f() / b.f())
+        }
+        (a, b) => xe_frac_arith(a, b, "/"),
     }
 }
 
@@ -1676,7 +1821,10 @@ fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     }
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_floor_div(a, b)),
-        (a, b) => XeNum::Float((a.f() / b.f()).floor()),
+        (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
+            XeNum::Float((a.f() / b.f()).floor())
+        }
+        (a, b) => xe_frac_arith(a, b, "//"),
     }
 }
 
@@ -1687,6 +1835,11 @@ fn xe_mod(left: XeNum, right: XeNum) -> XeNum {
     }
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mod(a, b)),
+        (a @ XeNum::Frac(..), b @ (XeNum::Int(_) | XeNum::Frac(..)))
+        | (a @ XeNum::Int(_), b @ XeNum::Frac(..)) => {
+            let whole = xe_floor_div(a, b);
+            a - b * whole
+        }
         (a, b) => {
             let (a, b) = (a.f(), b.f());
             let remainder = a % b;
@@ -1708,6 +1861,19 @@ fn xe_pow(left: XeNum, right: XeNum) -> XeNum {
                 _ => u32::try_from(b).ok().and_then(|b| a.checked_pow(b)),
             };
             XeNum::Int(result.unwrap_or_else(|| xe_overflow("**", a, b)))
+        }
+        (XeNum::Frac(n, d), XeNum::Int(e)) => {
+            let power = |x: i64| {
+                u32::try_from(e.unsigned_abs())
+                    .ok()
+                    .and_then(|e| (x as i128).checked_pow(e))
+                    .unwrap_or_else(|| xe_overflow("**", left, right))
+            };
+            if e >= 0 {
+                xe_frac(power(n), power(d.into()), "**")
+            } else {
+                xe_frac(power(d.into()), power(n), "**")
+            }
         }
         (a, b) => XeNum::Float(a.f().powf(b.f())),
     }
@@ -2536,6 +2702,12 @@ fn xe_builtin_abs(n: XeNum) -> XeNum {
             xe_raise("OverflowError", &format!("integer overflow: abs({}) does not fit in 64 bits", i))
         })),
         XeNum::Float(f) => XeNum::Float(f.abs()),
+        XeNum::Frac(n, d) => XeNum::Frac(
+            n.checked_abs().unwrap_or_else(|| {
+                xe_raise("OverflowError", &format!("integer overflow: abs({n}/{d}) does not fit in 64 bits"))
+            }),
+            d,
+        ),
     }
 }
 
@@ -2551,6 +2723,7 @@ fn xe_builtin_floor(n: XeNum) -> XeNum {
     match n {
         XeNum::Int(_) => n,
         XeNum::Float(f) => xe_whole_float(f.floor()),
+        XeNum::Frac(a, b) => XeNum::Int(xe_floor_div_i128(a as i128, b as i128) as i64),
     }
 }
 
@@ -2558,6 +2731,7 @@ fn xe_builtin_ceil(n: XeNum) -> XeNum {
     match n {
         XeNum::Int(_) => n,
         XeNum::Float(f) => xe_whole_float(f.ceil()),
+        XeNum::Frac(a, b) => XeNum::Int(-xe_floor_div_i128(-(a as i128), b as i128) as i64),
     }
 }
 
@@ -2568,15 +2742,29 @@ fn xe_builtin_sqrt(n: XeNum) -> XeNum {
     XeNum::Float(n.f().sqrt())
 }
 
+fn xe_round_half_away(n: i128, d: i128) -> i128 {
+    let rounded = (2 * n.abs() + d) / (2 * d);
+    if n < 0 { -rounded } else { rounded }
+}
+
 /// Rounds half away from zero, optionally to a number of decimal places.
 fn xe_builtin_round(n: XeNum, digits: Option<XeNum>) -> XeNum {
     match (n, digits) {
         (XeNum::Int(_), None) => n,
         (XeNum::Float(f), None) => xe_whole_float(f.round()),
+        (XeNum::Frac(a, b), None) => xe_frac(xe_round_half_away(a as i128, b as i128), 1, "round()"),
         (_, Some(digits)) => {
             let digits = xe_whole_number(digits, "round() digits");
             if let (XeNum::Int(_), true) = (n, digits >= 0) {
                 return n;
+            }
+            if let (XeNum::Frac(a, b), -18..=18) = (n, digits) {
+                let scale = 10i128.pow(digits.unsigned_abs() as u32);
+                return if digits >= 0 {
+                    xe_frac(xe_round_half_away(a as i128 * scale, b as i128), scale, "round()")
+                } else {
+                    xe_frac(xe_round_half_away(a as i128, b as i128 * scale) * scale, 1, "round()")
+                };
             }
             let factor = 10f64.powi(digits.clamp(-400, 400) as i32);
             XeNum::Float((n.f() * factor).round() / factor)

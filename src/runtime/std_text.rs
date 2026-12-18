@@ -378,11 +378,11 @@ fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> Stri
     let kind = parsed.kind;
     let whole_kind = matches!(kind, Some('d' | 'x' | 'X' | 'o' | 'b' | 'c'));
     if whole_kind {
-        if !value.is_finite() || value.fract() != 0.0 {
+        if !value.is_finite() || value.fract() != 0.0 || matches!(number, XeNum::Frac(..)) {
             xe_raise("TypeError", &format!(
                 "format type '{}' needs a whole number, got {}",
                 kind.unwrap_or('d'),
-                xe_format_number(value)
+                number
             ));
         }
         if parsed.precision.is_some() {
@@ -439,7 +439,7 @@ fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> Stri
                 negative = value < 0.0;
                 match number {
                     XeNum::Int(i) => i.unsigned_abs().to_string(),
-                    XeNum::Float(_) => format!("{:.0}", magnitude),
+                    XeNum::Float(_) | XeNum::Frac(..) => format!("{:.0}", magnitude),
                 }
             }
             Some('x' | 'X' | 'o' | 'b') => {
@@ -458,7 +458,7 @@ fn xe_text_format_number(number: XeNum, parsed: &XeTextSpec, spec: &str) -> Stri
                     (XeNum::Int(i), 4) => format!("{:x}", i.unsigned_abs()),
                     (XeNum::Int(i), 3) => format!("{:o}", i.unsigned_abs()),
                     (XeNum::Int(i), _) => format!("{:b}", i.unsigned_abs()),
-                    (XeNum::Float(_), _) => xe_text_radix(magnitude, bits, upper),
+                    (XeNum::Float(_) | XeNum::Frac(..), _) => xe_text_radix(magnitude, bits, upper),
                 }
             }
             Some('f' | 'F') => {

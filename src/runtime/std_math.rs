@@ -202,3 +202,122 @@ fn xe_builtin_product(args: Vec<XeValue>) -> XeValue {
     }
     xe_list(result.into_iter().map(xe_list).collect())
 }
+
+fn xe_exact_number(n: XeNum) -> XeNum {
+    let f = match n {
+        XeNum::Float(f) => f,
+        exact => return exact,
+    };
+    if !f.is_finite() {
+        xe_raise("ValueError", &format!("cannot make a fraction from {}", xe_format_number(f)));
+    }
+    if f == 0.0 {
+        return XeNum::Int(0);
+    }
+    let bits = f.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = (bits & ((1u64 << 52) - 1)) as i128;
+    let (mantissa, power) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1i128 << 52), exponent - 1075)
+    };
+    let mantissa = if f < 0.0 { -mantissa } else { mantissa };
+    let too_large = || -> ! {
+        xe_raise(
+            "OverflowError",
+            &format!("{} is too large or too precise for a fraction", xe_format_number(f)),
+        )
+    };
+    let zeros = (mantissa.trailing_zeros() as i32).min(-power.min(0));
+    let (mantissa, power) = (mantissa >> zeros, power + zeros);
+    if power >= 0 {
+        if power > 62 {
+            too_large();
+        }
+        xe_frac(mantissa << power, 1, "fraction()")
+    } else {
+        if power < -31 {
+            too_large();
+        }
+        xe_frac(mantissa, 1i128 << -power, "fraction()")
+    }
+}
+
+fn xe_parse_fraction(text: &str) -> XeNum {
+    let fail = || -> ! { xe_raise("ValueError", &format!("cannot parse {text:?} as a fraction")) };
+    let whole = |part: &str| -> i128 {
+        let part = part.trim();
+        let digits = part.strip_prefix(['+', '-']).unwrap_or(part);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            fail();
+        }
+        part.parse::<i128>().unwrap_or_else(|_| fail())
+    };
+    if let Some((top, bottom)) = text.split_once('/') {
+        let bottom = whole(bottom);
+        if bottom == 0 {
+            xe_raise("ZeroDivisionError", "division by zero");
+        }
+        return xe_frac(whole(top), bottom, "fraction()");
+    }
+    let trimmed = text.trim();
+    let Some((integer, decimals)) = trimmed.split_once('.') else {
+        return xe_frac(whole(trimmed), 1, "fraction()");
+    };
+    if decimals.is_empty() || decimals.len() > 30 || !decimals.bytes().all(|b| b.is_ascii_digit()) {
+        fail();
+    }
+    let negative = integer.starts_with('-');
+    let integer = match integer.strip_prefix(['+', '-']).unwrap_or(integer) {
+        "" => 0,
+        digits => whole(digits),
+    };
+    let scale = 10i128.pow(decimals.len() as u32);
+    let value = integer
+        .checked_mul(scale)
+        .and_then(|n| n.checked_add(decimals.parse::<i128>().unwrap_or_else(|_| fail())))
+        .unwrap_or_else(|| xe_raise("OverflowError", &format!("{text:?} is too large for a fraction")));
+    xe_frac(if negative { -value } else { value }, scale, "fraction()")
+}
+
+fn xe_builtin_fraction(value: &XeValue, denominator: Option<XeNum>) -> XeNum {
+    let top = match value {
+        XeValue::Number(n) => xe_exact_number(*n),
+        XeValue::Boolean(b) => XeNum::Int(*b as i64),
+        XeValue::Text(text) => xe_parse_fraction(text.as_str()),
+        other => xe_raise(
+            "TypeError",
+            &format!("fraction() needs a number or text, got {}", other.type_name()),
+        ),
+    };
+    match denominator {
+        None => top,
+        Some(bottom) => {
+            let bottom = xe_exact_number(bottom);
+            if bottom.is_zero() {
+                xe_raise("ZeroDivisionError", "division by zero");
+            }
+            xe_frac_op(top, bottom, "/").unwrap_or_else(|| unreachable!("both parts are exact"))
+        }
+    }
+}
+
+fn xe_fraction_parts(n: XeNum, name: &str) -> (i64, i64) {
+    match n {
+        XeNum::Int(i) => (i, 1),
+        XeNum::Frac(top, bottom) => (top, bottom as i64),
+        XeNum::Float(f) => xe_raise(
+            "TypeError",
+            &format!("{name}() needs a whole number or a fraction, got {}", xe_format_number(f)),
+        ),
+    }
+}
+
+fn xe_builtin_numerator(n: XeNum) -> XeNum {
+    XeNum::Int(xe_fraction_parts(n, "numerator").0)
+}
+
+fn xe_builtin_denominator(n: XeNum) -> XeNum {
+    XeNum::Int(xe_fraction_parts(n, "denominator").1)
+}

@@ -533,6 +533,8 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `combinations(items, r)` | Every selection of `r` items, keeping their order |
 | `product(a, b, ...)` | Every list made of one item from each input |
 | `isqrt(n)` | The whole square root of a whole number from 0 up, rounded down and exact for every 64-bit integer |
+| `fraction(x)`, `fraction(a, b)` | An exact fraction from a number or text like `"3/4"` or `"0.25"`, or `a / b` exactly |
+| `numerator(x)`, `denominator(x)` | The top and bottom of a fraction in lowest terms; a whole number `n` is `n / 1` |
 | `hex(n)`, `oct(n)`, `bin(n)` | Text of a whole number in base 16, 8 or 2: `hex(255)` is `"0xff"` and `bin(-5)` is `"-0b101"` |
 | `log(x)`, `log(x, base)`, `exp(x)`, `sin(x)`, `cos(x)`, `pi` | Natural or base-`base` logarithm, `e ** x`, sine and cosine in radians, and the constant π; `pi` can still be used as a variable name |
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |

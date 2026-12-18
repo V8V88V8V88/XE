@@ -7,7 +7,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `xe update` keeps working when a GitHub server is unreachable
 - [x] `for x in list` without copying the list
 - [x] Error kinds, so `catch` can tell errors apart
-- [ ] Exact fractions
+- [x] Exact fractions
 
 ## Planned
 

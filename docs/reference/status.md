@@ -17,6 +17,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.5
 
+*   **Exact fractions**: `fraction(1, 3)` is exactly one third, so `fraction(1, 3) * 3 == 1`. Fractions stay exact through `+`, `-`, `*`, `/`, `//`, `%` and `**`, compare exactly with other numbers, and work as map keys. `numerator` and `denominator` give their parts. See [exact fractions](../guide/types-and-values.md#exact-fractions).
 *   **Error kinds**: Every runtime error now has a kind, such as `KeyError`, `ValueError` or `IOError`. `catch KeyError as err:` handles only that kind, and a `try` can have several `catch` blocks. `error(message, kind)` raises your own kind of error. See [error kinds](../guide/runtime-and-errors.md#error-kinds). Change: a name after `catch` that starts with a capital letter is now an error kind, so write `catch err:` or `catch Error as err:` to get the message.
 *   **Faster `for` loops over lists**: A `for` loop over a list or text no longer copies it first. A loop that stops early over a long list is much faster. Change: like Python, a loop now sees items appended to the list while it runs, and removing an item skips the one after it.
 

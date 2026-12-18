@@ -134,6 +134,9 @@ pub enum Builtin {
     Pow,
     Divmod,
     Isqrt,
+    Fraction,
+    Numerator,
+    Denominator,
     Permutations,
     Combinations,
     Product,
@@ -360,6 +363,9 @@ impl Builtin {
         Builtin::Pow,
         Builtin::Divmod,
         Builtin::Isqrt,
+        Builtin::Fraction,
+        Builtin::Numerator,
+        Builtin::Denominator,
         Builtin::Permutations,
         Builtin::Combinations,
         Builtin::Product,
@@ -530,6 +536,9 @@ impl Builtin {
             Builtin::Pow => "pow",
             Builtin::Divmod => "divmod",
             Builtin::Isqrt => "isqrt",
+            Builtin::Fraction => "fraction",
+            Builtin::Numerator => "numerator",
+            Builtin::Denominator => "denominator",
             Builtin::Permutations => "permutations",
             Builtin::Combinations => "combinations",
             Builtin::Product => "product",
@@ -642,6 +651,9 @@ impl Builtin {
             Builtin::Pow
             | Builtin::Divmod
             | Builtin::Isqrt
+            | Builtin::Fraction
+            | Builtin::Numerator
+            | Builtin::Denominator
             | Builtin::Permutations
             | Builtin::Combinations
             | Builtin::Product
@@ -792,6 +804,8 @@ impl Builtin {
             Builtin::Hex | Builtin::Oct | Builtin::Bin => sig(1, Some(1), vec![Number], Text),
             Builtin::Log => sig(1, Some(2), vec![Number, Number], Number),
             Builtin::Isqrt | Builtin::Exp | Builtin::Sin | Builtin::Cos => sig(1, Some(1), vec![Number], Number),
+            Builtin::Fraction => sig(1, Some(2), vec![Unknown, Number], Number),
+            Builtin::Numerator | Builtin::Denominator => sig(1, Some(1), vec![Number], Number),
             Builtin::Setdefault => sig(3, Some(3), vec![Map, Unknown, Unknown], Unknown),
             Builtin::Sorted => sig(1, Some(1), vec![Unknown], List),
             Builtin::ToList => sig(0, Some(1), vec![Unknown], List),

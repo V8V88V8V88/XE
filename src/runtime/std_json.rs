@@ -108,6 +108,12 @@ impl XeJsonWriter {
             XeValue::None => return self.out.push_str("null"),
             XeValue::Boolean(b) => return self.out.push_str(if *b { "true" } else { "false" }),
             XeValue::Number(n) => {
+                if let XeNum::Frac(..) = n {
+                    xe_raise(
+                        "TypeError",
+                        &format!("cannot convert the fraction {n} to JSON; convert it to text, or multiply it by 1.0 for a float"),
+                    );
+                }
                 if !n.f().is_finite() {
                     xe_raise("ValueError", &format!("cannot convert {} to JSON", n));
                 }
