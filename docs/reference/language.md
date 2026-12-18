@@ -185,7 +185,7 @@ error.
 - `for i in range(n):` (also `range(start, stop)` and `range(start, stop, step)`)
 - `repeat N times:`
 - `break`, `continue`, `pass`
-- `try:` / `catch name:` / `finally:` (see [Errors](#errors))
+- `try:` / `catch name:` / `catch Kind as name:` / `finally:` (see [Errors](#errors))
 - A block can also be simple statements on the same line as its header: `if x > 0: print(x)`.
 - `;` separates simple statements on one line: `a = 1; b = 2`.
 - `match value:` with `case pattern:` blocks (see [Match](#match))
@@ -564,6 +564,21 @@ try:
 catch err:
     print("not a number:", err)
     value = 0
+```
+
+A name after `catch` that starts with a capital letter is an error kind, such as `KeyError` or
+`ValueError`. That block runs only for errors of that kind, and `as name` receives the message.
+A `try` can have several `catch` blocks, checked in order. A `catch` with no kind must come last.
+`error(message, kind)` raises an error of your own kind. The kinds are listed in
+[error kinds](../guide/runtime-and-errors.md#error-kinds).
+
+```xe
+try:
+    value = prices[item]
+catch KeyError as err:
+    print("missing:", err)
+catch Error:
+    print("something else went wrong")
 ```
 
 A `finally:` block runs after the `try` (and `catch`) blocks however they end: normally,
