@@ -423,6 +423,7 @@ pub enum ComprehensionClause {
     For {
         variables: Vec<String>,
         iterable: Expression,
+        unpack: bool,
     },
     If(Expression),
 }
@@ -797,6 +798,7 @@ pub enum TypedComprehensionClause {
     For {
         variables: Vec<(String, XeType)>,
         iterable: TypedExpression,
+        unpack: bool,
     },
     If(TypedExpression),
 }
@@ -850,4 +852,16 @@ pub fn block_always_returns(statements: &[Statement]) -> bool {
         }
         _ => false,
     })
+}
+
+pub fn unpack_names(targets: &[Expression]) -> Vec<String> {
+    let mut names = Vec::new();
+    for target in targets {
+        match &target.kind {
+            ExpressionKind::Identifier(name) => names.push(name.clone()),
+            ExpressionKind::List(inner) => names.extend(unpack_names(inner)),
+            _ => {}
+        }
+    }
+    names
 }

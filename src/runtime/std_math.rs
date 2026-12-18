@@ -161,7 +161,7 @@ fn xe_builtin_combinations(items: &XeValue, r: XeNum) -> XeValue {
     if r > n {
         return xe_list(Vec::new());
     }
-    let count = (0..r).try_fold(1u128, |total, i| {
+    let count = (0..r.min(n - r)).try_fold(1u128, |total, i| {
         total.checked_mul((n - i) as u128).map(|value| value / (i as u128 + 1))
     });
     let mut result = Vec::with_capacity(xe_arrangement_size("combinations", count));
@@ -182,6 +182,9 @@ fn xe_builtin_combinations(items: &XeValue, r: XeNum) -> XeValue {
 
 fn xe_builtin_product(args: Vec<XeValue>) -> XeValue {
     let pools: Vec<Vec<XeValue>> = args.iter().map(xe_iter).collect();
+    if pools.iter().any(Vec::is_empty) {
+        return xe_list(Vec::new());
+    }
     let count = pools.iter().try_fold(1u128, |total, pool| total.checked_mul(pool.len() as u128));
     let mut result: Vec<Vec<XeValue>> = Vec::with_capacity(xe_arrangement_size("product", count));
     result.push(Vec::new());

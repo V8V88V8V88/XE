@@ -597,7 +597,7 @@ impl CodeGenerator {
                 iterable,
                 body,
             } => {
-                let (header, bindings) = self.loop_header(variables, iterable);
+                let (header, bindings) = self.loop_header(variables, iterable, false);
                 self.line(&format!("{header} {{"));
                 self.generate_loop_body(body, variables, &bindings);
                 self.line("}");
@@ -954,7 +954,12 @@ impl CodeGenerator {
         }
     }
 
-    fn loop_header(&mut self, variables: &[(String, XeType)], iterable: &TypedExpression) -> (String, String) {
+    fn loop_header(
+        &mut self,
+        variables: &[(String, XeType)],
+        iterable: &TypedExpression,
+        unpack: bool,
+    ) -> (String, String) {
         let range_args = match &iterable.kind {
             TypedExpressionKind::BuiltinCall {
                 builtin: Builtin::Range,
@@ -990,7 +995,7 @@ impl CodeGenerator {
             }
         };
         let bindings = match variables {
-            [(name, ty)] => format!("{} ", self.binding(name, ty, &convert(item, &item_type, ty))),
+            [(name, ty)] if !unpack => format!("{} ", self.binding(name, ty, &convert(item, &item_type, ty))),
             _ => {
                 let mut code = format!(
                     "let __xe_parts = xe_unpack({}, {}); ",
@@ -1420,8 +1425,12 @@ impl CodeGenerator {
         let mut open = 0;
         for clause in clauses {
             match clause {
-                TypedComprehensionClause::For { variables, iterable } => {
-                    let (header, bindings) = self.loop_header(variables, iterable);
+                TypedComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                } => {
+                    let (header, bindings) = self.loop_header(variables, iterable, *unpack);
                     code.push_str(&format!("{header} {{ {bindings}"));
                     let scope = self.scope_for(variables);
                     self.scopes.push(scope);
@@ -2263,7 +2272,7 @@ impl AssignmentFlow {
                 let saved = self.assigned.clone();
                 for clause in clauses {
                     match clause {
-                        TypedComprehensionClause::For { variables, iterable } => {
+                        TypedComprehensionClause::For { variables, iterable, .. } => {
                             self.expression(iterable);
                             self.assigned.extend(variables.iter().map(|(name, _)| name.clone()));
                         }
@@ -2407,7 +2416,7 @@ fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>
         TypedExpressionKind::Comprehension { kind, clauses } => {
             for clause in clauses {
                 match clause {
-                    TypedComprehensionClause::For { variables, iterable } => {
+                    TypedComprehensionClause::For { variables, iterable, .. } => {
                         names.extend(variables.iter().map(|(name, _)| name.clone()));
                         names_in_expression(iterable, names);
                     }

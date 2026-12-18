@@ -13,7 +13,7 @@ enum Line {
 
 pub fn format_source(source: &str) -> XeResult<String> {
     let line_break = if source.contains("\r\n") { "\r\n" } else { "\n" };
-    let source = source.replace("\r\n", "\n");
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let tokens = Lexer::new(&source).tokenize_with_end_lines()?;
     let lines: Vec<&str> = source.split('\n').collect();
     let count = lines.len();
@@ -142,6 +142,16 @@ fn token_kinds(source: &str) -> Option<Vec<TokenKind>> {
             kind => kind,
         });
     }
+    let end = kinds.len().saturating_sub(1);
+    let tail_start = kinds[..end]
+        .iter()
+        .rposition(|kind| !matches!(kind, TokenKind::Newline | TokenKind::Dedent))
+        .map_or(0, |index| index + 1);
+    let tail: Vec<TokenKind> = kinds
+        .drain(tail_start..end)
+        .filter(|kind| *kind != TokenKind::Newline)
+        .collect();
+    kinds.splice(tail_start..tail_start, tail);
     Some(kinds)
 }
 
@@ -222,6 +232,13 @@ mod tests {
         let tidy = "if true:\r\n    x = 1\r\n";
         assert_eq!(format(tidy), tidy);
         assert_eq!(format("if true:\r\n  x = 1  \r\n\r\n"), tidy);
+    }
+
+    #[test]
+    fn handles_a_missing_final_newline_and_old_mac_line_endings() {
+        assert_eq!(format("x = 1"), "x = 1\n");
+        assert_eq!(format("if true:\n  x = 1"), "if true:\n    x = 1\n");
+        assert_eq!(format("x = 1\ry = 2\rz = 3\r"), "x = 1\ny = 2\nz = 3\n");
     }
 
     #[test]

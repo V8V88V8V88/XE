@@ -4074,12 +4074,14 @@ catch e:
     let source = r#"
 fun a(x = total(1, 2)):
     return x
+fun none_given(x = total()):
+    return x
 fun total(*n):
     return length(n)
 fun tag(t, *xs):
     return [t, xs]
 v = 5
-print(a(), v.total(1, 2), [1].total(), v.tag(1, 2))
+print(a(), v.total(1, 2), [1].total(), v.tag(1, 2), none_given())
 g = tag
 print(g(t = "k"), g("k", 1, 2))
 struct Bag:
@@ -4098,7 +4100,7 @@ catch e:
 "#;
     assert_eq!(
         run_xe(source).unwrap(),
-        "2 3 1 [5, [1, 2]]\n[\"k\", []] [\"k\", [1, 2]]\n[3, 3]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
+        "2 3 1 [5, [1, 2]] 0\n[\"k\", []] [\"k\", [1, 2]]\n[3, 3]\n'xs' collects the extra arguments of 'tag' and cannot be given by keyword\n"
     );
     for (source, message) in [
         ("fun f(*a, b):\n    pass", "must be the last parameter"),
@@ -4151,6 +4153,42 @@ catch e:
         "0 1 2\n1 3 4\n0 3\n1 7\n1 2 3 1 2 3 4\n[2, 12]\n[[1, 5]]\n{[0, 0]: \"a\", [1, 2]: \"b\"}\n11\n1 2\ntoo many values to unpack (expected 2, got 3)\n"
     );
     assert!(run_xe("a, [] = 1, []").is_err());
+    let source = r#"
+for [a] in [[1]]:
+    print(a)
+for (a) in [[1]]:
+    print(a)
+for (a,) in [[1]]:
+    print(a)
+for [[a]] in [[[1]]]:
+    print(a)
+print([a for [a] in [[5]]], [a for (a) in [[5]]], [x for i, [x] in enumerate([[42]])])
+x = 10
+fun local():
+    a, [x] = 0, [2]
+    return x
+fun outer():
+    fun g():
+        nonlocal y
+        return y
+    a, [y] = 0, [5]
+    return g()
+fun rebound():
+    fun f(n):
+        return "old" if n == 0 else f(n - 1)
+    saved = f
+    a, [f] = 0, [lambda n: "new"]
+    return saved(1)
+b, [t] = 1, [7]
+fun read_top():
+    return t
+print(local(), x, outer(), rebound(), read_top())
+"#;
+    assert_eq!(run_xe(source).unwrap(), "1\n[1]\n1\n1\n[5] [[5]] [42]\n2 10 5 new 7\n");
+    assert!(run_xe("const C = 1\na, [C] = 0, [2]").unwrap_err().contains("cannot assign to constant 'C'"));
+    assert!(run_xe("print([x for i, [x] in enumerate([[1, 2]])])").unwrap_err().contains("expected 1, got 2"));
+    let deep = format!("for {}a{} in []:\n    pass", "[".repeat(5000), "]".repeat(5000));
+    assert!(run_xe(&deep).unwrap_err().contains("nested too deeply"));
 }
 
 #[test]
@@ -4160,6 +4198,7 @@ print(permutations([1, 2, 3]))
 print(permutations("abcd", 2)[5], length(permutations("abcd", 2)), permutations([1], 3))
 print(combinations([1, 2, 3, 4], 2), combinations("abc", 0))
 print(product([1, 2], "ab"), product([1, 2], []), length(product(range(3), range(4), range(2))))
+print(length(combinations(list(range(128)), 128)), product(range(300), range(300), range(300), []))
 p = permutations(list(range(5)))
 print(p[59], p[119], combinations(list(range(6)), 3)[7])
 f = permutations
@@ -4175,7 +4214,7 @@ for bad in [lambda: permutations(list(range(12))), lambda: combinations([1], -1)
         "[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]\n\
 [\"b\", \"d\"] 12 []\n\
 [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]] [[]]\n\
-[[1, \"a\"], [1, \"b\"], [2, \"a\"], [2, \"b\"]] [] 24\n\
+[[1, \"a\"], [1, \"b\"], [2, \"a\"], [2, \"b\"]] [] 24\n1 []\n\
 [2, 1, 4, 3, 0] [4, 3, 2, 1, 0] [0, 3, 4]\n\
 [[1, 2], [2, 1]]\n\
 permutations() would make more than 10000000 lists; use fewer items\n\

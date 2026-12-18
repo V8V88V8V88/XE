@@ -1179,6 +1179,12 @@ impl ModuleCompiler {
                     },
                 }
             }
+            ExpressionKind::List(inner) if !inner.is_empty() => ExpressionKind::List(
+                inner
+                    .iter()
+                    .map(|item| self.rewrite_target(item, resolver, scopes, ctx))
+                    .collect::<Result<_, XeError>>()?,
+            ),
             _ => return self.rewrite_expression(target, resolver, scopes, ctx),
         };
         Ok(Expression {
@@ -1325,12 +1331,17 @@ impl ModuleCompiler {
                 let mut rewritten = Vec::with_capacity(clauses.len());
                 for clause in clauses {
                     rewritten.push(match clause {
-                        ComprehensionClause::For { variables, iterable } => {
+                        ComprehensionClause::For {
+                            variables,
+                            iterable,
+                            unpack,
+                        } => {
                             let iterable = self.rewrite_expression(iterable, resolver, &inner_scopes, ctx)?;
                             inner_scopes.push(variables.iter().cloned().collect());
                             ComprehensionClause::For {
                                 variables: variables.clone(),
                                 iterable,
+                                unpack: *unpack,
                             }
                         }
                         ComprehensionClause::If(condition) => ComprehensionClause::If(
@@ -1632,10 +1643,8 @@ fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<(String, S
             targets.push((name.clone(), statement.span.clone()));
         }
         StatementKind::Unpack { targets: items, .. } => {
-            for item in items {
-                if let ExpressionKind::Identifier(name) = &item.kind {
-                    targets.push((name.clone(), statement.span.clone()));
-                }
+            for name in unpack_names(items) {
+                targets.push((name, statement.span.clone()));
             }
         }
         StatementKind::Try {
@@ -1722,13 +1731,7 @@ impl FunctionContext {
             StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => {
                 assigned.insert(name.clone());
             }
-            StatementKind::Unpack { targets, .. } => {
-                for target in targets {
-                    if let ExpressionKind::Identifier(name) = &target.kind {
-                        assigned.insert(name.clone());
-                    }
-                }
-            }
+            StatementKind::Unpack { targets, .. } => assigned.extend(unpack_names(targets)),
             StatementKind::For { variables, .. } => {
                 loop_variables.extend(variables.iter().cloned());
             }

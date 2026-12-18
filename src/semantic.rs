@@ -2124,10 +2124,18 @@ impl SemanticAnalyzer {
         let mut typed_clauses = Vec::with_capacity(clauses.len());
         for clause in clauses {
             typed_clauses.push(match clause {
-                ComprehensionClause::For { variables, iterable } => {
+                ComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                } => {
                     let (iterable, variables) = self.loop_variables(variables, iterable, span)?;
                     self.scopes.push(Self::variable_scope(&variables, span));
-                    TypedComprehensionClause::For { variables, iterable }
+                    TypedComprehensionClause::For {
+                        variables,
+                        iterable,
+                        unpack: *unpack,
+                    }
                 }
                 ComprehensionClause::If(condition) => {
                     TypedComprehensionClause::If(self.analyze_condition(condition)?)
@@ -2499,12 +2507,9 @@ impl SemanticAnalyzer {
                 .collect();
             return self.bound_call(name, Some(collected), &keywords, span);
         }
-        let spread = fixed - usize::from(receiver.is_some());
-        if positional.len() <= spread {
-            return self.bound_call(name, receiver, args, span);
-        }
+        let spread = (fixed - usize::from(receiver.is_some())).min(positional.len());
         let extras: Vec<Expression> = positional[spread..].iter().map(|arg| (*arg).clone()).collect();
-        let extras_span = extras[0].span.clone();
+        let extras_span = extras.first().map_or_else(|| span.clone(), |extra| extra.span.clone());
         let mut packed: Vec<Expression> = positional[..spread].iter().map(|arg| (*arg).clone()).collect();
         packed.extend(args.iter().filter(|arg| matches!(arg.kind, ExpressionKind::KeywordArg { .. })).cloned());
         packed.push(Expression {
@@ -3016,13 +3021,7 @@ fn check_unique_names(names: &[String], span: &Span) -> XeResult<()> {
 fn collect_top_level_targets(statement: &Statement, targets: &mut Vec<String>) {
     match &statement.kind {
         StatementKind::Assignment { name, .. } => targets.push(name.clone()),
-        StatementKind::Unpack { targets: items, .. } => {
-            for item in items {
-                if let ExpressionKind::Identifier(name) = &item.kind {
-                    targets.push(name.clone());
-                }
-            }
-        }
+        StatementKind::Unpack { targets: items, .. } => targets.extend(unpack_names(items)),
         StatementKind::Try {
             body,
             catch_variable,
@@ -3124,10 +3123,8 @@ fn collect_local_names(statements: &[Statement], names: &mut Vec<String>, nonloc
         match &statement.kind {
             StatementKind::Assignment { name, .. } | StatementKind::FunctionDef { name, .. } => add(name, names),
             StatementKind::Unpack { targets, .. } => {
-                for target in targets {
-                    if let ExpressionKind::Identifier(name) = &target.kind {
-                        add(name, names);
-                    }
+                for name in unpack_names(targets) {
+                    add(&name, names);
                 }
             }
             StatementKind::Nonlocal { names: declared } => nonlocals.extend(declared.iter().cloned()),
@@ -3215,13 +3212,7 @@ fn functions_defined_once(body: &[Statement]) -> HashSet<String> {
                 StatementKind::Assignment { name, .. } | StatementKind::Const { name, .. } => {
                     reassigned.insert(name.clone());
                 }
-                StatementKind::Unpack { targets, .. } => {
-                    for target in targets {
-                        if let ExpressionKind::Identifier(name) = &target.kind {
-                            reassigned.insert(name.clone());
-                        }
-                    }
-                }
+                StatementKind::Unpack { targets, .. } => reassigned.extend(unpack_names(targets)),
                 StatementKind::For { variables, body, .. } => {
                     reassigned.extend(variables.iter().cloned());
                     walk(body, true, defs, reassigned);

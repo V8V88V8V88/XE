@@ -1121,6 +1121,14 @@ fn run_fmt(args: &[String]) -> i32 {
             return 1;
         }
         return match formatter::format_source(&source) {
+            Ok(formatted) if check => {
+                if formatted == source {
+                    0
+                } else {
+                    eprintln!("Standard input needs formatting.");
+                    1
+                }
+            }
             Ok(formatted) => {
                 print!("{formatted}");
                 0

@@ -869,7 +869,8 @@ impl Parser {
             }
             variables.push(self.parse_loop_target()?);
         }
-        if let [LoopTarget::Group(..)] = variables.as_slice()
+        if let [LoopTarget::Group(inner, _)] = variables.as_slice()
+            && inner.len() > 1
             && let Some(LoopTarget::Group(inner, _)) = variables.pop()
         {
             return Ok(inner);
@@ -886,14 +887,22 @@ impl Parser {
         } else {
             return Ok(LoopTarget::Name(self.expect_identifier()?));
         };
+        let saved = self.depth;
+        self.enter()?;
         let mut targets = vec![self.parse_loop_target()?];
+        let mut trailing_comma = false;
         while self.match_token(&TokenKind::Comma) {
             if self.check(&close) {
+                trailing_comma = true;
                 break;
             }
             targets.push(self.parse_loop_target()?);
         }
         self.expect(&close)?;
+        self.depth = saved;
+        if close == TokenKind::RightParen && targets.len() == 1 && !trailing_comma {
+            return Ok(targets.pop().expect("one target"));
+        }
         Ok(LoopTarget::Group(targets, span))
     }
 
@@ -1056,10 +1065,14 @@ impl Parser {
             let targets = self.parse_loop_variables()?;
             self.expect(&TokenKind::In)?;
             let iterable = self.parse_binary_expression(0)?;
-            let mut pending = vec![(targets, iterable)];
-            while let Some((targets, iterable)) = pending.pop() {
+            let mut pending = vec![(targets, iterable, false)];
+            while let Some((targets, iterable, unpack)) = pending.pop() {
                 let (variables, groups) = self.flatten_loop_targets(targets);
-                clauses.push(ComprehensionClause::For { variables, iterable });
+                clauses.push(ComprehensionClause::For {
+                    variables,
+                    iterable,
+                    unpack,
+                });
                 for (temp, inner, span) in groups.into_iter().rev() {
                     let single = Expression {
                         kind: ExpressionKind::List(vec![Expression {
@@ -1068,7 +1081,7 @@ impl Parser {
                         }]),
                         span,
                     };
-                    pending.push((inner, single));
+                    pending.push((inner, single, true));
                 }
             }
             while self.match_token(&TokenKind::If) {
