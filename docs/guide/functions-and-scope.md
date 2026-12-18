@@ -46,7 +46,7 @@ Parameters with defaults must come after the ones without, and keyword arguments
 
 ## Any number of arguments
 
-A last parameter written with `*` collects any extra arguments into a list:
+Put `*` before the last parameter and it collects any extra arguments into a list:
 
 ```xe
 fun total(*numbers):

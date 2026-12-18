@@ -645,3 +645,42 @@ fn test_block_must_finish_to_pass() {
     assert!(stdout.contains("1 passed; 2 failed"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fmt_reindents_files_and_checks_them() {
+    let dir = scratch_dir();
+    let messy = "fun f(a):\n  if a:   \n\treturn [a,\n\t  a]\n\n\n\n\n  # done\n  return \"\"\"\n  kept  \"\"\"\n";
+    let tidy = "fun f(a):\n    if a:\n        return [a,\n          a]\n\n\n    # done\n    return \"\"\"\n  kept  \"\"\"\n";
+    std::fs::write(dir.join("messy.xe"), messy).unwrap();
+    std::fs::write(dir.join("tidy.xe"), tidy).unwrap();
+    let xe = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_xe")).args(args).arg(&dir).output().expect("run xe fmt");
+
+    let check = xe(&["fmt", "--check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let listed = String::from_utf8_lossy(&check.stdout);
+    assert!(listed.contains("messy.xe") && !listed.contains("tidy.xe"), "{listed}");
+    assert_eq!(std::fs::read_to_string(dir.join("messy.xe")).unwrap(), messy);
+
+    let format = xe(&["fmt"]);
+    assert_eq!(format.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("messy.xe")).unwrap(), tidy);
+    let again = xe(&["fmt", "--check"]);
+    assert_eq!(again.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("All 2 files are already formatted"));
+
+    std::fs::write(dir.join("broken.xe"), "x = \"open\n").unwrap();
+    let broken = xe(&["fmt"]);
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("broken.xe"));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_xe"))
+        .args(["fmt", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run xe fmt -");
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), messy.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), tidy);
+    let _ = std::fs::remove_dir_all(&dir);
+}

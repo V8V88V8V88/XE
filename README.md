@@ -109,6 +109,7 @@ xe test
 | `xe compile <file> -o <out>` | Build an optimized native executable. |
 | `xe compile <file>` | Print the generated Rust code. |
 | `xe test [path]` | Run the test blocks and `*_test.xe` files under a path. |
+| `xe fmt [path]` | Fix indentation, trailing spaces and blank lines in `.xe` files. `--check` only lists them. |
 | `xe update` | Install the latest release. |
 
 ## Documentation

@@ -3,6 +3,7 @@ mod builtins;
 mod codegen;
 mod compiler;
 mod error;
+mod formatter;
 mod lexer;
 mod parser;
 mod semantic;
@@ -28,6 +29,8 @@ fn print_usage() {
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
     eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
+    eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
+    eprintln!("  xe fmt -                       Format standard input and print the result");
     eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
@@ -1082,6 +1085,119 @@ fn starts_test_block(line: &str) -> bool {
     after.len() < rest.len() && after.starts_with(['"', '\''])
 }
 
+fn collect_xe_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let file_type = entry.file_type().map_err(unreadable)?;
+        if file_type.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                collect_xe_files(&path, files)?;
+            }
+        } else if file_type.is_file() && name.ends_with(".xe") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn run_fmt(args: &[String]) -> i32 {
+    let check = args.iter().any(|arg| arg == "--check");
+    let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--check").collect();
+    if let Some(unknown) = paths.iter().find(|arg| arg.starts_with("--")) {
+        eprintln!("Error: unknown option '{unknown}'");
+        eprintln!("Usage: xe fmt [--check] [paths...]");
+        return 1;
+    }
+    if paths.len() == 1 && paths[0] == "-" {
+        let mut source = String::new();
+        if let Err(e) = io::Read::read_to_string(&mut io::stdin(), &mut source) {
+            eprintln!("Error: cannot read standard input: {e}");
+            return 1;
+        }
+        return match formatter::format_source(&source) {
+            Ok(formatted) => {
+                print!("{formatted}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{}", error.render_with_source(&source));
+                1
+            }
+        };
+    }
+
+    let roots: Vec<PathBuf> = if paths.is_empty() {
+        vec![PathBuf::from(".")]
+    } else {
+        paths.iter().map(PathBuf::from).collect()
+    };
+    let mut files = Vec::new();
+    for root in &roots {
+        if root.is_file() {
+            files.push(root.clone());
+        } else if root.is_dir() {
+            if let Err(message) = collect_xe_files(root, &mut files) {
+                eprintln!("Error: {message}");
+                return 1;
+            }
+        } else {
+            eprintln!("Error: '{}' does not exist", root.display());
+            return 1;
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut changed = 0;
+    let mut failed = 0;
+    for file in &files {
+        let source = match fs::read_to_string(file) {
+            Ok(source) => source,
+            Err(e) => {
+                eprintln!("Error: cannot read '{}': {e}", file.display());
+                failed += 1;
+                continue;
+            }
+        };
+        let formatted = match formatter::format_source(&source) {
+            Ok(formatted) => formatted,
+            Err(error) => {
+                eprintln!("{}: {}", file.display(), error.render_with_source(&source));
+                failed += 1;
+                continue;
+            }
+        };
+        if formatted == source {
+            continue;
+        }
+        changed += 1;
+        if check {
+            println!("{}", file.display());
+        } else if let Err(e) = fs::write(file, &formatted) {
+            eprintln!("Error: cannot write '{}': {e}", file.display());
+            failed += 1;
+        } else {
+            println!("Formatted {}", file.display());
+        }
+    }
+
+    let total = files.len();
+    if check && changed > 0 {
+        let files = if total == 1 { "file" } else { "files" };
+        eprintln!("{changed} of {total} {files} need formatting. Run 'xe fmt' to fix them.");
+    } else if changed == 0 && failed == 0 {
+        match total {
+            0 => println!("No .xe files found."),
+            1 => println!("The file is already formatted."),
+            _ => println!("All {total} files are already formatted."),
+        }
+    }
+    if failed > 0 || (check && changed > 0) { 1 } else { 0 }
+}
+
 fn collect_test_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let unreadable = |e: io::Error| format!("cannot read '{}': {e}", dir.display());
     for entry in fs::read_dir(dir).map_err(unreadable)? {
@@ -1279,6 +1395,9 @@ fn main() {
                 eprintln!("Usage: xe compile <file.xe> [-o <output>]");
                 std::process::exit(1);
             }
+        }
+        "fmt" => {
+            std::process::exit(run_fmt(&args[2..]));
         }
         "test" => {
             std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));

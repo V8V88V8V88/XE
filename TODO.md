@@ -10,6 +10,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] `permutations`, `combinations` and `product`
 - [x] Nested unpacking: `for i, [r, c] in enumerate(points)`
 - [x] Variadic arguments: `fun f(a, *rest)`
+- [x] `xe fmt`
 
 ## Planned
 
@@ -37,7 +38,6 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ### Tooling
 
-- [ ] `xe fmt`
 - [ ] A language server: errors, go to definition and hover in the editor
 
 ### Docs

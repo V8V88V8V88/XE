@@ -9,6 +9,8 @@ xe install [--to <directory>]
 xe run <file.xe> [arguments...]
 xe setup [-y]
 xe test [path]
+xe fmt [--check] [paths...]
+xe fmt -
 xe update
 xe help
 ```
@@ -63,6 +65,16 @@ test result: ok. 2 passed; 0 failed
 ```
 
 `xe run day6.xe` calls `main()` and leaves the test blocks out.
+
+## `fmt`
+
+- Formats every `.xe` file under the given files or folders, or under the current folder when none are given, and rewrites the files that change
+- Each block is indented with 4 spaces, and tabs become spaces. Lines inside brackets move along with their statement, and comments line up with the code around them
+- Spaces at the ends of lines are removed, runs of more than two blank lines become two, and the file ends with a single newline
+- Text inside strings, including multi-line strings, is never changed
+- `--check` lists the files that would change and exits with status 1 if there are any, without writing anything. Use it in CI
+- `xe fmt -` reads a program from standard input and prints the formatted program, for editors
+- A file that does not lex is reported and left alone. Before writing a file, `xe fmt` checks that the program still reads the same; if it does not, the file is left alone
 
 ## Rust toolchain
 
