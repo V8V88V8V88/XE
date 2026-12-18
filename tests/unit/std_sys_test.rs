@@ -687,3 +687,100 @@ fn fmt_reindents_files_and_checks_them() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), tidy);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const FLAG_SPEC: &str = "opts, rest = flags({\"name\": \"world\", \"count\": 1, \"verbose\": false, \"tag\": [], \"dry_run\": false, \"out\": none})\nprint(opts)\nprint(rest)\n";
+
+#[test]
+fn flags_reads_the_command_line() {
+    let outcome = run_full(
+        FLAG_SPEC,
+        "",
+        &["a.txt", "--name=Ann", "--count", "3", "-verbose", "--tag", "x", "--tag", "y", "--dry-run", "b.txt", "-5", "--", "--count"],
+    );
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stdout,
+        "{\"name\": \"Ann\", \"count\": 3, \"verbose\": true, \"tag\": [\"x\", \"y\"], \"dry_run\": true, \"out\": none}\n[\"a.txt\", \"b.txt\", \"-5\", \"--count\"]\n"
+    );
+}
+
+#[test]
+fn flags_keeps_the_defaults() {
+    let outcome = run_full(FLAG_SPEC, "", &[]);
+    assert_eq!(
+        outcome.stdout,
+        "{\"name\": \"world\", \"count\": 1, \"verbose\": false, \"tag\": [], \"dry_run\": false, \"out\": none}\n[]\n"
+    );
+}
+
+#[test]
+fn flags_prints_help_and_exits() {
+    let outcome = run_full(FLAG_SPEC, "", &["--help"]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    let flags = "[flags] [arguments]\n\nFlags:\n  --name <text>     default: world\n  --count <number>  default: 1\n  --verbose\n  --tag <text>      can be given more than once\n  --dry-run\n  --out <text>\n";
+    assert!(outcome.stdout.starts_with("Usage: "), "{}", outcome.stdout);
+    assert!(outcome.stdout.ends_with(flags), "{}", outcome.stdout);
+    if cfg!(unix) {
+        assert!(outcome.stdout.starts_with("Usage: input [flags]"), "{}", outcome.stdout);
+    }
+}
+
+#[test]
+fn flags_reports_bad_command_lines() {
+    let cases = [
+        (vec!["--bogus"], "unknown flag '--bogus'; the flags are --name, --count, --verbose, --tag, --dry-run, --out"),
+        (vec!["--count", "abc"], "flag --count needs a number, not 'abc'"),
+        (vec!["--count"], "flag --count needs a value"),
+        (vec!["--verbose=maybe"], "flag --verbose is true or false, not 'maybe'"),
+    ];
+    for (args, message) in cases {
+        let outcome = run_full(FLAG_SPEC, "", &args);
+        assert_eq!(outcome.code, 1, "{args:?}");
+        assert!(outcome.stderr.contains(message), "{args:?}: {}", outcome.stderr);
+    }
+}
+
+#[test]
+fn flags_parses_a_given_list() {
+    let source = "opts, rest = flags({\"n\": 2, \"x\": 0.5}, [\"-n\", \"7\", \"--x=-1.5\", \"file\"])\nprint(opts.n * 2, opts.x, rest)\nopts, rest = flags({}, [])\nprint(opts, rest)\nopts, rest = flags({\"help\": false}, [\"--help\"])\nprint(opts)\nopts, rest = flags({\"quiet\": true}, [\"--quiet=false\"])\nprint(opts.quiet)\n";
+    assert_eq!(output_of(source), "14 -1.5 [\"file\"]\n{} []\n{\"help\": true}\nfalse\n");
+}
+
+#[test]
+fn flags_errors_have_kinds() {
+    let source = "try:\n    flags({1: 2}, [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({\"a\": {}}, [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({\"a\": 1}, [3])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags([], [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({}, [\"--x\"])\ncatch ValueError as e:\n    print(e)\n";
+    assert_eq!(
+        output_of(source),
+        "flags() needs text flag names\nthe default for flag 'a' must be a boolean, number, text, list or none, not map\nflags() needs a list of text arguments, but one is number\nflags() needs a map of flag names to default values, not list\nunknown flag '--x'; this program takes no flags\n"
+    );
+}
+
+#[test]
+fn flags_help_shows_how_to_turn_off_a_true_default() {
+    let source = "opts, rest = flags({\"quiet\": true, \"tag\": [\"a\"]})\n";
+    let outcome = run_full(source, "", &["-h"]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert!(
+        outcome.stdout.ends_with("Flags:\n  --quiet=false  default: true\n  --tag <text>   can be given more than once, default: [\"a\"]\n"),
+        "{}",
+        outcome.stdout
+    );
+}
+
+#[test]
+fn flags_given_lists_replace_the_default() {
+    let source = "spec = {\"tag\": [\"a\"]}\nopts, rest = flags(spec, [\"--tag\", \"x\", \"--tag\", \"y\"])\nprint(opts.tag, spec)\nopts, rest = flags(spec, [])\nprint(opts.tag)\nappend(opts.tag, \"b\")\nprint(spec)\n";
+    assert_eq!(output_of(source), "[\"x\", \"y\"] {\"tag\": [\"a\"]}\n[\"a\"]\n{\"tag\": [\"a\"]}\n");
+}
+
+#[test]
+fn flags_names_an_unknown_flag_as_typed() {
+    let source = "try:\n    flags({\"a\": 1}, [\"-x=3\"])\ncatch ValueError as e:\n    print(e)\n";
+    assert_eq!(output_of(source), "unknown flag '-x'; the flags are --a\n");
+}
+
+#[test]
+fn flags_is_still_a_name() {
+    assert_eq!(output_of("flags = [1, 2]\nprint(flags)\n"), "[1, 2]\n");
+    assert_eq!(output_of("fun flags(x):\n    return x * 2\nprint(flags(4))\n"), "8\n");
+}

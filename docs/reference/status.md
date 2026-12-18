@@ -15,6 +15,10 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.6
+
+*   **Command-line flags**: `opts, files = flags({"count": 1, "verbose": false})` reads `--count 3` and `--verbose` from the command line, and gives back the other arguments in order. The type of each default decides how its flag is read, and `--help` lists every flag. See [command-line flags](standard-library.md#command-line-flags).
+
 ## New in v0.3.5
 
 *   **Exact fractions**: `fraction(1, 3)` is exactly one third, so `fraction(1, 3) * 3 == 1`. Fractions stay exact through `+`, `-`, `*`, `/`, `//`, `%` and `**`, compare exactly with other numbers, and work as map keys. `numerator` and `denominator` give their parts. See [exact fractions](../guide/types-and-values.md#exact-fractions).

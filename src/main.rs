@@ -1508,7 +1508,12 @@ fn main() {
                 }
             };
 
-            let run_result = Command::new(program.path())
+            let mut command = Command::new(program.path());
+            #[cfg(unix)]
+            if let Some(name) = Path::new(&args[2]).file_stem() {
+                std::os::unix::process::CommandExt::arg0(&mut command, name);
+            }
+            let run_result = command
                 .args(&args[3..])
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::inherit())

@@ -540,6 +540,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `any(items)`, `all(items)` | Whether some item, or every item, of a list, set, text or map is truthy |
 | `random()` | Pseudo-random number in [0, 1); for passwords, tokens or keys use `secure_random()` |
 | `args()` | Command-line arguments as a list of text |
+| `flags(defaults)` | Command-line flags as a map, and the other arguments as a list; see [command-line flags](standard-library.md#command-line-flags) |
 | `exit()`, `exit(code)` | Stop the program |
 | `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)` | Files |
 | `error(message, kind?)` | Raise a runtime error, optionally of a kind such as `"NotFound"` |

@@ -46,6 +46,7 @@ pub enum Builtin {
     Difference,
     Random,
     Args,
+    Flags,
     Exit,
     ReadFile,
     WriteFile,
@@ -275,6 +276,7 @@ impl Builtin {
         Builtin::Difference,
         Builtin::Random,
         Builtin::Args,
+        Builtin::Flags,
         Builtin::Exit,
         Builtin::ReadFile,
         Builtin::WriteFile,
@@ -448,6 +450,7 @@ impl Builtin {
             Builtin::Difference => "difference",
             Builtin::Random => "random",
             Builtin::Args => "args",
+            Builtin::Flags => "flags",
             Builtin::Exit => "exit",
             Builtin::ReadFile => "read_file",
             Builtin::WriteFile => "write_file",
@@ -577,6 +580,7 @@ impl Builtin {
             | Builtin::ReadLine
             | Builtin::ReadAll => Some(StdModule::Io),
             Builtin::Env
+            | Builtin::Flags
             | Builtin::Run
             | Builtin::Shell
             | Builtin::Cwd
@@ -714,6 +718,7 @@ impl Builtin {
             }
             Builtin::Random => sig(0, Some(0), vec![], Number),
             Builtin::Args => sig(0, Some(0), vec![], List),
+            Builtin::Flags => sig(1, Some(2), vec![Unknown, Unknown], List),
             Builtin::Exit => sig(0, Some(1), vec![Number], Void),
             Builtin::ReadFile => sig(1, Some(1), vec![Text], Text),
             Builtin::WriteFile | Builtin::AppendFile => sig(2, Some(2), vec![Text, Text], Void),

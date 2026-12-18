@@ -4,7 +4,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [ ] Command-line flags
+- [x] Command-line flags
 - [ ] CSV
 - [ ] Nested structs
 - [ ] Logging

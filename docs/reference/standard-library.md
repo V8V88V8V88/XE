@@ -74,6 +74,57 @@ if result["code"] != 0:
 print(result["output"])
 ```
 
+## Command-line flags
+
+| Function | Purpose |
+| --- | --- |
+| `flags(defaults)` | The flags given on the command line as a map, and the other arguments as a list |
+| `flags(defaults, words)` | The same, read from a list of text instead of the command line |
+
+The map passed to `flags` names every flag the program takes, and the type of each default
+sets how that flag is read:
+
+| Default | Command line | Value |
+| --- | --- | --- |
+| `false` or `true` | `--verbose`, `--verbose=false` | A boolean |
+| A number | `--count 3`, `--count=3` | A number |
+| Text | `--name Ann`, `--name=Ann` | Text |
+| `none` | `--out report.txt` | Text, or `none` when the flag is not given |
+| A list | `--tag a --tag b` | Every value given, in place of the default list |
+
+```xe
+opts, files = flags({"lines": 10, "number": false})
+for path in files:
+    count = 0
+    for line in read_lines(path)[:opts.lines]:
+        count += 1
+        if opts.number:
+            print(count, line)
+        else:
+            print(line)
+```
+
+`xe run head.xe --lines 5 --number notes.txt todo.txt` prints the first five lines of
+each file with line numbers. `xe run head.xe --help` prints:
+
+```text
+Usage: head [flags] [arguments]
+
+Flags:
+  --lines <number>  default: 10
+  --number
+```
+
+- A flag can start with `--` or `-`. An underscore in a name also matches a dash, so
+  `"dry_run"` is set by `--dry-run`.
+- Arguments that are not flags, such as file names, come back in the second list, in
+  order. Everything after `--` is kept there too, so `-- --count` keeps `"--count"` as an
+  argument, and a negative number like `-5` stays an argument.
+- `--help` or `-h` prints every flag with its default and exits, unless the program has
+  its own `help` or `h` flag.
+- An unknown flag, a missing value, or text where a number belongs raises a `ValueError`
+  that says what is wrong. For an unknown flag it also lists the flags the program takes.
+
 ## Time and dates
 
 | Function | Purpose |
