@@ -1,0 +1,19 @@
+fun count_primes(limit):
+    marks = [true] * (limit + 1)
+    marks[0] = false
+    marks[1] = false
+    i = 2
+    while i * i <= limit:
+        if marks[i]:
+            j = i * i
+            while j <= limit:
+                marks[j] = false
+                j += i
+        i += 1
+    count = 0
+    for mark in marks:
+        if mark:
+            count += 1
+    return count
+
+print(count_primes(10000000))

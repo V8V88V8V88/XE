@@ -687,3 +687,198 @@ fn fmt_reindents_files_and_checks_them() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), tidy);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const FLAG_SPEC: &str = "opts, rest = flags({\"name\": \"world\", \"count\": 1, \"verbose\": false, \"tag\": [], \"dry_run\": false, \"out\": none})\nprint(opts)\nprint(rest)\n";
+
+#[test]
+fn flags_reads_the_command_line() {
+    let outcome = run_full(
+        FLAG_SPEC,
+        "",
+        &["a.txt", "--name=Ann", "--count", "3", "-verbose", "--tag", "x", "--tag", "y", "--dry-run", "b.txt", "-5", "--", "--count"],
+    );
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stdout,
+        "{\"name\": \"Ann\", \"count\": 3, \"verbose\": true, \"tag\": [\"x\", \"y\"], \"dry_run\": true, \"out\": none}\n[\"a.txt\", \"b.txt\", \"-5\", \"--count\"]\n"
+    );
+}
+
+#[test]
+fn flags_keeps_the_defaults() {
+    let outcome = run_full(FLAG_SPEC, "", &[]);
+    assert_eq!(
+        outcome.stdout,
+        "{\"name\": \"world\", \"count\": 1, \"verbose\": false, \"tag\": [], \"dry_run\": false, \"out\": none}\n[]\n"
+    );
+}
+
+#[test]
+fn flags_prints_help_and_exits() {
+    let outcome = run_full(FLAG_SPEC, "", &["--help"]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    let flags = "[flags] [arguments]\n\nFlags:\n  --name <text>     default: world\n  --count <number>  default: 1\n  --verbose\n  --tag <text>      can be given more than once\n  --dry-run\n  --out <text>\n";
+    assert!(outcome.stdout.starts_with("Usage: input [flags]"), "{}", outcome.stdout);
+    assert!(outcome.stdout.ends_with(flags), "{}", outcome.stdout);
+}
+
+#[test]
+fn flags_reports_bad_command_lines() {
+    let cases = [
+        (vec!["--bogus"], "unknown flag '--bogus'; the flags are --name, --count, --verbose, --tag, --dry-run, --out"),
+        (vec!["--count", "abc"], "flag --count needs a number, not 'abc'"),
+        (vec!["--count"], "flag --count needs a value"),
+        (vec!["--verbose=maybe"], "flag --verbose is true or false, not 'maybe'"),
+    ];
+    for (args, message) in cases {
+        let outcome = run_full(FLAG_SPEC, "", &args);
+        assert_eq!(outcome.code, 2, "{args:?}");
+        assert!(outcome.stderr.contains(&format!(": {message}\nRun '")), "{args:?}: {}", outcome.stderr);
+        assert!(outcome.stderr.ends_with(" --help' to see the flags.\n"), "{}", outcome.stderr);
+        assert!(outcome.stderr.starts_with(&format!("input: {message}")), "{}", outcome.stderr);
+        assert!(!outcome.stderr.contains("Runtime error"), "{}", outcome.stderr);
+    }
+}
+
+#[test]
+fn flags_parses_a_given_list() {
+    let source = "opts, rest = flags({\"n\": 2, \"x\": 0.5}, [\"-n\", \"7\", \"--x=-1.5\", \"file\"])\nprint(opts.n * 2, opts.x, rest)\nopts, rest = flags({}, [])\nprint(opts, rest)\nopts, rest = flags({\"help\": false}, [\"--help\"])\nprint(opts)\nopts, rest = flags({\"quiet\": true}, [\"--quiet=false\"])\nprint(opts.quiet)\n";
+    assert_eq!(output_of(source), "14 -1.5 [\"file\"]\n{} []\n{\"help\": true}\nfalse\n");
+}
+
+#[test]
+fn flags_errors_have_kinds() {
+    let source = "try:\n    flags({1: 2}, [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({\"a\": {}}, [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({\"a\": 1}, [3])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags([], [])\ncatch TypeError as e:\n    print(e)\ntry:\n    flags({}, [\"--x\"])\ncatch ValueError as e:\n    print(e)\n";
+    assert_eq!(
+        output_of(source),
+        "flags() needs text flag names\nthe default for flag 'a' must be a boolean, number, text, list or none, not map\nflags() needs a list of text arguments, but one is number\nflags() needs a map of flag names to default values, not list\nunknown flag '--x'; this program takes no flags\n"
+    );
+}
+
+#[test]
+fn flags_help_shows_how_to_turn_off_a_true_default() {
+    let source = "opts, rest = flags({\"quiet\": true, \"tag\": [\"a\"]})\n";
+    let outcome = run_full(source, "", &["-h"]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert!(
+        outcome.stdout.ends_with("Flags:\n  --quiet=false  default: true\n  --tag <text>   can be given more than once, default: [\"a\"]\n"),
+        "{}",
+        outcome.stdout
+    );
+}
+
+#[test]
+fn flags_given_lists_replace_the_default() {
+    let source = "spec = {\"tag\": [\"a\"]}\nopts, rest = flags(spec, [\"--tag\", \"x\", \"--tag\", \"y\"])\nprint(opts.tag, spec)\nopts, rest = flags(spec, [])\nprint(opts.tag)\nappend(opts.tag, \"b\")\nprint(spec)\n";
+    assert_eq!(output_of(source), "[\"x\", \"y\"] {\"tag\": [\"a\"]}\n[\"a\"]\n{\"tag\": [\"a\"]}\n");
+}
+
+#[test]
+fn flags_names_an_unknown_flag_as_typed() {
+    let source = "try:\n    flags({\"a\": 1}, [\"-x=3\"])\ncatch ValueError as e:\n    print(e)\n";
+    assert_eq!(output_of(source), "unknown flag '-x'; the flags are --a\n");
+}
+
+#[test]
+fn flags_is_still_a_name() {
+    assert_eq!(output_of("flags = [1, 2]\nprint(flags)\n"), "[1, 2]\n");
+    assert_eq!(output_of("fun flags(x):\n    return x * 2\nprint(flags(4))\n"), "8\n");
+}
+
+fn log_lines(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .map(|line| {
+            let (stamp, rest) = line.split_at(20);
+            let bytes = stamp.as_bytes();
+            for (i, b) in bytes.iter().enumerate() {
+                let expected_digit = !matches!(i, 4 | 7 | 10 | 13 | 16 | 19);
+                assert_eq!(b.is_ascii_digit(), expected_digit, "{line}");
+            }
+            assert_eq!((bytes[4], bytes[7], bytes[10], bytes[13], bytes[16], bytes[19]), (b'-', b'-', b'T', b':', b':', b'Z'), "{line}");
+            rest.to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn log_functions_write_levels_to_standard_error() {
+    let source = "log_info(\"loaded\", 42, \"rows\")\nlog_warn(\"disk is\", 91, \"percent full\")\nlog_debug(\"hidden\")\nlog_level(\"DEBUG\")\nlog_debug(\"now shown\", [1, 2])\nlog_level(\"error\")\nlog_warn(\"hidden too\")\nlog_error(\"bad\", {\"a\": 1})\nprint(\"stdout line\")\n";
+    let outcome = run_full(source, "", &[]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.stdout, "stdout line\n");
+    assert_eq!(
+        log_lines(&outcome.stderr),
+        [" INFO  loaded 42 rows", " WARN  disk is 91 percent full", " DEBUG now shown [1, 2]", " ERROR bad {\"a\": 1}"]
+    );
+}
+
+#[test]
+fn log_to_appends_to_a_file() {
+    let dir = scratch_dir();
+    let path = dir.join("app.log");
+    std::fs::write(&path, "old line\n").unwrap();
+    let source = format!(
+        "log_to({:?})\nlog_info(\"to file\")\nlog_to(none)\nlog_warn(\"back to stderr\")\n",
+        path.to_string_lossy()
+    );
+    let outcome = run_full(&source, "", &[]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(log_lines(&outcome.stderr), [" WARN  back to stderr"]);
+    let written = std::fs::read_to_string(&path).unwrap();
+    let mut lines = written.lines();
+    assert_eq!(lines.next(), Some("old line"));
+    assert_eq!(log_lines(&lines.collect::<Vec<_>>().join("\n")), [" INFO  to file"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn log_errors_have_kinds() {
+    let source = "try:\n    log_level(\"loud\")\ncatch ValueError as e:\n    print(e)\ntry:\n    log_to(5)\ncatch TypeError as e:\n    print(e)\ntry:\n    log_to(\"/nonexistent/xe_dir/x.log\")\ncatch IOError as e:\n    print(starts_with(e, \"cannot open log file '/nonexistent/xe_dir/x.log'\"))\n";
+    assert_eq!(
+        output_of(source),
+        "unknown log level 'loud'; use \"debug\", \"info\", \"warn\" or \"error\"\nlog_to() needs a file path or none, not number\ntrue\n"
+    );
+}
+
+#[test]
+fn log_names_can_still_be_used() {
+    assert_eq!(
+        output_of("log_debug = 3\nlog_to = [1]\nlog_level = \"x\"\nfun log_info(x):\n    return x * 2\nprint(log_debug, log_to, log_level, log_info(4))\n"),
+        "3 [1] x 8\n"
+    );
+}
+
+#[test]
+fn flag_messages_use_the_program_name_from_xe_run() {
+    let dir = scratch_dir();
+    let source = dir.join("report.v2.xe");
+    std::fs::write(&source, "opts, rest = flags({\"n\": 1})\nprint(opts.n)\n").unwrap();
+    let xe = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xe"));
+        command.env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"));
+        command
+    };
+    let run = xe().arg("run").arg(&source).arg("--bad").output().unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "{stderr}");
+    assert!(stderr.starts_with("report.v2: unknown flag '--bad'"), "{stderr}");
+    assert!(stderr.contains("Run 'report.v2 --help'"), "{stderr}");
+
+    let built = dir.join(format!("mytool{}", std::env::consts::EXE_SUFFIX));
+    let status = xe().arg("compile").arg(&source).arg("-o").arg(&built).output().unwrap();
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    let exact = std::fs::canonicalize(&built).unwrap();
+    for (exe, expected) in [(exact.clone(), "tool"), (dir.join("elsewhere"), "mytool")] {
+        let output = Command::new(&built)
+            .env("XE_PROGRAM_NAME", "tool")
+            .env("XE_PROGRAM_EXE", &exe)
+            .arg("--bad")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr.starts_with(&format!("{expected}: unknown flag '--bad'")), "{stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

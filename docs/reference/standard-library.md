@@ -74,6 +74,87 @@ if result["code"] != 0:
 print(result["output"])
 ```
 
+## Command-line flags
+
+| Function | Purpose |
+| --- | --- |
+| `flags(defaults)` | The flags given on the command line as a map, and the other arguments as a list |
+| `flags(defaults, words)` | The same, read from a list of text instead of the command line |
+
+The map passed to `flags` names every flag the program takes, and the type of each default
+sets how that flag is read:
+
+| Default | Command line | Value |
+| --- | --- | --- |
+| `false` or `true` | `--verbose`, `--verbose=false` | A boolean |
+| A number | `--count 3`, `--count=3` | A number |
+| Text | `--name Ann`, `--name=Ann` | Text |
+| `none` | `--out report.txt` | Text, or `none` when the flag is not given |
+| A list | `--tag a --tag b` | Every value given, in place of the default list |
+
+```xe
+opts, files = flags({"lines": 10, "number": false})
+for path in files:
+    count = 0
+    for line in read_lines(path)[:opts.lines]:
+        count += 1
+        if opts.number:
+            print(count, line)
+        else:
+            print(line)
+```
+
+`xe run head.xe --lines 5 --number notes.txt todo.txt` prints the first five lines of
+each file with line numbers. `xe run head.xe --help` prints:
+
+```text
+Usage: head [flags] [arguments]
+
+Flags:
+  --lines <number>  default: 10
+  --number
+```
+
+- A flag can start with `--` or `-`. An underscore in a name also matches a dash, so
+  `"dry_run"` is set by `--dry-run`.
+- Arguments that are not flags, such as file names, come back in the second list, in
+  order. Everything after `--` is kept there too, so `-- --count` keeps `"--count"` as an
+  argument, and a negative number like `-5` stays an argument.
+- `--help` or `-h` prints every flag with its default and exits, unless the program has
+  its own `help` or `h` flag.
+- An unknown flag, a missing value, or text where a number belongs stops the program with
+  exit code 2 and a short message for the person running it, such as
+  `head: unknown flag '--line'; the flags are --lines, --number`, followed by a pointer to
+  `--help`. For an unknown flag the message lists the flags the program takes.
+- When `flags` reads a list you pass it, the same mistakes raise a `ValueError` instead,
+  so the program can catch them.
+
+## Logging
+
+| Function | Purpose |
+| --- | --- |
+| `log_debug(...)`, `log_info(...)`, `log_warn(...)`, `log_error(...)` | Write a log line with the time and level |
+| `log_level(name)` | Hide lines below `"debug"`, `"info"`, `"warn"` or `"error"`; the default is `"info"` |
+| `log_to(path)`, `log_to(none)` | Append log lines to a file, or go back to standard error |
+
+The log functions take values like `print` and write one line to standard error, so logs
+stay apart from a program's normal output:
+
+```xe
+log_info("loaded", 42, "rows")
+log_warn("disk is", 91, "percent full")
+log_debug("not shown, because the level is info")
+```
+
+```text
+2026-12-18T17:20:03Z INFO  loaded 42 rows
+2026-12-18T17:20:03Z WARN  disk is 91 percent full
+```
+
+The time is UTC, to the second. A useful pattern is `log_level(env("LOG_LEVEL", "info"))`,
+which lets whoever runs the program choose how much to see. `log_to` creates the file if
+it does not exist, and failing to open or write it raises an `IOError`.
+
 ## Time and dates
 
 | Function | Purpose |
@@ -177,6 +258,40 @@ the line and column, as in `invalid JSON at line 2, column 7: expected ',' or '}
 config = from_json(read_file("config.json"))
 config["runs"] = config["runs"] + 1
 write_file("config.json", to_json(config, 2))
+```
+
+## CSV
+
+| Function | Purpose |
+| --- | --- |
+| `from_csv(text)` | Parse CSV text into a list of rows, each a list of text |
+| `from_csv(text, true)` | Use the first row as the header, and give each other row as a map |
+| `to_csv(rows)` | Write a list of lists, or a list of maps, as CSV text |
+
+Fields stay text, so convert numbers with `convert(field, "number")`. Quoted fields can
+hold commas, quotes written as `""`, and line breaks. Blank lines are skipped, and both
+`\n` and `\r\n` line endings work. With a header, a short row gets `none` for its
+missing fields, and a row with more fields than the header is an error.
+
+`to_csv` quotes a field only when it needs it. A list of maps gets a header row from the
+keys of the first map, and a later map with a key the first one lacks is an error. `none`
+is written as an empty field.
+
+```xe
+total = 0
+for sale in from_csv(read_file("sales.csv"), true):
+    total += convert(sale.amount, "number")
+print(total)
+
+write_file("report.csv", to_csv([{"item": "tea", "count": 3}, {"item": "milk, oat", "count": 1}]))
+```
+
+`report.csv` then holds:
+
+```text
+item,count
+tea,3
+"milk, oat",1
 ```
 
 ## Hashing, base64 and secure random

@@ -113,8 +113,9 @@ impl CodeGenerator {
         if !globals.is_empty() {
             self.emit("thread_local! {\n");
             for (name, ty) in &globals {
+                let cell = if ty.is_scalar_copy() { "std::cell::Cell" } else { "RefCell" };
                 self.emit(&format!(
-                    "    static {}: RefCell<Option<{}>> = const {{ RefCell::new(None) }};\n",
+                    "    static {}: {cell}<Option<{}>> = const {{ {cell}::new(None) }};\n",
                     global_key(name),
                     ty.to_rust_type()
                 ));
@@ -831,7 +832,8 @@ impl CodeGenerator {
             }
         } else if let Some(ty) = self.globals.get(name).cloned() {
             let code = self.expr_as(value, &ty);
-            format!("xe_gset(&{}, {});", global_key(name), code)
+            let set = if ty.is_scalar_copy() { "xe_gcset" } else { "xe_gset" };
+            format!("{set}(&{}, {});", global_key(name), code)
         } else {
             unreachable!("assignment to undeclared variable '{}'", name)
         }
@@ -945,7 +947,7 @@ impl CodeGenerator {
                     return (!local.cell).then(|| Borrow::Place(local_name(name)));
                 }
                 let stored = self.globals.get(name)?;
-                (later_pure && same_kind(stored)).then(|| Borrow::Global {
+                (later_pure && same_kind(stored) && !stored.is_scalar_copy()).then(|| Borrow::Global {
                     key: global_key(name),
                     name: display_name(name).to_string(),
                 })
@@ -1202,7 +1204,8 @@ impl CodeGenerator {
                     };
                     convert(&read, &local.ty, &expr.ty)
                 } else if let Some(ty) = self.globals.get(name).cloned() {
-                    let read = format!("xe_gget(&{}, {:?})", global_key(name), display_name(name));
+                    let get = if ty.is_scalar_copy() { "xe_gcget" } else { "xe_gget" };
+                    let read = format!("{get}(&{}, {:?})", global_key(name), display_name(name));
                     convert(&read, &ty, &expr.ty)
                 } else {
                     unreachable!("undeclared variable '{}'", name)
@@ -2002,7 +2005,12 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
             .any(|(key, value)| has_user_calls(key) || has_user_calls(value)),
         K::BinaryOp { left, right, .. } => has_user_calls(left) || has_user_calls(right),
         K::Bind { value, body, .. } => has_user_calls(value) || has_user_calls(body),
-        K::BuiltinCall { args, .. } => args.iter().any(has_user_calls),
+        K::BuiltinCall { builtin, args } => {
+            matches!(
+                builtin,
+                Builtin::Sort | Builtin::Sorted | Builtin::Min | Builtin::Max | Builtin::MinBy | Builtin::MaxBy
+            ) || args.iter().any(has_user_calls)
+        }
         K::Index { object, index } => has_user_calls(object) || has_user_calls(index),
         K::Slice { object, start, end, step } => {
             has_user_calls(object)

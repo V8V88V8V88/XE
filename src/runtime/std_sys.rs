@@ -319,3 +319,289 @@ fn xe_builtin_timestamp(
     let whole = xe_sys_days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60;
     XeNum::Int(whole) + second
 }
+
+fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
+    let spec: Vec<(XeKey, XeValue)> = match spec {
+        XeValue::Map(map) => map.borrow().iter().cloned().collect(),
+        other => xe_raise(
+            "TypeError",
+            &format!("flags() needs a map of flag names to default values, not {}", other.type_name()),
+        ),
+    };
+    let mut flags: Vec<(String, XeValue)> = Vec::new();
+    let mut values = XeMap::default();
+    for (key, default) in spec {
+        let XeKey::Text(name) = &key else {
+            xe_raise("TypeError", "flags() needs text flag names");
+        };
+        let value = match &default {
+            XeValue::List(items) => xe_list(items.borrow().iter().cloned().collect()),
+            XeValue::None | XeValue::Boolean(_) | XeValue::Number(_) | XeValue::Text(_) => default.clone(),
+            other => xe_raise(
+                "TypeError",
+                &format!(
+                    "the default for flag '{}' must be a boolean, number, text, list or none, not {}",
+                    name,
+                    other.type_name()
+                ),
+            ),
+        };
+        values.insert(key.clone(), value);
+        flags.push((name.to_string(), default));
+    }
+
+    let words: Vec<String> = match given {
+        None => std::env::args().skip(1).collect(),
+        Some(XeValue::List(items)) => items
+            .borrow()
+            .iter()
+            .map(|word| match word {
+                XeValue::Text(text) => text.to_string(),
+                other => xe_raise(
+                    "TypeError",
+                    &format!("flags() needs a list of text arguments, but one is {}", other.type_name()),
+                ),
+            })
+            .collect(),
+        Some(other) => xe_raise(
+            "TypeError",
+            &format!("flags() needs a list of text arguments, not {}", other.type_name()),
+        ),
+    };
+
+    let command_line = given.is_none();
+    let mut rest = Vec::new();
+    let mut replaced: Vec<String> = Vec::new();
+    let mut position = 0;
+    while position < words.len() {
+        let word = &words[position];
+        position += 1;
+        if word == "--" {
+            rest.extend(words[position..].iter().map(|word| XeValue::from(word.clone())));
+            break;
+        }
+        let body = match word.strip_prefix("--").or_else(|| word.strip_prefix('-')) {
+            Some(body) if !body.is_empty() && word.parse::<f64>().is_err() => body,
+            _ => {
+                rest.push(XeValue::from(word.clone()));
+                continue;
+            }
+        };
+        let typed = word.split_once('=').map_or(word.as_str(), |(typed, _)| typed);
+        let (written, inline) = match body.split_once('=') {
+            Some((written, value)) => (written, Some(value.to_string())),
+            None => (body, None),
+        };
+        let wanted = written.replace('_', "-");
+        let Some((name, default)) = flags.iter().find(|(name, _)| name.replace('_', "-") == wanted) else {
+            if wanted == "help" || wanted == "h" {
+                xe_sys_print_flag_help(&flags);
+            }
+            let known: Vec<String> = flags.iter().map(|(name, _)| format!("--{}", name.replace('_', "-"))).collect();
+            let hint = if known.is_empty() {
+                "this program takes no flags".to_string()
+            } else {
+                format!("the flags are {}", known.join(", "))
+            };
+            xe_sys_flag_error(command_line, &format!("unknown flag '{}'; {}", typed, hint));
+        };
+        let shown = format!("--{}", name.replace('_', "-"));
+        let key = XeKey::Text(name.clone());
+        if let XeValue::Boolean(_) = default {
+            let value = match inline.as_deref() {
+                None | Some("true") => true,
+                Some("false") => false,
+                Some(other) => xe_sys_flag_error(
+                    command_line,
+                    &format!("flag {} is true or false, not '{}'", shown, other),
+                ),
+            };
+            values.insert(key, XeValue::Boolean(value));
+            continue;
+        }
+        let text = match inline {
+            Some(text) => text,
+            None if position < words.len() => {
+                position += 1;
+                words[position - 1].clone()
+            }
+            None => xe_sys_flag_error(command_line, &format!("flag {} needs a value", shown)),
+        };
+        let value = match default {
+            XeValue::Number(_) => match (text.trim().parse::<i64>(), text.trim().parse::<f64>()) {
+                (Ok(whole), _) => XeValue::from(whole),
+                (_, Ok(number)) if number.is_finite() => XeValue::from(number),
+                _ => xe_sys_flag_error(
+                    command_line,
+                    &format!("flag {} needs a number, not '{}'", shown, text),
+                ),
+            },
+            XeValue::List(_) => {
+                if !replaced.contains(name) {
+                    replaced.push(name.clone());
+                    values.insert(key.clone(), xe_list(Vec::new()));
+                }
+                if let Some(list) = values.get(&key) {
+                    list.list("flags()").borrow_mut().push_back(XeValue::from(text));
+                }
+                continue;
+            }
+            _ => XeValue::from(text),
+        };
+        values.insert(key, value);
+    }
+    xe_list(vec![XeValue::Map(Rc::new(RefCell::new(values))), xe_list(rest)])
+}
+
+fn xe_sys_program_name() -> String {
+    let stem = std::env::args().next().and_then(|path| {
+        std::path::Path::new(&path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    });
+    let launched_by_xe = match (std::env::var_os("XE_PROGRAM_EXE"), std::env::current_exe()) {
+        (Some(expected), Ok(actual)) => {
+            let actual = std::fs::canonicalize(&actual).unwrap_or(actual);
+            std::path::Path::new(&expected) == actual
+        }
+        _ => false,
+    };
+    if launched_by_xe {
+        if let Some(name) = std::env::var("XE_PROGRAM_NAME").ok().filter(|name| !name.is_empty()) {
+            return name;
+        }
+    }
+    stem.unwrap_or_else(|| "program".to_string())
+}
+
+fn xe_sys_flag_error(command_line: bool, message: &str) -> ! {
+    if !command_line {
+        xe_raise("ValueError", message);
+    }
+    let program = xe_sys_program_name();
+    let _ = io::stdout().flush();
+    let _ = writeln!(
+        io::stderr().lock(),
+        "{}: {}\nRun '{} --help' to see the flags.",
+        program, message, program
+    );
+    std::process::exit(2);
+}
+
+fn xe_sys_print_flag_help(flags: &[(String, XeValue)]) -> ! {
+    let program = xe_sys_program_name();
+    let mut lines = Vec::new();
+    for (name, default) in flags {
+        let flag = format!("--{}", name.replace('_', "-"));
+        let (usage, note) = match default {
+            XeValue::Boolean(true) => (format!("{}=false", flag), "default: true".to_string()),
+            XeValue::Boolean(_) => (flag, String::new()),
+            XeValue::Number(n) => (format!("{} <number>", flag), format!("default: {}", n)),
+            XeValue::Text(text) if text.is_empty() => (format!("{} <text>", flag), String::new()),
+            XeValue::Text(text) => (format!("{} <text>", flag), format!("default: {}", text)),
+            XeValue::List(items) if items.borrow().is_empty() => {
+                (format!("{} <text>", flag), "can be given more than once".to_string())
+            }
+            XeValue::List(_) => (format!("{} <text>", flag), format!("can be given more than once, default: {}", default)),
+            _ => (format!("{} <text>", flag), String::new()),
+        };
+        lines.push((usage, note));
+    }
+    let width = lines.iter().map(|(usage, _)| usage.len()).max().unwrap_or(0);
+    let mut out = format!("Usage: {} [flags] [arguments]\n", program);
+    if !lines.is_empty() {
+        out.push_str("\nFlags:\n");
+        for (usage, note) in lines {
+            if note.is_empty() {
+                out.push_str(&format!("  {}\n", usage));
+            } else {
+                out.push_str(&format!("  {:<width$}  {}\n", usage, note, width = width));
+            }
+        }
+    }
+    print!("{}", out);
+    let _ = io::stdout().flush();
+    std::process::exit(0);
+}
+
+const XE_SYS_LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
+
+thread_local! {
+    static XE_SYS_LOG_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+    static XE_SYS_LOG_FILE: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
+}
+
+fn xe_sys_log(level: usize, args: Vec<XeValue>) {
+    if level < XE_SYS_LOG_LEVEL.with(|current| current.get()) {
+        return;
+    }
+    let message = args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
+    let date = xe_sys_date(xe_sys_now());
+    let line = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z {:<5} {}\n",
+        date.year,
+        date.month,
+        date.day,
+        date.hour,
+        date.minute,
+        date.second,
+        XE_SYS_LOG_LEVELS[level].to_uppercase(),
+        message
+    );
+    let written = XE_SYS_LOG_FILE.with(|file| {
+        file.borrow_mut().as_mut().map(|file| file.write_all(line.as_bytes()))
+    });
+    match written {
+        Some(Ok(())) => {}
+        Some(Err(e)) => xe_raise("IOError", &format!("cannot write to the log file: {}", e)),
+        None => {
+            let _ = io::stdout().flush();
+            let _ = io::stderr().lock().write_all(line.as_bytes());
+        }
+    }
+}
+
+fn xe_builtin_log_debug(args: Vec<XeValue>) {
+    xe_sys_log(0, args);
+}
+
+fn xe_builtin_log_info(args: Vec<XeValue>) {
+    xe_sys_log(1, args);
+}
+
+fn xe_builtin_log_warn(args: Vec<XeValue>) {
+    xe_sys_log(2, args);
+}
+
+fn xe_builtin_log_error(args: Vec<XeValue>) {
+    xe_sys_log(3, args);
+}
+
+fn xe_builtin_log_level(name: &str) {
+    let lowered = name.trim().to_lowercase();
+    let Some(level) = XE_SYS_LOG_LEVELS.iter().position(|known| *known == lowered) else {
+        xe_raise(
+            "ValueError",
+            &format!("unknown log level '{}'; use \"debug\", \"info\", \"warn\" or \"error\"", name),
+        );
+    };
+    XE_SYS_LOG_LEVEL.with(|current| current.set(level));
+}
+
+fn xe_builtin_log_to(path: &XeValue) {
+    let file = match path {
+        XeValue::None => None,
+        XeValue::Text(path) => Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path.as_str())
+                .unwrap_or_else(|e| xe_raise("IOError", &format!("cannot open log file '{}': {}", path, e))),
+        ),
+        other => xe_raise(
+            "TypeError",
+            &format!("log_to() needs a file path or none, not {}", other.type_name()),
+        ),
+    };
+    XE_SYS_LOG_FILE.with(|current| *current.borrow_mut() = file);
+}

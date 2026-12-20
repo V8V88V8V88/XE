@@ -278,7 +278,8 @@ for i in range(3):
 print([action() for action in actions]) # [0, 10, 20]
 ```
 
-Structs can only be defined at the top level of a module.
+A function can also define a struct that only it uses. That struct cannot use the
+function's variables; see [Nested structs](/reference/language#nested-structs).
 
 ## Method-call syntax
 

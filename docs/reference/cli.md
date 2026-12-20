@@ -25,7 +25,7 @@ xe help
 ## `run`
 
 - Compiles the XE file and runs it immediately
-- Arguments after the file name are passed to the program (read them with `args()`)
+- Arguments after the file name are passed to the program (read them with `args()`, or with `flags()` for options like `--count 3`)
 - The program's exit code becomes `xe run`'s exit code
 - Compiled programs are cached, so running unchanged code again skips `rustc`. The cache lives in `$XE_CACHE_DIR`, or `~/.cache/xe` (`%LOCALAPPDATA%\xe\cache` on Windows), and keeps the 50 most recent builds
 

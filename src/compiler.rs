@@ -90,6 +90,7 @@ struct ModuleCompiler {
     /// Linked symbols of every module-level variable (as opposed to functions and structs).
     variable_symbols: HashSet<String>,
     const_symbols: HashSet<String>,
+    nested_structs: HashMap<String, HashMap<String, String>>,
     links_tests: bool,
 }
 
@@ -109,6 +110,7 @@ impl ModuleCompiler {
             sources: HashMap::new(),
             variable_symbols: HashSet::new(),
             const_symbols: HashSet::new(),
+            nested_structs: HashMap::new(),
             links_tests,
         }
     }
@@ -163,7 +165,8 @@ impl ModuleCompiler {
         self.loading_stack.push(canonical.clone());
 
         let result = (|| -> Result<ModuleRecord, XeError> {
-            let program = self.parse_program(&source, &source_name)?;
+            let mut program = self.parse_program(&source, &source_name)?;
+            crate::nesting::hoist_nested_structs(&mut program, with_tests)?;
             validate_import_placement(&program)?;
             for statement in &program.statements {
                 validate_nesting(statement, Nesting::TopLevel)?;
@@ -176,6 +179,16 @@ impl ModuleCompiler {
             }
             for variable in &variables {
                 self.variable_symbols.insert(exports[variable].clone());
+            }
+            for statement in &program.statements {
+                if let StatementKind::StructDef { name, .. } = &statement.kind
+                    && let Some((outer, inner)) = name.rsplit_once('.')
+                {
+                    self.nested_structs
+                        .entry(exports[outer].clone())
+                        .or_default()
+                        .insert(inner.to_string(), exports[name].clone());
+                }
             }
             let imports = self.resolve_imports(&canonical, &program)?;
 
@@ -824,6 +837,36 @@ impl ModuleCompiler {
         Ok(Some(result))
     }
 
+    fn nested_struct_symbol(&self, object: &Expression, member: &str) -> Option<String> {
+        let ExpressionKind::Identifier(symbol) = &object.kind else {
+            return None;
+        };
+        self.nested_structs.get(symbol)?.get(member).cloned()
+    }
+
+    fn nested_struct_access(&self, expression: Expression) -> Expression {
+        let Expression { kind, span } = expression;
+        match kind {
+            ExpressionKind::FieldAccess { object, field } => {
+                let object = self.nested_struct_access(*object);
+                match self.nested_struct_symbol(&object, &field) {
+                    Some(symbol) => Expression {
+                        kind: ExpressionKind::Identifier(symbol),
+                        span,
+                    },
+                    None => Expression {
+                        kind: ExpressionKind::FieldAccess {
+                            object: Box::new(object),
+                            field,
+                        },
+                        span,
+                    },
+                }
+            }
+            kind => Expression { kind, span },
+        }
+    }
+
     fn rewrite_statement(
         &self,
         statement: &Statement,
@@ -1265,12 +1308,18 @@ impl ModuleCompiler {
                         name: self.module_member_symbol(module_id, method, span)?,
                         args,
                     },
-                    _ => ExpressionKind::MethodCall {
-                        object: Box::new(rewrite(object)?),
-                        method: method.clone(),
-                        function: self.resolve_method(method, resolver),
-                        args,
-                    },
+                    _ => {
+                        let object = rewrite(object)?;
+                        match self.nested_struct_symbol(&object, method) {
+                            Some(symbol) => ExpressionKind::FunctionCall { name: symbol, args },
+                            None => ExpressionKind::MethodCall {
+                                object: Box::new(object),
+                                method: method.clone(),
+                                function: self.resolve_method(method, resolver),
+                                args,
+                            },
+                        }
+                    }
                 }
             }
             ExpressionKind::Call { callee, args } => ExpressionKind::Call {
@@ -1306,11 +1355,16 @@ impl ModuleCompiler {
             },
             ExpressionKind::FieldAccess { object, field } => {
                 if let Some(rewritten) = self.rewrite_module_access(expression, resolver, scopes)? {
-                    return Ok(rewritten);
+                    return Ok(self.nested_struct_access(rewritten));
                 }
-                ExpressionKind::FieldAccess {
-                    object: Box::new(rewrite(object)?),
-                    field: field.clone(),
+                let object = rewrite(object)?;
+                if let Some(symbol) = self.nested_struct_symbol(&object, field) {
+                    ExpressionKind::Identifier(symbol)
+                } else {
+                    ExpressionKind::FieldAccess {
+                        object: Box::new(object),
+                        field: field.clone(),
+                    }
                 }
             }
             ExpressionKind::Conditional {
@@ -1494,9 +1548,15 @@ fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeErr
                 Some(statement.span.clone()),
             ));
         }
-        StatementKind::StructDef { .. } | StatementKind::EnumDef { .. } if nesting != Nesting::TopLevel => {
+        StatementKind::StructDef { .. } if nesting != Nesting::TopLevel => {
             return Err(XeError::new(
                 XeErrorKind::NestedDefinition,
+                Some(statement.span.clone()),
+            ));
+        }
+        StatementKind::EnumDef { .. } if nesting != Nesting::TopLevel => {
+            return Err(XeError::new(
+                XeErrorKind::InvalidOperation("enums can only be defined at the top level of a module".to_string()),
                 Some(statement.span.clone()),
             ));
         }
@@ -1559,7 +1619,7 @@ fn validate_nesting(statement: &Statement, nesting: Nesting) -> Result<(), XeErr
 type ModuleExports = (HashMap<String, String>, HashSet<String>, HashSet<String>);
 
 fn collect_exports(module_id: usize, program: &Program, with_tests: bool) -> Result<ModuleExports, XeError> {
-    let symbol = |name: &str| format!("xe_m{}_{}", module_id, sanitize_symbol(name));
+    let symbol = |name: &str| format!("xe_m{}_{}", module_id, crate::nesting::symbol_body(name));
     let mut exports = HashMap::new();
     let mut variables = HashSet::new();
     let mut consts = HashSet::new();
@@ -1895,18 +1955,6 @@ fn expression_path(expression: &Expression) -> String {
         }
         _ => "expression".to_string(),
     }
-}
-
-fn sanitize_symbol(name: &str) -> String {
-    let mut output = String::with_capacity(name.len());
-    for character in name.chars() {
-        if character.is_alphanumeric() || character == '_' {
-            output.push(character);
-        } else {
-            output.push('_');
-        }
-    }
-    output
 }
 
 fn is_in_local_scope(scopes: &[HashSet<String>], name: &str) -> bool {

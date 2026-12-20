@@ -1,0 +1,44 @@
+opts, files = flags({"level": "info", "match": none, "show": false})
+
+levels = ["DEBUG", "INFO", "WARN", "ERROR"]
+wanted = upper(opts.level)
+if wanted not in levels:
+    log_error("unknown level", opts.level, "- use debug, info, warn or error")
+    exit(2)
+lowest = index_of(levels, wanted)
+
+if length(files) == 0:
+    log_error("give one or more log files; run with --help to see the flags")
+    exit(2)
+
+counts = {}
+first = none
+last = none
+for path in files:
+    if not is_file(path):
+        log_warn("skipping", path, "because it is not a file")
+        continue
+    for line in read_lines(path):
+        found = regex_find(line, "^(\\S+) +(DEBUG|INFO|WARN|ERROR) +(.*)$")
+        if found == none:
+            continue
+        stamp, level, message = found[1], found[2], found[3]
+        if index_of(levels, level) < lowest:
+            continue
+        if opts.match != none and not regex_test(message, opts.match):
+            continue
+        counts[level] = get(counts, level, 0) + 1
+        if first == none:
+            first = stamp
+        last = stamp
+        if opts.show:
+            print(line)
+
+if length(counts) == 0:
+    print("no matching lines")
+    exit(1)
+
+print("from", first, "to", last)
+for level in levels:
+    if level in counts:
+        print(pad_right(level, 6), counts[level])

@@ -46,6 +46,13 @@ pub enum Builtin {
     Difference,
     Random,
     Args,
+    Flags,
+    LogDebug,
+    LogInfo,
+    LogWarn,
+    LogError,
+    LogLevel,
+    LogTo,
     Exit,
     ReadFile,
     WriteFile,
@@ -109,6 +116,8 @@ pub enum Builtin {
     FromBytes,
     ToJson,
     FromJson,
+    ToCsv,
+    FromCsv,
     HttpGet,
     HttpPost,
     HttpRequest,
@@ -175,6 +184,7 @@ pub enum StdModule {
     Fs,
     Text,
     Json,
+    Csv,
     Net,
     Regex,
     Crypto,
@@ -189,6 +199,7 @@ impl StdModule {
             StdModule::Fs => include_str!("runtime/std_fs.rs"),
             StdModule::Text => include_str!("runtime/std_text.rs"),
             StdModule::Json => include_str!("runtime/std_json.rs"),
+            StdModule::Csv => include_str!("runtime/std_csv.rs"),
             StdModule::Net => include_str!("runtime/std_net.rs"),
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
             StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
@@ -275,6 +286,13 @@ impl Builtin {
         Builtin::Difference,
         Builtin::Random,
         Builtin::Args,
+        Builtin::Flags,
+        Builtin::LogDebug,
+        Builtin::LogInfo,
+        Builtin::LogWarn,
+        Builtin::LogError,
+        Builtin::LogLevel,
+        Builtin::LogTo,
         Builtin::Exit,
         Builtin::ReadFile,
         Builtin::WriteFile,
@@ -338,6 +356,8 @@ impl Builtin {
         Builtin::FromBytes,
         Builtin::ToJson,
         Builtin::FromJson,
+        Builtin::ToCsv,
+        Builtin::FromCsv,
         Builtin::HttpGet,
         Builtin::HttpPost,
         Builtin::HttpRequest,
@@ -448,6 +468,13 @@ impl Builtin {
             Builtin::Difference => "difference",
             Builtin::Random => "random",
             Builtin::Args => "args",
+            Builtin::Flags => "flags",
+            Builtin::LogDebug => "log_debug",
+            Builtin::LogInfo => "log_info",
+            Builtin::LogWarn => "log_warn",
+            Builtin::LogError => "log_error",
+            Builtin::LogLevel => "log_level",
+            Builtin::LogTo => "log_to",
             Builtin::Exit => "exit",
             Builtin::ReadFile => "read_file",
             Builtin::WriteFile => "write_file",
@@ -511,6 +538,8 @@ impl Builtin {
             Builtin::FromBytes => "from_bytes",
             Builtin::ToJson => "to_json",
             Builtin::FromJson => "from_json",
+            Builtin::ToCsv => "to_csv",
+            Builtin::FromCsv => "from_csv",
             Builtin::HttpGet => "http_get",
             Builtin::HttpPost => "http_post",
             Builtin::HttpRequest => "http_request",
@@ -577,6 +606,13 @@ impl Builtin {
             | Builtin::ReadLine
             | Builtin::ReadAll => Some(StdModule::Io),
             Builtin::Env
+            | Builtin::Flags
+            | Builtin::LogDebug
+            | Builtin::LogInfo
+            | Builtin::LogWarn
+            | Builtin::LogError
+            | Builtin::LogLevel
+            | Builtin::LogTo
             | Builtin::Run
             | Builtin::Shell
             | Builtin::Cwd
@@ -624,6 +660,7 @@ impl Builtin {
             | Builtin::FromBytes => Some(StdModule::Text),
             Builtin::ToJson
             | Builtin::FromJson => Some(StdModule::Json),
+            Builtin::ToCsv | Builtin::FromCsv => Some(StdModule::Csv),
             Builtin::HttpGet
             | Builtin::HttpPost
             | Builtin::HttpRequest
@@ -714,6 +751,12 @@ impl Builtin {
             }
             Builtin::Random => sig(0, Some(0), vec![], Number),
             Builtin::Args => sig(0, Some(0), vec![], List),
+            Builtin::Flags => sig(1, Some(2), vec![Unknown, Unknown], List),
+            Builtin::LogDebug | Builtin::LogInfo | Builtin::LogWarn | Builtin::LogError => {
+                sig(0, None, vec![Unknown], Void)
+            }
+            Builtin::LogLevel => sig(1, Some(1), vec![Text], Void),
+            Builtin::LogTo => sig(1, Some(1), vec![Unknown], Void),
             Builtin::Exit => sig(0, Some(1), vec![Number], Void),
             Builtin::ReadFile => sig(1, Some(1), vec![Text], Text),
             Builtin::WriteFile | Builtin::AppendFile => sig(2, Some(2), vec![Text, Text], Void),
@@ -776,6 +819,8 @@ impl Builtin {
             Builtin::FromBytes => sig(1, Some(1), vec![List], Text),
             Builtin::ToJson => sig(1, Some(2), vec![Unknown, Number], Text),
             Builtin::FromJson => sig(1, Some(1), vec![Text], Unknown),
+            Builtin::ToCsv => sig(1, Some(1), vec![Unknown], Text),
+            Builtin::FromCsv => sig(1, Some(2), vec![Text, Boolean], List),
             Builtin::HttpGet => sig(1, Some(2), vec![Text, Map], Map),
             Builtin::HttpPost => sig(2, Some(3), vec![Text, Text, Map], Map),
             Builtin::HttpRequest => sig(2, Some(4), vec![Text, Text, Map, Text], Map),

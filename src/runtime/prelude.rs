@@ -1809,6 +1809,19 @@ fn xe_gset<T: 'static>(key: &'static XeGlobal<T>, value: T) {
     key.with(|cell| *cell.borrow_mut() = Some(value));
 }
 
+type XeCopyGlobal<T> = std::thread::LocalKey<std::cell::Cell<Option<T>>>;
+
+fn xe_gcget<T: Copy + 'static>(key: &'static XeCopyGlobal<T>, name: &str) -> T {
+    match key.get() {
+        Some(value) => value,
+        None => xe_raise("NameError", &format!("variable '{}' was used before it was assigned", name)),
+    }
+}
+
+fn xe_gcset<T: Copy + 'static>(key: &'static XeCopyGlobal<T>, value: T) {
+    key.set(Some(value));
+}
+
 type XeCell<T> = Rc<RefCell<Option<T>>>;
 
 fn xe_cell<T>() -> XeCell<T> {

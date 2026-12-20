@@ -100,6 +100,7 @@ export default defineConfig({
           collapsed: false,
           items: [
             { text: "Examples", link: "/guide/examples" },
+            { text: "Benchmarks", link: "/guide/benchmarks" },
             { text: "FAQ", link: "/guide/faq" },
             { text: "Contributing", link: "/guide/contributing" },
           ],

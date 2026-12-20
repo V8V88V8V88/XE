@@ -40,6 +40,10 @@ name = "std_json"
 path = "tests/unit/std_json_test.rs"
 
 [[test]]
+name = "std_csv"
+path = "tests/unit/std_csv_test.rs"
+
+[[test]]
 name = "std_net"
 path = "tests/unit/std_net_test.rs"
 

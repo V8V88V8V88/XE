@@ -1056,3 +1056,169 @@ first is a circle, then 3 more
 {"circle": 1, "rectangle": 1, "square": 1, "point": 1}
 0 shapes left
 ```
+
+
+## Command-line tools
+
+These two tools read flags with `flags`, write progress with the log functions, and read
+CSV and log files. Run either one with `--help` to see its flags.
+
+### Sales Report
+
+Source: `examples/sales_report.xe`
+
+Adds up one CSV column, grouped by another, across any number of files. Rows with a bad
+number are skipped with a warning, and `--out` writes the totals as CSV instead of a table.
+
+```xe
+opts, files = flags({"by": "item", "sum": "amount", "top": 0, "out": none, "verbose": false})
+
+if opts.verbose:
+    log_level("debug")
+
+if length(files) == 0:
+    log_error("give one or more CSV files; run with --help to see the flags")
+    exit(2)
+
+totals = {}
+skipped = 0
+for path in files:
+    if not file_exists(path):
+        log_warn("skipping", path, "because it does not exist")
+        continue
+    rows = from_csv(read_file(path), true)
+    log_debug("read", length(rows), "rows from", path)
+    if length(rows) == 0:
+        continue
+    for column in [opts.by, opts.sum]:
+        if column not in rows[0]:
+            log_error(path, "has no column named", column)
+            exit(2)
+    for number, row in enumerate(rows, 2):
+        if row[opts.sum] == none:
+            log_warn(f"{path} line {number} has no {opts.sum}")
+            skipped += 1
+            continue
+        try:
+            amount = convert(row[opts.sum], "number")
+        catch ValueError:
+            log_warn(f"{path} line {number}: '{row[opts.sum]}' is not a number")
+            skipped += 1
+            continue
+        group = row[opts.by]
+        totals[group] = get(totals, group, 0) + amount
+
+ranked = sorted(items(totals), key = lambda pair: 0 - pair[1])
+if opts.top > 0:
+    ranked = ranked[:opts.top]
+
+if opts.out != none:
+    write_file(opts.out, to_csv([[opts.by, opts.sum]] + ranked))
+    log_info("wrote", length(ranked), "rows to", opts.out)
+else:
+    width = max([length(opts.by)] + [length(pair[0]) for pair in ranked])
+    print(pad_right(opts.by, width), opts.sum)
+    for pair in ranked:
+        print(pad_right(pair[0], width), pair[1])
+
+if skipped == 1:
+    log_warn("skipped 1 row with a bad", opts.sum)
+elif skipped > 1:
+    log_warn("skipped", skipped, "rows with a bad", opts.sum)
+```
+
+With a `jan.csv` like this:
+
+```text
+date,item,region,amount
+2026-12-01,tea,north,20
+2026-12-01,cake,south,50
+2026-12-02,tea,south,15.5
+2026-12-02,"milk, oat",north,8
+2026-12-03,cake,north,oops
+```
+
+`xe run examples/sales_report.xe jan.csv` prints the table to standard output and the
+warnings to standard error, so `> totals.txt` keeps only the table:
+
+```text
+2026-12-18T10:15:02Z WARN  jan.csv line 6: 'oops' is not a number
+item      amount
+cake      50
+tea       35.5
+milk, oat 8
+2026-12-18T10:15:02Z WARN  skipped 1 row with a bad amount
+```
+
+`--by region --top 1` gives only the region with the largest total, and a mistyped flag
+such as `--topp 3` stops with exit code 2:
+
+```text
+sales_report: unknown flag '--topp'; the flags are --by, --sum, --top, --out, --verbose
+Run 'sales_report --help' to see the flags.
+```
+
+### Log Summary
+
+Source: `examples/log_summary.xe`
+
+Counts the lines of each level in log files written by the log functions, from a chosen
+level up. `--match` keeps only messages that match a regular expression, and `--show`
+prints the lines themselves.
+
+```xe
+opts, files = flags({"level": "info", "match": none, "show": false})
+
+levels = ["DEBUG", "INFO", "WARN", "ERROR"]
+wanted = upper(opts.level)
+if wanted not in levels:
+    log_error("unknown level", opts.level, "- use debug, info, warn or error")
+    exit(2)
+lowest = index_of(levels, wanted)
+
+if length(files) == 0:
+    log_error("give one or more log files; run with --help to see the flags")
+    exit(2)
+
+counts = {}
+first = none
+last = none
+for path in files:
+    if not is_file(path):
+        log_warn("skipping", path, "because it is not a file")
+        continue
+    for line in read_lines(path):
+        found = regex_find(line, "^(\\S+) +(DEBUG|INFO|WARN|ERROR) +(.*)$")
+        if found == none:
+            continue
+        stamp, level, message = found[1], found[2], found[3]
+        if index_of(levels, level) < lowest:
+            continue
+        if opts.match != none and not regex_test(message, opts.match):
+            continue
+        counts[level] = get(counts, level, 0) + 1
+        if first == none:
+            first = stamp
+        last = stamp
+        if opts.show:
+            print(line)
+
+if length(counts) == 0:
+    print("no matching lines")
+    exit(1)
+
+print("from", first, "to", last)
+for level in levels:
+    if level in counts:
+        print(pad_right(level, 6), counts[level])
+```
+
+For a `server.log` with one line of each level, `xe run examples/log_summary.xe --level warn --show server.log` prints:
+
+```text
+2026-12-18T10:01:00Z WARN  slow request /api/orders took 2.3s
+2026-12-18T10:02:00Z ERROR database timeout on /api/orders
+from 2026-12-18T10:01:00Z to 2026-12-18T10:02:00Z
+WARN   1
+ERROR  1
+```
