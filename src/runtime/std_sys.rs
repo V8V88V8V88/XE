@@ -459,14 +459,16 @@ fn xe_sys_program_name() -> String {
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
     });
-    let cached = stem
-        .as_deref()
-        .is_some_and(|stem| stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    if cached || stem.is_none() {
-        if let Ok(name) = std::env::var("XE_PROGRAM_NAME") {
-            if !name.is_empty() {
-                return name;
-            }
+    let launched_by_xe = match (std::env::var_os("XE_PROGRAM_EXE"), std::env::current_exe()) {
+        (Some(expected), Ok(actual)) => {
+            let actual = std::fs::canonicalize(&actual).unwrap_or(actual);
+            std::path::Path::new(&expected) == actual
+        }
+        _ => false,
+    };
+    if launched_by_xe {
+        if let Some(name) = std::env::var("XE_PROGRAM_NAME").ok().filter(|name| !name.is_empty()) {
+            return name;
         }
     }
     stem.unwrap_or_else(|| "program".to_string())

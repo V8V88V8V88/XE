@@ -14,11 +14,36 @@ median() {
 }
 
 time_ms() {
-    local start end
-    start=$(date +%s%N)
-    "$@" > /dev/null
-    end=$(date +%s%N)
-    echo $(( (end - start) / 1000000 ))
+    "$python" -c '
+import subprocess, sys, time
+start = time.perf_counter()
+code = subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL).returncode
+print(round((time.perf_counter() - start) * 1000))
+sys.exit(code)
+' "$@"
+}
+
+samples() {
+    local name="$1"
+    shift
+    local all="" one
+    for _ in $(seq "$runs"); do
+        if ! one=$(time_ms "$@"); then
+            echo "$name: '$*' failed while being timed" >&2
+            return 1
+        fi
+        all+="$one"$'\n'
+    done
+    printf '%s' "$all" | median
+}
+
+output_of() {
+    local name="$1"
+    shift
+    if ! "$@" > "$build/$name.out"; then
+        echo "$name: '$*' failed" >&2
+        exit 1
+    fi
 }
 
 echo "$("$xe" --version), $("$python" --version), $runs runs each, median shown"
@@ -32,12 +57,14 @@ for source in benchmarks/*.xe; do
         cat "$build/$name.log" >&2
         exit 1
     fi
-    if [ "$("$build/$name")" != "$("$python" "benchmarks/$name.py")" ]; then
+    output_of "$name.xe" "$build/$name"
+    output_of "$name.py" "$python" "benchmarks/$name.py"
+    if ! cmp -s "$build/$name.xe.out" "$build/$name.py.out"; then
         echo "$name: XE and Python print different results" >&2
         exit 1
     fi
-    xe_ms=$(for _ in $(seq "$runs"); do time_ms "$build/$name"; done | median)
-    python_ms=$(for _ in $(seq "$runs"); do time_ms "$python" "benchmarks/$name.py"; done | median)
+    xe_ms=$(samples "$name" "$build/$name")
+    python_ms=$(samples "$name" "$python" "benchmarks/$name.py")
     speedup=$(awk -v p="$python_ms" -v x="$xe_ms" 'BEGIN { printf "%.1fx", p / (x > 0 ? x : 1) }')
     echo "| $name | $xe_ms ms | $python_ms ms | $speedup |"
 done

@@ -166,7 +166,7 @@ impl ModuleCompiler {
 
         let result = (|| -> Result<ModuleRecord, XeError> {
             let mut program = self.parse_program(&source, &source_name)?;
-            crate::nesting::hoist_nested_structs(&mut program)?;
+            crate::nesting::hoist_nested_structs(&mut program, with_tests)?;
             validate_import_placement(&program)?;
             for statement in &program.statements {
                 validate_nesting(statement, Nesting::TopLevel)?;

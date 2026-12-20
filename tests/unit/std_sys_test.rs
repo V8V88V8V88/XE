@@ -852,29 +852,33 @@ fn log_names_can_still_be_used() {
 #[test]
 fn flag_messages_use_the_program_name_from_xe_run() {
     let dir = scratch_dir();
-    let source = dir.join("tool.xe");
+    let source = dir.join("report.v2.xe");
     std::fs::write(&source, "opts, rest = flags({\"n\": 1})\nprint(opts.n)\n").unwrap();
-    let hashed = dir.join(format!("0123456789abcdef0123456789abcdef{}", std::env::consts::EXE_SUFFIX));
-    let named = dir.join(format!("mytool{}", std::env::consts::EXE_SUFFIX));
-    for target in [&hashed, &named] {
-        let status = std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
-            .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
-            .arg("compile")
-            .arg(&source)
-            .arg("-o")
-            .arg(target)
+    let xe = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xe"));
+        command.env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"));
+        command
+    };
+    let run = xe().arg("run").arg(&source).arg("--bad").output().unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "{stderr}");
+    assert!(stderr.starts_with("report.v2: unknown flag '--bad'"), "{stderr}");
+    assert!(stderr.contains("Run 'report.v2 --help'"), "{stderr}");
+
+    let built = dir.join(format!("mytool{}", std::env::consts::EXE_SUFFIX));
+    let status = xe().arg("compile").arg(&source).arg("-o").arg(&built).output().unwrap();
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    let exact = std::fs::canonicalize(&built).unwrap();
+    for (exe, expected) in [(exact.clone(), "tool"), (dir.join("elsewhere"), "mytool")] {
+        let output = Command::new(&built)
+            .env("XE_PROGRAM_NAME", "tool")
+            .env("XE_PROGRAM_EXE", &exe)
+            .arg("--bad")
             .output()
             .unwrap();
-        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
-    }
-    for (program, expected) in [(&hashed, "tool"), (&named, "mytool")] {
-        let output = std::process::Command::new(program).env("XE_PROGRAM_NAME", "tool").arg("--bad").output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr.starts_with(&format!("{expected}: unknown flag '--bad'")), "{stderr}");
-        assert!(stderr.contains(&format!("Run '{expected} --help'")), "{stderr}");
     }
-    let run = run_full("opts, rest = flags({\"n\": 1})\n", "", &["--bad"]);
-    assert!(run.stderr.starts_with("input: unknown flag"), "{}", run.stderr);
     let _ = std::fs::remove_dir_all(&dir);
 }

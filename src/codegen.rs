@@ -2005,7 +2005,12 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
             .any(|(key, value)| has_user_calls(key) || has_user_calls(value)),
         K::BinaryOp { left, right, .. } => has_user_calls(left) || has_user_calls(right),
         K::Bind { value, body, .. } => has_user_calls(value) || has_user_calls(body),
-        K::BuiltinCall { args, .. } => args.iter().any(has_user_calls),
+        K::BuiltinCall { builtin, args } => {
+            matches!(
+                builtin,
+                Builtin::Sort | Builtin::Sorted | Builtin::Min | Builtin::Max | Builtin::MinBy | Builtin::MaxBy
+            ) || args.iter().any(has_user_calls)
+        }
         K::Index { object, index } => has_user_calls(object) || has_user_calls(index),
         K::Slice { object, start, end, step } => {
             has_user_calls(object)

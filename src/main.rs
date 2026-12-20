@@ -1511,9 +1511,12 @@ fn main() {
 
             let mut command = Command::new(program.path());
             if let Some(name) = Path::new(&args[2]).file_stem() {
-                command.env("XE_PROGRAM_NAME", name);
+                let exe = fs::canonicalize(program.path()).unwrap_or_else(|_| program.path().to_path_buf());
+                command.env("XE_PROGRAM_NAME", name).env("XE_PROGRAM_EXE", exe);
                 #[cfg(unix)]
-                std::os::unix::process::CommandExt::arg0(&mut command, name);
+                if let Some(file) = Path::new(&args[2]).file_name() {
+                    std::os::unix::process::CommandExt::arg0(&mut command, file);
+                }
             }
             let run_result = command
                 .args(&args[3..])

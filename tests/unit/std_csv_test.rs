@@ -94,3 +94,20 @@ fn csv_errors_stop_the_program() {
 fn csv_names_can_still_be_used() {
     assert_eq!(output_of("to_csv = 1\nfrom_csv = 2\nprint(to_csv + from_csv)\n"), "3\n");
 }
+
+#[test]
+fn to_csv_keeps_a_leading_byte_order_mark_in_data() {
+    assert_eq!(
+        output_of("print(from_csv(to_csv([[\"\\ufeffx\", \"y\"]])))\nprint(from_csv(to_csv([{\"\\ufeffa\": 1}]), true))\nprint(from_csv(\"\\ufeffa,b\\n1,2\\n\"))\n"),
+        "[[\"\\u{feff}x\", \"y\"]]\n[{\"\\u{feff}a\": \"1\"}]\n[[\"a\", \"b\"], [\"1\", \"2\"]]\n"
+    );
+}
+
+#[test]
+fn to_csv_rejects_keys_that_write_the_same_column() {
+    let source = "try:\n    to_csv([{1: \"a\", \"1\": \"b\"}])\ncatch ValueError as e:\n    print(e)\nprint(to_csv([{1: \"a\", true: \"b\"}]))\n";
+    assert_eq!(
+        output_of(source),
+        "to_csv() would write the column '1' twice; make the keys of the first row different as text\n1,true\na,b\n\n"
+    );
+}

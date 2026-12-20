@@ -22,6 +22,10 @@ for path in files:
             log_error(path, "has no column named", column)
             exit(2)
     for number, row in enumerate(rows, 2):
+        if row[opts.sum] == none:
+            log_warn(f"{path} line {number} has no {opts.sum}")
+            skipped += 1
+            continue
         try:
             amount = convert(row[opts.sum], "number")
         catch ValueError:

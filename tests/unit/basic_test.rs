@@ -4925,3 +4925,30 @@ fn test_editor_grammar_lists_every_builtin() {
         .collect();
     assert!(missing.is_empty(), "add these to editors/vscode/syntaxes/xe.tmLanguage.json: {missing:?}");
 }
+
+#[test]
+fn test_local_structs_respect_globals_and_comprehension_scope() {
+    let cases = [
+        ("P = 7\nfun outer():\n    struct P:\n        x\n    fun inner():\n        global P\n        return P\n    return inner()\nprint(outer())\n", "7\n"),
+        ("rate = 5\nfun f(rate):\n    struct S:\n        fun get(self):\n            global rate\n            return rate\n    return S().get()\nprint(f(1))\n", "5\n"),
+        ("fun f():\n    struct P:\n        x\n    return [P for P in [P(1)]]\nprint(f())\n", "[P { x: 1 }]\n"),
+        ("fun f(n):\n    struct S:\n        fun get(self, k):\n            return [x * 2 for x in range(k) if x > 0]\n    return S().get(n)\nprint(f(4))\n", "[2, 4, 6]\n"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(run_xe(source).unwrap(), expected, "{source}");
+    }
+    let err = run_xe("rate = 5\nfun f(rate):\n    struct S:\n        fun get(self):\n            return [rate for rate in range(rate)]\n    return S().get()\nprint(f(3))\n").unwrap_err();
+    assert!(err.contains("cannot use the function's variable 'rate'"), "{err}");
+}
+
+#[test]
+fn test_structs_inside_tests_are_left_out_of_runs() {
+    let main = "from lib import x\nprint(x)\ntest \"t\":\n    struct T:\n        fun go(self):\n            global x\n            return x\n    assert_equal(T().go(), 1)\n";
+    assert_eq!(run_xe_project("main.xe", &[("main.xe", main), ("lib.xe", "x = 1\n")]).unwrap(), "1\n");
+}
+
+#[test]
+fn test_text_append_keeps_order_with_key_functions() {
+    let source = "fun add(x):\n    global s\n    s = s + x\n    return x\ns = \"\"\ns = s + convert(sorted([\"b\"], key=add), \"text\")\nprint(s)\n";
+    assert_eq!(run_xe(source).unwrap(), "[\"b\"]\n");
+}

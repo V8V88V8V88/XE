@@ -129,7 +129,8 @@ fn xe_csv_field(value: &XeValue, out: &mut String) {
             &format!("cannot write {} as a CSV field; use text, a number, a boolean or none", other.type_name()),
         ),
     };
-    if text.contains([',', '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
+    let starts_file = out.is_empty() && text.starts_with('\u{feff}');
+    if starts_file || text.contains([',', '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
         out.push('"');
         out.push_str(&text.replace('"', "\"\""));
         out.push('"');
@@ -176,6 +177,18 @@ fn xe_builtin_to_csv(rows: &XeValue) -> String {
                 if index == 0 {
                     let keys: Vec<XeKey> = map.iter().map(|(key, _)| key.clone()).collect();
                     let header: Vec<XeValue> = keys.iter().map(|key| key.to_value()).collect();
+                    let mut written: Vec<String> = Vec::new();
+                    for name in &header {
+                        let mut text = String::new();
+                        xe_csv_field(name, &mut text);
+                        if written.contains(&text) {
+                            xe_raise(
+                                "ValueError",
+                                &format!("to_csv() would write the column '{}' twice; make the keys of the first row different as text", name),
+                            );
+                        }
+                        written.push(text);
+                    }
                     xe_csv_line(&header, &mut out);
                     names = Some(keys);
                 }

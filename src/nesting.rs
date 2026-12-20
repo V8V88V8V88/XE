@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::*;
 use crate::error::{Span, XeError, XeErrorKind};
 
-pub fn hoist_nested_structs(program: &mut Program) -> Result<(), XeError> {
+pub fn hoist_nested_structs(program: &mut Program, with_tests: bool) -> Result<(), XeError> {
     let mut hoister = Hoister::default();
     for statement in &mut program.statements {
         match &mut statement.kind {
@@ -21,7 +21,13 @@ pub fn hoist_nested_structs(program: &mut Program) -> Result<(), XeError> {
                 let params = params.clone();
                 hoister.function_body(&params, body, &Enclosing::default())?;
             }
-            StatementKind::Test { body, .. } => hoister.function_body(&[], body, &Enclosing::default())?,
+            StatementKind::Test { body, .. } => {
+                let before = hoister.hoisted.len();
+                hoister.function_body(&[], body, &Enclosing::default())?;
+                if !with_tests {
+                    hoister.hoisted.truncate(before);
+                }
+            }
             _ => {}
         }
     }
@@ -186,7 +192,7 @@ impl Hoister {
         let bound_names: Vec<String> = bound.into_iter().map(|(name, _)| name).collect();
         let mut inner = Enclosing {
             variables: enclosing.variables.clone(),
-            renames: without(&enclosing.renames, bound_names.iter()),
+            renames: without(&enclosing.renames, bound_names.iter().chain(&globals)),
         };
         for (name, renamed) in &renames {
             inner.variables.remove(name);
@@ -258,9 +264,7 @@ fn prepare_local_struct(
             continue;
         }
         if let StatementKind::FunctionDef { params, body, defaults, .. } = &mut member.kind {
-            let mut own: Vec<(String, Option<Span>)> = params.iter().map(|p| (p.clone(), None)).collect();
-            collect_bindings(body, &mut own);
-            let own: HashSet<String> = own.into_iter().map(|(name, _)| name).collect();
+            let own = scope_names(params, body);
             for default in defaults.iter_mut() {
                 check_no_capture(default, &HashSet::new(), outer, &name)?;
                 rename_expression(default, renames);
@@ -271,6 +275,14 @@ fn prepare_local_struct(
         }
     }
     Ok(())
+}
+
+fn scope_names(params: &[String], body: &mut [Statement]) -> HashSet<String> {
+    let mut bound: Vec<(String, Option<Span>)> = params.iter().map(|p| (p.clone(), None)).collect();
+    collect_bindings(body, &mut bound);
+    let mut globals = Vec::new();
+    collect_globals(body, &mut globals);
+    bound.into_iter().map(|(name, _)| name).chain(globals).collect()
 }
 
 fn without<'a>(
@@ -566,9 +578,8 @@ fn rename_block(block: &mut [Statement], renames: &HashMap<String, String>) {
             rename_expression(expression, renames);
         }
         if let StatementKind::FunctionDef { params, body, .. } = &mut statement.kind {
-            let mut shadowed: Vec<(String, Option<Span>)> = params.iter().map(|p| (p.clone(), None)).collect();
-            collect_bindings(body, &mut shadowed);
-            let inner = without(renames, shadowed.iter().map(|(name, _)| name));
+            let shadowed = scope_names(params, body);
+            let inner = without(renames, shadowed.iter());
             rename_block(body, &inner);
         }
         for inner in child_blocks(statement) {
@@ -578,6 +589,26 @@ fn rename_block(block: &mut [Statement], renames: &HashMap<String, String>) {
 }
 
 fn rename_expression(expression: &mut Expression, renames: &HashMap<String, String>) {
+    if let ExpressionKind::Comprehension { kind, clauses } = &mut expression.kind {
+        let mut current = renames.clone();
+        for clause in clauses {
+            match clause {
+                ComprehensionClause::For { variables, iterable, .. } => {
+                    rename_expression(iterable, &current);
+                    current = without(&current, variables.iter());
+                }
+                ComprehensionClause::If(condition) => rename_expression(condition, &current),
+            }
+        }
+        match kind {
+            ComprehensionKind::List(element) => rename_expression(element, &current),
+            ComprehensionKind::Map(key, value) => {
+                rename_expression(key, &current);
+                rename_expression(value, &current);
+            }
+        }
+        return;
+    }
     let shadowed: Vec<String> = match &mut expression.kind {
         ExpressionKind::Identifier(name) | ExpressionKind::FunctionCall { name, .. } => {
             if let Some(renamed) = renames.get(name) {
@@ -586,13 +617,6 @@ fn rename_expression(expression: &mut Expression, renames: &HashMap<String, Stri
             Vec::new()
         }
         ExpressionKind::Lambda { params, .. } => params.clone(),
-        ExpressionKind::Comprehension { clauses, .. } => clauses
-            .iter()
-            .flat_map(|clause| match clause {
-                ComprehensionClause::For { variables, .. } => variables.clone(),
-                ComprehensionClause::If(_) => Vec::new(),
-            })
-            .collect(),
         _ => Vec::new(),
     };
     let inner;
@@ -615,10 +639,8 @@ fn check_block_no_capture(
 ) -> Result<(), XeError> {
     for statement in block {
         if let StatementKind::FunctionDef { params, body, .. } = &mut statement.kind {
-            let mut inner: Vec<(String, Option<Span>)> = params.iter().map(|p| (p.clone(), None)).collect();
-            collect_bindings(body, &mut inner);
             let mut own = own.clone();
-            own.extend(inner.into_iter().map(|(name, _)| name));
+            own.extend(scope_names(params, body));
             check_block_no_capture(body, &own, outer, struct_name)?;
         }
         for expression in statement_expressions(statement) {
@@ -637,6 +659,25 @@ fn check_no_capture(
     outer: &HashSet<String>,
     struct_name: &str,
 ) -> Result<(), XeError> {
+    if let ExpressionKind::Comprehension { kind, clauses } = &mut expression.kind {
+        let mut current = own.clone();
+        for clause in clauses {
+            match clause {
+                ComprehensionClause::For { variables, iterable, .. } => {
+                    check_no_capture(iterable, &current, outer, struct_name)?;
+                    current.extend(variables.iter().cloned());
+                }
+                ComprehensionClause::If(condition) => check_no_capture(condition, &current, outer, struct_name)?,
+            }
+        }
+        return match kind {
+            ComprehensionKind::List(element) => check_no_capture(element, &current, outer, struct_name),
+            ComprehensionKind::Map(key, value) => {
+                check_no_capture(key, &current, outer, struct_name)?;
+                check_no_capture(value, &current, outer, struct_name)
+            }
+        };
+    }
     let mut own = own.clone();
     match &expression.kind {
         ExpressionKind::Identifier(name) | ExpressionKind::FunctionCall { name, .. }
@@ -650,13 +691,6 @@ fn check_no_capture(
             ));
         }
         ExpressionKind::Lambda { params, .. } => own.extend(params.iter().cloned()),
-        ExpressionKind::Comprehension { clauses, .. } => {
-            for clause in clauses {
-                if let ComprehensionClause::For { variables, .. } = clause {
-                    own.extend(variables.iter().cloned());
-                }
-            }
-        }
         _ => {}
     }
     for child in expression_children(expression) {
