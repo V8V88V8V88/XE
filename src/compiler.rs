@@ -81,7 +81,16 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
     })
 }
 
+pub fn check_path(entry_path: &Path, overlay: HashMap<PathBuf, String>) -> Result<(), XeError> {
+    let mut compiler = ModuleCompiler::new(true);
+    compiler.overlay = overlay;
+    let entry_id = compiler.load_entry_module(entry_path)?;
+    let (linked_program, _) = compiler.link_program(entry_id, CompileMode::Tests)?;
+    crate::semantic::check_program(&linked_program)
+}
+
 struct ModuleCompiler {
+    overlay: HashMap<PathBuf, String>,
     next_module_id: usize,
     modules: HashMap<usize, ModuleRecord>,
     module_ids_by_path: HashMap<PathBuf, usize>,
@@ -103,6 +112,7 @@ struct Resolver<'a> {
 impl ModuleCompiler {
     fn new(links_tests: bool) -> Self {
         Self {
+            overlay: HashMap::new(),
             next_module_id: 0,
             modules: HashMap::new(),
             module_ids_by_path: HashMap::new(),
@@ -152,7 +162,11 @@ impl ModuleCompiler {
         }
 
         let source_name = canonical.display().to_string();
-        let source = fs::read_to_string(&canonical).map_err(|error| {
+        let source = match self.overlay.get(&canonical) {
+            Some(text) => Ok(text.clone()),
+            None => fs::read_to_string(&canonical),
+        }
+        .map_err(|error| {
             XeError::new(
                 XeErrorKind::IoError(format!("{source_name}: {error}")),
                 None,

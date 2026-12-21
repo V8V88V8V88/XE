@@ -5,6 +5,7 @@ mod compiler;
 mod error;
 mod formatter;
 mod lexer;
+mod lsp;
 mod nesting;
 mod parser;
 mod semantic;
@@ -36,6 +37,7 @@ fn print_usage() {
     eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
     eprintln!("  xe fmt -                       Format standard input and print the result");
     eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
+    eprintln!("  xe lsp                         Start the language server for editors (talks over standard input and output)");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -1460,6 +1462,12 @@ fn main() {
         }
         "setup" => {
             std::process::exit(run_setup(&args[2..]));
+        }
+        "lsp" => {
+            if let Err(error) = lsp::run() {
+                eprintln!("xe lsp: {error}");
+                std::process::exit(1);
+            }
         }
         "compile" => {
             if args.len() < 3 {

@@ -14,6 +14,7 @@ code --install-extension xe-lang.xe-language
 
 ### Features
 
+- Errors while you type: mistakes are underlined as you edit, before you save or run the file. This needs XE 0.3.7 or newer, because it uses `xe lsp`
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, and function and struct definitions
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`
@@ -37,10 +38,53 @@ Type a prefix and press <kbd>Tab</kbd>:
 | `try` | Handle errors with try / catch |
 | `main` | Main function with a call to it |
 
+### Settings
+
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `xe.path` | `xe` | The `xe` program to use, for when it isn't on your `PATH` |
+| `xe.languageServer.enabled` | `true` | Turn errors while you type on or off |
+
+After updating XE, run **XE: Restart Language Server** from the command palette.
+
 The extension's source lives in [`editors/vscode`](https://github.com/V8V88V8V88/XE/tree/main/editors/vscode) in the XE repository.
 
 ## Other editors
 
-There is no dedicated support for other editors yet. Because XE uses Python-style indentation, setting `.xe` files to use Python highlighting is a reasonable stopgap.
+Any editor that speaks the Language Server Protocol can show XE's errors while you type. Tell it to start `xe lsp` for `.xe` files. Highlighting is a separate matter: until your editor has an XE grammar, Python highlighting is a reasonable stand-in, since XE uses the same indentation.
+
+### Neovim
+
+Neovim 0.11 or newer has a built-in client. Add this to your `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { xe = "xe" } })
+vim.lsp.config("xe", {
+  cmd = { "xe", "lsp" },
+  filetypes = { "xe" },
+  root_markers = { ".git" },
+})
+vim.lsp.enable("xe")
+```
+
+Mistakes then show up as diagnostics; `:lua vim.diagnostic.setqflist()` lists them all.
+
+### Helix
+
+This should work, though it hasn't been tested yet. Add to `~/.config/helix/languages.toml`:
+
+```toml
+[language-server.xe]
+command = "xe"
+args = ["lsp"]
+
+[[language]]
+name = "xe"
+scope = "source.xe"
+file-types = ["xe"]
+comment-token = "#"
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["xe"]
+```
 
 Contributions for other editors are welcome. See [Contributing](./contributing).

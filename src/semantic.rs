@@ -13,6 +13,10 @@ pub fn analyze_program(program: &Program) -> XeResult<TypedProgram> {
     Ok(optimize(program, base, analyzer.report))
 }
 
+pub fn check_program(program: &Program) -> XeResult<()> {
+    SemanticAnalyzer::new(Seeds::default()).analyze(program).map(|_| ())
+}
+
 /// Type guesses for function parameters and return values.
 #[derive(Clone, Default, PartialEq)]
 struct Seeds {

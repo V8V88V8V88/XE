@@ -15,6 +15,10 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.7
+
+*   **Errors while you type**: `xe lsp` is a language server, so editors can underline mistakes as you edit, before you save or run anything. It checks the files a program imports and its `test` blocks too. The VS Code extension uses it, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
+
 ## New in v0.3.6
 
 *   **Command-line flags**: `opts, files = flags({"count": 1, "verbose": false})` reads `--count 3` and `--verbose` from the command line, and gives back the other arguments in order. The type of each default decides how its flag is read, and `--help` lists every flag. See [command-line flags](standard-library.md#command-line-flags).

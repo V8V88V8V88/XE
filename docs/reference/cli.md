@@ -11,6 +11,7 @@ xe setup [-y]
 xe test [path]
 xe fmt [--check] [paths...]
 xe fmt -
+xe lsp
 xe update
 xe help
 ```
@@ -75,6 +76,13 @@ test result: ok. 2 passed; 0 failed
 - `--check` lists the files that would change and exits with status 1 if there are any, without writing anything. Use it in CI
 - `xe fmt -` reads a program from standard input and prints the formatted program, for editors
 - A file that does not lex is reported and left alone. Before writing a file, `xe fmt` checks that the program still reads the same; if it does not, the file is left alone
+
+## `lsp`
+
+- Starts the XE language server, which editors use to underline mistakes while you type. You don't run it yourself: the editor starts it and talks to it over standard input and output
+- Checks every open file as you edit it, without saving and without building anything, including the files it imports and its `test` blocks
+- A mistake in an imported file is shown in that file
+- See [editor support](../guide/editor-support.md) for VS Code, Neovim and other editors
 
 ## Rust toolchain
 
