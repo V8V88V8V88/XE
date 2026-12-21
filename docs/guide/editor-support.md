@@ -16,12 +16,12 @@ code --install-extension xe-lang.xe-language
 
 These come from `xe lsp`, so they need XE 0.3.7 or newer:
 
-- **Errors while you type.** Mistakes are underlined as you edit, before you save or run the file, including mistakes in the files you import and in `test` blocks. You see every mistake in a file at once, not only the first.
+- **Errors while you type.** Mistakes are underlined as you edit, before you save or run the file, including mistakes in the files you import and in `test` blocks. Most mistakes in a file show up at once, though a syntax error still hides whatever comes after it until you fix it.
 - **Warnings** for local variables that are assigned but never read, and for imports you don't use. Start a name with `_` to keep it quiet.
 - **Quick fixes.** A misspelled name offers the close match (`helpr` → `helper`), and a name defined in another file of your project offers the import line.
 - **Hover** over a name to see its type, a function's parameters and return type, the `#` comment above a definition, or a built-in function's arguments.
 - **Type hints** after variables and parameters, such as `total: number`. Turn them off with VS Code's `editor.inlayHints.enabled` setting.
-- **Go to definition** (<kbd>F12</kbd>, or <kbd>Ctrl</kbd>+click), **find all references** (<kbd>Shift</kbd>+<kbd>F12</kbd>) and **rename** (<kbd>F2</kbd>), across the files of your project. Clicking a name highlights every place it is used.
+- **Go to definition** (<kbd>F12</kbd>, or <kbd>Ctrl</kbd>+click), **find all references** (<kbd>Shift</kbd>+<kbd>F12</kbd>) and **rename** (<kbd>F2</kbd>), across the files of your project. Clicking a name highlights every place it is used. Rename works on variables, functions, structs and constants, but not yet on fields, methods or enum variants.
 - **Completion** for local variables, functions, structs, imports, built-in functions and keywords, and for fields and methods after `.`. Functions are inserted with their parameters to fill in, and a function from another file of your project brings its import line along.
 - **Parameter hints** while you type a call.
 - **Outline** of the file's functions, structs and enums, and **Go to Symbol in Workspace** (<kbd>Ctrl</kbd>+<kbd>T</kbd>).

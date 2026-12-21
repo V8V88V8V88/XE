@@ -137,7 +137,11 @@ impl Server {
                 match connection.receiver.recv_timeout(SETTLE) {
                     Ok(message) => message,
                     Err(timeout) if timeout.is_timeout() => {
-                        self.check_all(connection)?;
+                        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.check_all(connection)));
+                        match checked {
+                            Ok(result) => result?,
+                            Err(_) => self.dirty = false,
+                        }
                         continue;
                     }
                     Err(_) => return Ok(()),
@@ -153,7 +157,12 @@ impl Server {
                     if connection.handle_shutdown(&request).map_err(|e| e.to_string())? {
                         return Ok(());
                     }
-                    let response = self.answer(request);
+                    let id = request.id.clone();
+                    let method = request.method.clone();
+                    let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.answer(request)))
+                        .unwrap_or_else(|_| {
+                            Response::new_err(id, ErrorCode::InternalError as i32, format!("xe lsp failed to answer {method}"))
+                        });
                     send(connection, Message::Response(response))?;
                 }
                 Message::Notification(notification) => self.notify(notification),
@@ -641,6 +650,16 @@ impl Server {
         };
         if target.1.detail.starts_with("import ") && target.1.line == 0 && target.1.column == 0 {
             return Err("rename the module's file instead".to_string());
+        }
+        if target.1.owner.is_some() {
+            return Err("XE can't rename fields, methods or variants yet".to_string());
+        }
+        let line = position.position.line as usize;
+        let text = self.text_of(&path);
+        let content = text.lines().nth(line).unwrap_or("");
+        let cursor = symbols::cursor(content, char_column(content, position.position.character));
+        if cursor.word != target.1.name {
+            return Err(format!("rename '{}' where it is defined", target.1.name));
         }
         Ok((path, target))
     }

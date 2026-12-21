@@ -17,7 +17,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.7
 
-*   **A language server**: `xe lsp` lets editors underline every mistake in a file as you edit, before you save or run anything, and warn about unused variables and imports. Hover shows types, and you get completion that fills in parameters and adds imports, parameter hints, go to definition, find references, rename across files, quick fixes for misspelled names and missing imports, type hints, an outline, workspace symbol search, formatting with `xe fmt` and a button to run a file's tests. The VS Code extension uses it, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
+*   **A language server**: `xe lsp` lets editors underline mistakes as you edit, most of them at once, before you save or run anything, and warn about unused variables and imports. Hover shows types, and you get completion that fills in parameters and adds imports, parameter hints, go to definition, find references, rename across files, quick fixes for misspelled names and missing imports, type hints, an outline, workspace symbol search, formatting with `xe fmt` and a button to run a file's tests. The VS Code extension uses it, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
 
 ## New in v0.3.6
 

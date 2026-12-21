@@ -210,7 +210,12 @@ pub fn occurrences_in(
 pub fn workspace_files(root: &Path, limit: usize) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
+    let mut visited = 0;
     while let Some(dir) = pending.pop() {
+        visited += 1;
+        if visited > limit {
+            break;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };

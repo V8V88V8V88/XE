@@ -535,3 +535,42 @@ fn lists_symbols_signatures_formatting_and_test_lenses() {
     assert_eq!(lenses[0]["command"]["command"], "xe.runTests");
     finish(dir, client);
 }
+
+#[test]
+fn rename_refuses_fields_and_follows_aliased_imports() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let lib = dir.join("lib.xe");
+    std::fs::write(&lib, LIB).unwrap();
+    let text = "from lib import helper as h, Point\nprint(h(1))\np = Point(1, 2)\nprint(p.x)\n";
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(1), [("main.xe".to_string(), vec![])]);
+
+    client.send(json!({"jsonrpc": "2.0", "id": 10, "method": "textDocument/prepareRename", "params": at(&main, text, 3, "x)", 0)}));
+    assert!(client.response(10)["error"].is_object());
+
+    client.send(json!({"jsonrpc": "2.0", "id": 11, "method": "textDocument/prepareRename", "params": at(&main, text, 1, "h(", 0)}));
+    let refused = client.response(11);
+    assert!(refused["error"]["message"].as_str().unwrap().contains("where it is defined"), "{refused}");
+
+    client.open(&lib, LIB);
+    client.send(json!({"jsonrpc": "2.0", "id": 13, "method": "textDocument/prepareRename", "params": at(&lib, LIB, 5, "x", 0)}));
+    let refused = client.response(13);
+    assert!(refused["error"]["message"].as_str().unwrap().contains("fields"), "{refused}");
+    let renamed = client.request(12, "textDocument/rename", json!({
+        "textDocument": {"uri": uri(&lib)},
+        "position": at(&lib, LIB, 1, "helper", 0)["position"],
+        "newName": "plus_one"
+    }));
+    assert_eq!(
+        edits(&renamed),
+        [
+            ("lib.xe".to_string(), 1, 4, "plus_one".to_string()),
+            ("main.xe".to_string(), 0, 16, "plus_one".to_string()),
+        ]
+    );
+    client.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

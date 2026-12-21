@@ -504,8 +504,14 @@ impl<'a> Workspace<'a> {
         }
         for import in &outline.imports {
             match import {
-                Import::Names { segments, names, .. } => {
-                    if let Some((original, _)) = names.iter().find(|(_, local)| local == name) {
+                Import::Names { segments, names, line: at } => {
+                    let on_line = *at == line && names.iter().any(|(original, _)| original == name);
+                    let found = if on_line {
+                        names.iter().find(|(original, _)| original == name)
+                    } else {
+                        names.iter().find(|(_, local)| local == name)
+                    };
+                    if let Some((original, _)) = found {
                         let (target, module) = self.module(path, segments)?;
                         let symbol = module.symbols.into_iter().find(|s| s.is_top_level() && &s.name == original)?;
                         return Some((target, symbol));
