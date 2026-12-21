@@ -82,6 +82,7 @@ test result: ok. 2 passed; 0 failed
 - Starts the XE language server, which editors use to underline mistakes while you type. You don't run it yourself: the editor starts it and talks to it over standard input and output
 - Checks every open file as you edit it, without saving and without building anything, including the files it imports and its `test` blocks
 - A mistake in an imported file is shown in that file
+- Also answers hover, go to definition and completion requests
 - See [editor support](../guide/editor-support.md) for VS Code, Neovim and other editors
 
 ## Rust toolchain

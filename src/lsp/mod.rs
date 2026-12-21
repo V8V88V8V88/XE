@@ -3,16 +3,23 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use lsp_server::{Connection, ErrorCode, Message, Notification, Response};
+mod symbols;
+
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     Notification as _, PublishDiagnostics,
 };
+use lsp_types::request::{Completion, GotoDefinition, HoverRequest, Request as _};
 use lsp_types::{
-    Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, InitializeResult, Position, PublishDiagnosticsParams, Range,
-    ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    CompletionItem, CompletionItemKind, CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
+    DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+    InitializeResult, Location, MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams, Range,
+    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
+
+use symbols::{Kind, Outline, Workspace};
 
 use crate::error::XeError;
 
@@ -28,6 +35,7 @@ struct Document {
 struct Server {
     documents: HashMap<String, Document>,
     published: HashSet<String>,
+    outlines: HashMap<PathBuf, Outline>,
     dirty: bool,
 }
 
@@ -35,6 +43,12 @@ pub fn run() -> Result<(), String> {
     let (connection, io_threads) = Connection::stdio();
     let capabilities = ServerCapabilities {
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
+        hover_provider: Some(HoverProviderCapability::Simple(true)),
+        definition_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(vec![".".to_string()]),
+            ..CompletionOptions::default()
+        }),
         ..ServerCapabilities::default()
     };
     let result = InitializeResult {
@@ -79,11 +93,7 @@ impl Server {
                     if connection.handle_shutdown(&request).map_err(|e| e.to_string())? {
                         return Ok(());
                     }
-                    let response = Response::new_err(
-                        request.id,
-                        ErrorCode::MethodNotFound as i32,
-                        format!("xe lsp does not handle {}", request.method),
-                    );
+                    let response = self.answer(request);
                     send(connection, Message::Response(response))?;
                 }
                 Message::Notification(notification) => self.notify(notification),
@@ -116,6 +126,118 @@ impl Server {
             DidSaveTextDocument::METHOD => self.dirty = true,
             _ => {}
         }
+    }
+
+    fn answer(&mut self, request: Request) -> Response {
+        let id = request.id.clone();
+        let result = match request.method.as_str() {
+            HoverRequest::METHOD => serde_json::from_value::<HoverParams>(request.params)
+                .ok()
+                .map(|params| serde_json::to_value(self.hover(params.text_document_position_params))),
+            GotoDefinition::METHOD => serde_json::from_value::<GotoDefinitionParams>(request.params)
+                .ok()
+                .map(|params| serde_json::to_value(self.definition(params.text_document_position_params))),
+            Completion::METHOD => serde_json::from_value::<CompletionParams>(request.params)
+                .ok()
+                .map(|params| serde_json::to_value(self.completion(params.text_document_position))),
+            _ => {
+                return Response::new_err(
+                    id,
+                    ErrorCode::MethodNotFound as i32,
+                    format!("xe lsp does not handle {}", request.method),
+                );
+            }
+        };
+        match result {
+            Some(Ok(value)) => Response::new_ok(id, value),
+            _ => Response::new_err(id, ErrorCode::InvalidParams as i32, "could not read the request".to_string()),
+        }
+    }
+
+    fn locate(&mut self, position: &TextDocumentPositionParams) -> Option<(PathBuf, Outline, usize, symbols::Cursor)> {
+        let document = self.documents.get(position.text_document.uri.as_str())?;
+        let path = document.path.clone()?;
+        let line = position.position.line as usize;
+        let content = document.text.lines().nth(line).unwrap_or("");
+        let column = char_column(content, position.position.character);
+        let cursor = symbols::cursor(content, column);
+        let outline = match symbols::outline(&document.text) {
+            Some(outline) => {
+                self.outlines.insert(path.clone(), outline.clone());
+                outline
+            }
+            None => self.outlines.get(&path).cloned().unwrap_or_default(),
+        };
+        Some((path, outline, line, cursor))
+    }
+
+    fn with_workspace<T>(&self, run: impl FnOnce(&Workspace) -> T) -> T {
+        let read = |path: &Path| -> Option<String> {
+            let canonical = std::fs::canonicalize(path).ok();
+            self.documents
+                .values()
+                .find(|d| d.path.as_deref() == Some(path) || (canonical.is_some() && d.path == canonical))
+                .map(|d| d.text.clone())
+                .or_else(|| std::fs::read_to_string(path).ok())
+        };
+        let cached = |path: &Path| -> Option<Outline> {
+            let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            self.outlines.get(&canonical).cloned()
+        };
+        run(&Workspace {
+            read: &read,
+            cached: &cached,
+        })
+    }
+
+    fn hover(&mut self, position: TextDocumentPositionParams) -> Option<Hover> {
+        let (path, outline, line, cursor) = self.locate(&position)?;
+        let text = self.with_workspace(|workspace| workspace.hover(&path, &outline, line, &cursor))?;
+        let content = self.documents.get(position.text_document.uri.as_str())?.text.lines().nth(line)?.to_string();
+        let start = utf16_column(&content, cursor.start);
+        let end = start + utf16_len(&cursor.word);
+        Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: text,
+            }),
+            range: Some(Range::new(Position::new(line as u32, start), Position::new(line as u32, end))),
+        })
+    }
+
+    fn definition(&mut self, position: TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
+        let (path, outline, line, cursor) = self.locate(&position)?;
+        let target = self.with_workspace(|workspace| workspace.definition(&path, &outline, line, &cursor))?;
+        let canonical = std::fs::canonicalize(&target.path).unwrap_or(target.path.clone());
+        let open = self.documents.values().find(|d| d.path.as_ref() == Some(&canonical));
+        let uri = match open {
+            Some(document) => document.uri.clone(),
+            None => path_to_uri(&canonical)?,
+        };
+        let text = match open {
+            Some(document) => document.text.clone(),
+            None => std::fs::read_to_string(&canonical).unwrap_or_default(),
+        };
+        let content = text.lines().nth(target.line).unwrap_or("");
+        let start = utf16_column(content, target.column);
+        let end = utf16_column(content, target.column + target.length);
+        let range = Range::new(Position::new(target.line as u32, start), Position::new(target.line as u32, end));
+        Some(GotoDefinitionResponse::Scalar(Location::new(uri, range)))
+    }
+
+    fn completion(&mut self, position: TextDocumentPositionParams) -> Option<CompletionResponse> {
+        let (path, outline, line, cursor) = self.locate(&position)?;
+        let items = self.with_workspace(|workspace| workspace.completions(&path, &outline, line, &cursor));
+        let items = items
+            .into_iter()
+            .map(|(label, kind, detail, keyword)| CompletionItem {
+                label,
+                kind: Some(if keyword { CompletionItemKind::KEYWORD } else { completion_kind(kind) }),
+                detail: (!detail.is_empty()).then_some(detail),
+                ..CompletionItem::default()
+            })
+            .collect();
+        Some(CompletionResponse::Array(items))
     }
 
     fn open(&mut self, uri: Uri, text: String) {
@@ -241,6 +363,34 @@ fn token_range(text: &str, line: usize, column: usize) -> Range {
         (units(start), units(end))
     };
     Range::new(Position::new(line as u32, start_units), Position::new(line as u32, end_units))
+}
+
+fn completion_kind(kind: Kind) -> CompletionItemKind {
+    match kind {
+        Kind::Function => CompletionItemKind::FUNCTION,
+        Kind::Method => CompletionItemKind::METHOD,
+        Kind::Struct => CompletionItemKind::STRUCT,
+        Kind::Enum => CompletionItemKind::ENUM,
+        Kind::Variant => CompletionItemKind::ENUM_MEMBER,
+        Kind::Field => CompletionItemKind::FIELD,
+        Kind::Const => CompletionItemKind::CONSTANT,
+        Kind::Variable | Kind::Parameter => CompletionItemKind::VARIABLE,
+    }
+}
+
+fn char_column(line: &str, units: u32) -> usize {
+    let mut seen = 0;
+    for (index, c) in line.chars().enumerate() {
+        if seen >= units {
+            return index;
+        }
+        seen += c.len_utf16() as u32;
+    }
+    line.chars().count()
+}
+
+fn utf16_column(line: &str, column: usize) -> u32 {
+    line.chars().take(column).map(|c| c.len_utf16() as u32).sum()
 }
 
 fn utf16_len(text: &str) -> u32 {

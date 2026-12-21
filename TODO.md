@@ -5,7 +5,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 ## Next release
 
 - [x] Language server: errors while you type
-- [ ] Language server: hover, go to definition and completion
+- [x] Language server: hover, go to definition and completion
 
 ## Planned
 

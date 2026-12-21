@@ -4,7 +4,7 @@ Editor support for the [XE programming language](https://xe-lang.vercel.app): an
 
 ## Features
 
-- Errors while you type, using `xe lsp` (XE 0.3.7 or newer)
+- Errors while you type, hover, go to definition and completion, using `xe lsp` (XE 0.3.7 or newer)
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, function and struct definitions
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`

@@ -17,7 +17,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.7
 
-*   **Errors while you type**: `xe lsp` is a language server, so editors can underline mistakes as you edit, before you save or run anything. It checks the files a program imports and its `test` blocks too. The VS Code extension uses it, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
+*   **Errors while you type**: `xe lsp` is a language server, so editors can underline mistakes as you edit, before you save or run anything. It checks the files a program imports and its `test` blocks too. It also shows a name's definition on hover, jumps to definitions across files, and completes names, including struct fields after `.`. The VS Code extension uses it, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
 
 ## New in v0.3.6
 
