@@ -2244,7 +2244,7 @@ fn xe_text_length(text: &XeStr) -> XeNum {
 #[inline]
 fn xe_list_slot(len: usize, index: XeNum, kind: &str) -> usize {
     match index {
-        XeNum::Int(i) if i >= 0 && (i as usize) < len => i as usize,
+        XeNum::Int(i) if i >= 0 && (i as u64) < len as u64 => i as usize,
         other => xe_position(len, xe_index_number(&XeValue::Number(other), kind), kind),
     }
 }
