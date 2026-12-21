@@ -84,7 +84,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > curl -fsSL https://xe-lang.vercel.app/install.sh | XE_INSTALL_DIR="$HOME/bin" bash
 >
 > # Install a specific release version
-> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.5" bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.6" bash
 > ```
 
 The script checks the download against the release's `sha256sums.txt`. If
@@ -153,7 +153,7 @@ xe --version
 ```
 Expected output:
 ```text
-xe version 0.3.5
+xe version 0.3.6
 ```
 
 Then check that XE can build programs:
