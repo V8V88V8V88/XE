@@ -652,7 +652,32 @@ impl CodeGenerator {
                 value,
                 op,
             } => {
-                // Python order: the value, then the object, then the index.
+                if let Some(index) = numeric_index(index).filter(|_| object.ty != XeType::Text) {
+                    let place = match &object.kind {
+                        TypedExpressionKind::Identifier(name) if !has_user_calls(index) => self
+                            .local(name)
+                            .filter(|local| !local.cell && local.ty.is_dynamic())
+                            .map(|_| local_name(name)),
+                        _ => None,
+                    };
+                    let value = self.expr_as(value, &XeType::Unknown);
+                    let (bind_object, object) = match place {
+                        Some(place) => (String::new(), place),
+                        None => (format!("let __xe_o = {}; ", self.expr_as(object, &XeType::Unknown)), "__xe_o".to_string()),
+                    };
+                    let index = self.expr_as(index, &XeType::Number);
+                    let update = match op {
+                        Some(op) => format!(
+                            "let __xe_v = xe_binary({:?}, xe_index_num(&{object}, __xe_k), __xe_v); ",
+                            op.symbol()
+                        ),
+                        None => String::new(),
+                    };
+                    self.line(&format!(
+                        "{{ let __xe_v = {value}; {bind_object}let __xe_k: XeNum = {index}; {update}xe_set_index_num(&{object}, __xe_k, __xe_v); }}"
+                    ));
+                    return;
+                }
                 let value = self.expr_as(value, &XeType::Unknown);
                 let object = self.expr_as(object, &XeType::Unknown);
                 let index = self.expr_as(index, &XeType::Unknown);
@@ -1336,6 +1361,16 @@ impl CodeGenerator {
                 cells,
                 body,
             } => self.closure(name, self_name.as_deref(), params, defaults, *variadic, captures, locals, cells, body),
+            TypedExpressionKind::Index { object, index }
+                if object.ty != XeType::Text && numeric_index(index).is_some() =>
+            {
+                let index = numeric_index(index).expect("checked by the guard");
+                let code = self.with_operands(
+                    &[(object, XeType::Unknown, Pass::Ref), (index, XeType::Number, Pass::Owned)],
+                    |_, r| format!("xe_index_num(&{}, {})", r[0], r[1]),
+                );
+                convert(&code, &XeType::Unknown, &expr.ty)
+            }
             TypedExpressionKind::Index { object, index } => {
                 let (target, function) = if object.ty == XeType::Text {
                     (XeType::Text, "xe_text_index")
@@ -1967,6 +2002,14 @@ enum Pass {
 enum Borrow {
     Place(String),
     Global { key: String, name: String },
+}
+
+fn numeric_index(index: &TypedExpression) -> Option<&TypedExpression> {
+    match &index.kind {
+        _ if index.ty.is_number() => Some(index),
+        TypedExpressionKind::Wrap(inner) if inner.ty.is_number() => Some(inner),
+        _ => None,
+    }
 }
 
 fn has_user_calls(expr: &TypedExpression) -> bool {

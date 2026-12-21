@@ -24,6 +24,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Faster top-level variables**: a number, text or boolean variable at the top of a file now keeps its type when functions read or change it, so a loop that updates a counter through `global` runs several times faster than before. Variables inside functions are still the fastest place to keep a value that changes often.
 *   **Examples and benchmarks**: two command-line tools, a CSV sales report and a log summary, show flags, CSV and logging working together. See [examples](../guide/examples.md#command-line-tools). A new [benchmarks](../guide/benchmarks.md) page times XE and Python on the same programs, with a script to run them yourself.
 *   **Editor support**: the VS Code extension now highlights every built-in function, including the new ones and the fraction functions from v0.3.5.
+*   **Faster list indexing**: reading or changing a list item by number, as in `marks[j] = false`, skips the general lookup and goes straight to the item. A prime sieve over 10 million numbers runs more than twice as fast as in v0.3.5.
 
 ## New in v0.3.5
 

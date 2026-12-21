@@ -4952,3 +4952,22 @@ fn test_text_append_keeps_order_with_key_functions() {
     let source = "fun add(x):\n    global s\n    s = s + x\n    return x\ns = \"\"\ns = s + convert(sorted([\"b\"], key=add), \"text\")\nprint(s)\n";
     assert_eq!(run_xe(source).unwrap(), "[\"b\"]\n");
 }
+
+#[test]
+fn test_numeric_indexes_keep_their_behaviour() {
+    let source = "xs = [10, 20, 30]\nprint(xs[0], xs[-1], xs[2.0])\nxs[1] = 5\nxs[-1] += 1\nxs[0] *= 3\nprint(xs)\nm = {1: \"a\", 2.5: \"b\"}\nm[3] = \"c\"\nm[1] += \"!\"\nprint(m)\nt = \"hello\"\nprint(t[1], t[-1])\nfun f(i):\n    ys = [1, 2, 3]\n    ys[i] = ys[i] * 10\n    return ys\nprint(f(1), f(-3))\ngrid = [[0] * 3 for _ in range(2)]\ngrid[1][2] = 7\ngrid[0][0] += 4\nprint(grid)\nk = 0\nfun bump():\n    global k\n    k += 1\n    return k\nzs = [0, 0, 0]\nzs[bump()] = bump()\nprint(zs, k)\n";
+    assert_eq!(
+        run_xe(source).unwrap(),
+        "10 30 30\n[30, 5, 31]\n{1: \"a!\", 2.5: \"b\", 3: \"c\"}\ne o\n[1, 20, 3] [10, 2, 3]\n[[4, 0, 0], [0, 0, 7]]\n[0, 0, 1] 2\n"
+    );
+    let cases = [
+        ("xs = [1]\nprint(xs[3])\n", "list index 3 out of bounds (length 1)"),
+        ("xs = [1]\nxs[1.5] = 0\n", "list index must be a whole number, got 1.5"),
+        ("xs = [1]\nxs[-4] = 0\n", "list index -4 out of bounds (length 1)"),
+        ("n = 5\nn[0] = 1\n", "cannot assign to an element of a number value"),
+    ];
+    for (source, message) in cases {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(message), "{source}: {err}");
+    }
+}
