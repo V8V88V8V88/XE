@@ -1,11 +1,13 @@
 import DefaultTheme from "vitepress/theme";
 import "./custom.css";
 import XeHome from "./components/XeHome.vue";
+import CompilerStages from "./components/CompilerStages.vue";
 
 export default {
   extends: DefaultTheme,
   enhanceApp({ app }) {
     app.component("XeHome", XeHome);
+    app.component("CompilerStages", CompilerStages);
     
     if (typeof window !== "undefined") {
       const observer = new IntersectionObserver((entries) => {

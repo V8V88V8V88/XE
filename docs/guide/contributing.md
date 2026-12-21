@@ -35,30 +35,7 @@ CI runs `cargo build --locked` and `cargo test --locked` on every push and pull 
 
 An `.xe` file goes through these stages, each in its own file under `src/`:
 
-```text
- main.xe, and every file it imports
-        │
-        ▼
- lexer.rs       text to tokens, with indentation as INDENT and DEDENT
-        │
-        ▼
- parser.rs      tokens to a syntax tree (ast.rs)
-        │
-        ▼
- nesting.rs     moves structs defined inside functions and structs to the top level
-        │
-        ▼
- compiler.rs    loads imported modules and links them into one program
-        │
-        ▼
- semantic.rs    checks names and scopes, and works out the type of every value
-        │
-        ▼
- codegen.rs     writes Rust source, with runtime/*.rs pasted in
-        │
-        ▼
- rustc          builds a native program, cached by xe run
-```
+<CompilerStages />
 
 | Stage | File | What it does |
 | :--- | :--- | :--- |
