@@ -14,12 +14,22 @@ code --install-extension xe-lang.xe-language
 
 ### Features
 
-- Errors while you type: mistakes are underlined as you edit, before you save or run the file
-- Hover over a name to see its definition and the `#` comment above it, or a built-in function's arguments
-- Go to definition (<kbd>F12</kbd>, or <kbd>Ctrl</kbd>+click), including names imported from other files
-- Completion for local variables, functions, structs, imports, built-in functions and keywords, and for fields after `.`
+These come from `xe lsp`, so they need XE 0.3.7 or newer:
 
-The first four need XE 0.3.7 or newer, because they use `xe lsp`.
+- **Errors while you type.** Mistakes are underlined as you edit, before you save or run the file, including mistakes in the files you import and in `test` blocks. You see every mistake in a file at once, not only the first.
+- **Warnings** for local variables that are assigned but never read, and for imports you don't use. Start a name with `_` to keep it quiet.
+- **Quick fixes.** A misspelled name offers the close match (`helpr` → `helper`), and a name defined in another file of your project offers the import line.
+- **Hover** over a name to see its type, a function's parameters and return type, the `#` comment above a definition, or a built-in function's arguments.
+- **Type hints** after variables and parameters, such as `total: number`. Turn them off with VS Code's `editor.inlayHints.enabled` setting.
+- **Go to definition** (<kbd>F12</kbd>, or <kbd>Ctrl</kbd>+click), **find all references** (<kbd>Shift</kbd>+<kbd>F12</kbd>) and **rename** (<kbd>F2</kbd>), across the files of your project. Clicking a name highlights every place it is used.
+- **Completion** for local variables, functions, structs, imports, built-in functions and keywords, and for fields and methods after `.`. Functions are inserted with their parameters to fill in, and a function from another file of your project brings its import line along.
+- **Parameter hints** while you type a call.
+- **Outline** of the file's functions, structs and enums, and **Go to Symbol in Workspace** (<kbd>Ctrl</kbd>+<kbd>T</kbd>).
+- **Formatting** with `xe fmt` (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>). Set `"editor.formatOnSave": true` to format every time you save.
+- A **▶ Run test** button above the first `test` block, which runs `xe test` on the file.
+
+These work with any XE version:
+
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, and function and struct definitions
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`
@@ -56,7 +66,7 @@ The extension's source lives in [`editors/vscode`](https://github.com/V8V88V8V88
 
 ## Other editors
 
-Any editor that speaks the Language Server Protocol gets the same errors, hover, go to definition and completion. Tell it to start `xe lsp` for `.xe` files. Highlighting is a separate matter: until your editor has an XE grammar, Python highlighting is a reasonable stand-in, since XE uses the same indentation.
+Any editor that speaks the Language Server Protocol gets the same errors, warnings, hover, completion, rename and the rest. Tell it to start `xe lsp` for `.xe` files. Highlighting is a separate matter: until your editor has an XE grammar, Python highlighting is a reasonable stand-in, since XE uses the same indentation.
 
 ### Neovim
 
@@ -72,7 +82,7 @@ vim.lsp.config("xe", {
 vim.lsp.enable("xe")
 ```
 
-Mistakes then show up as diagnostics, `K` shows the hover, `gd` or <kbd>Ctrl</kbd>+<kbd>]</kbd> goes to a definition, and <kbd>Ctrl</kbd>+<kbd>X</kbd> <kbd>Ctrl</kbd>+<kbd>O</kbd> completes.
+Mistakes then show up as diagnostics. In Neovim 0.11 and newer, `K` shows the hover, <kbd>Ctrl</kbd>+<kbd>]</kbd> goes to a definition, `grr` lists references, `grn` renames, `gra` shows quick fixes, and <kbd>Ctrl</kbd>+<kbd>X</kbd> <kbd>Ctrl</kbd>+<kbd>O</kbd> completes. `:lua vim.lsp.buf.format()` formats the file.
 
 ### Helix
 

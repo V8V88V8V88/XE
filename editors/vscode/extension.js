@@ -59,9 +59,25 @@ async function restart(context) {
   await start(context);
 }
 
+function runTests(file) {
+  const editor = vscode.window.activeTextEditor;
+  file = typeof file === "string" ? file : editor && editor.document.languageId === "xe" && editor.document.uri.fsPath;
+  if (!file) {
+    vscode.window.showInformationMessage("XE: open an .xe file to run its tests.");
+    return;
+  }
+  const terminal =
+    vscode.window.terminals.find((t) => t.name === "XE tests") || vscode.window.createTerminal("XE tests");
+  terminal.show(true);
+  const quote = (text) => `'${text.replace(/'/g, "'\\''")}'`;
+  const command = process.platform === "win32" ? `& "${xePath()}" test "${file}"` : `${quote(xePath())} test ${quote(file)}`;
+  terminal.sendText(command);
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand("xe.restartLanguageServer", () => restart(context)),
+    vscode.commands.registerCommand("xe.runTests", (file) => runTests(file)),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("xe")) {
         restart(context);

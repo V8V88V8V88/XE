@@ -84,8 +84,17 @@
       {
         "command": "xe.restartLanguageServer",
         "title": "XE: Restart Language Server"
+      },
+      {
+        "command": "xe.runTests",
+        "title": "XE: Run Tests in File"
       }
-    ]
+    ],
+    "configurationDefaults": {
+      "[xe]": {
+        "editor.defaultFormatter": "xe-lang.xe-language"
+      }
+    }
   },
   "scripts": {
     "build": "esbuild extension.js --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",

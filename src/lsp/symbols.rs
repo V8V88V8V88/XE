@@ -34,24 +34,37 @@ pub struct Symbol {
     pub docs: String,
     pub scope: Option<(usize, usize)>,
     pub owner: Option<String>,
+    pub end_line: usize,
+    pub params: Vec<String>,
+    pub assigned: bool,
 }
 
 impl Symbol {
-    fn is_top_level(&self) -> bool {
+    pub fn is_top_level(&self) -> bool {
         self.scope.is_none() && self.owner.is_none()
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum Import {
-    Module { segments: Vec<String>, alias: String },
-    Names { segments: Vec<String>, names: Vec<(String, String)> },
+    Module { segments: Vec<String>, alias: String, line: usize },
+    Names { segments: Vec<String>, names: Vec<(String, String)>, line: usize },
+}
+
+impl Import {
+    pub fn line(&self) -> usize {
+        match self {
+            Import::Module { line, .. } | Import::Names { line, .. } => *line,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Outline {
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
+    pub shared: Vec<(Option<(usize, usize)>, String)>,
+    pub tests: Vec<(usize, String)>,
 }
 
 pub struct Target {
@@ -99,7 +112,7 @@ impl<'a> Walker<'a> {
         self.lines.get(line).copied().unwrap_or("")
     }
 
-    fn push(&mut self, name: &str, kind: Kind, (line, from): (usize, usize), scope: Option<(usize, usize)>, owner: Option<&str>, detail: String) {
+    fn push(&mut self, name: &str, kind: Kind, (line, from): (usize, usize), scope: Option<(usize, usize)>, owner: Option<&str>, detail: String) -> usize {
         let column = find_word(self.line(line), from, name).unwrap_or(from);
         let docs = if matches!(kind, Kind::Variable | Kind::Parameter) { String::new() } else { self.docs_above(line) };
         self.outline.symbols.push(Symbol {
@@ -111,7 +124,11 @@ impl<'a> Walker<'a> {
             docs,
             scope,
             owner: owner.map(str::to_string),
+            end_line: line,
+            params: Vec::new(),
+            assigned: false,
         });
+        self.outline.symbols.len() - 1
     }
 
     fn docs_above(&self, line: usize) -> String {
@@ -157,12 +174,13 @@ impl<'a> Walker<'a> {
             .any(|symbol| symbol.name == name && symbol.scope == scope && symbol.owner.is_none())
     }
 
-    fn variable(&mut self, name: &str, line: usize, from: usize, scope: Option<(usize, usize)>) {
+    fn variable(&mut self, name: &str, line: usize, from: usize, scope: Option<(usize, usize)>, assigned: bool) {
         if name == "_" || self.known(name, scope) {
             return;
         }
         let detail = self.line(line).trim().to_string();
-        self.push(name, Kind::Variable, (line, from), scope, None, detail);
+        let index = self.push(name, Kind::Variable, (line, from), scope, None, detail);
+        self.outline.symbols[index].assigned = assigned;
     }
 
     fn statements(&mut self, statements: &[Statement], scope: Option<(usize, usize)>, owner: Option<&str>) {
@@ -185,8 +203,11 @@ impl<'a> Walker<'a> {
                     detail = format!("fun {name}({})", shown.join(", "));
                 }
                 let kind = if owner.is_some() { Kind::Method } else { Kind::Function };
-                self.push(name, kind, (line, column), scope, owner, detail);
-                let inner = Some((line, self.block_end(line)));
+                let index = self.push(name, kind, (line, column), scope, owner, detail);
+                let end = self.block_end(line);
+                self.outline.symbols[index].end_line = end;
+                self.outline.symbols[index].params = params.clone();
+                let inner = Some((line, end));
                 let after_name = find_word(self.line(line), column, name).map_or(column, |at| at + name.len());
                 for param in params {
                     let detail = format!("{param} (parameter of {name})");
@@ -201,7 +222,9 @@ impl<'a> Walker<'a> {
                 } else {
                     format!("struct {name}:\n{}", fields.iter().map(|f| format!("    {f}")).collect::<Vec<_>>().join("\n"))
                 };
-                self.push(name, Kind::Struct, (line, column), scope, owner, detail);
+                let index = self.push(name, Kind::Struct, (line, column), scope, owner, detail);
+                self.outline.symbols[index].end_line = end;
+                self.outline.symbols[index].params = fields.clone();
                 for field in fields {
                     let at = (line + 1..=end)
                         .find(|&index| starts_with_word(self.line(index).trim_start(), field))
@@ -216,7 +239,8 @@ impl<'a> Walker<'a> {
                     "enum {name}:\n{}",
                     variants.iter().map(|v| format!("    {}", v.name)).collect::<Vec<_>>().join("\n")
                 );
-                self.push(name, Kind::Enum, (line, column), scope, owner, detail);
+                let index = self.push(name, Kind::Enum, (line, column), scope, owner, detail);
+                self.outline.symbols[index].end_line = self.block_end(line);
                 for variant in variants {
                     let at = variant.span.line.saturating_sub(1);
                     let from = variant.span.column.saturating_sub(1);
@@ -224,7 +248,8 @@ impl<'a> Walker<'a> {
                         Some(fields) => format!("{name}.{}({})", variant.name, fields.join(", ")),
                         None => format!("{name}.{}", variant.name),
                     };
-                    self.push(&variant.name, Kind::Variant, (at, from), None, Some(name), detail);
+                    let index = self.push(&variant.name, Kind::Variant, (at, from), None, Some(name), detail);
+                    self.outline.symbols[index].params = variant.fields.clone().unwrap_or_default();
                 }
                 self.statements(methods, scope, Some(name));
             }
@@ -232,18 +257,23 @@ impl<'a> Walker<'a> {
                 let detail = self.line(line).trim().to_string();
                 self.push(name, Kind::Const, (line, column), scope, None, detail);
             }
-            StatementKind::Assignment { name, .. } => self.variable(name, line, column, scope),
+            StatementKind::Assignment { name, .. } => self.variable(name, line, column, scope, true),
+            StatementKind::Global { names } | StatementKind::Nonlocal { names } => {
+                for name in names {
+                    self.outline.shared.push((scope, name.clone()));
+                }
+            }
             StatementKind::Unpack { targets, .. } => {
                 for target in targets {
                     if let ExpressionKind::Identifier(name) = &target.kind {
                         let at = target.span.line.saturating_sub(1);
-                        self.variable(name, at, target.span.column.saturating_sub(1), scope);
+                        self.variable(name, at, target.span.column.saturating_sub(1), scope, true);
                     }
                 }
             }
             StatementKind::For { variables, body, .. } => {
                 for name in variables {
-                    self.variable(name, line, column, scope);
+                    self.variable(name, line, column, scope, false);
                 }
                 self.statements(body, scope, None);
             }
@@ -261,7 +291,7 @@ impl<'a> Walker<'a> {
                         let at = (line..=self.block_end(line).max(line))
                             .find(|&index| self.line(index).trim_start().starts_with("catch"))
                             .unwrap_or(line);
-                        self.variable(name, at, 0, scope);
+                        self.variable(name, at, 0, scope, false);
                     }
                     self.statements(handler, scope, None);
                 }
@@ -274,7 +304,8 @@ impl<'a> Walker<'a> {
                     self.statements(&case.body, scope, None);
                 }
             }
-            StatementKind::Test { body, .. } => {
+            StatementKind::Test { name, body } => {
+                self.outline.tests.push((line, name.clone()));
                 let inner = Some((line, self.block_end(line)));
                 self.statements(body, inner, None);
             }
@@ -283,12 +314,14 @@ impl<'a> Walker<'a> {
                 self.outline.imports.push(Import::Module {
                     segments: module.segments.clone(),
                     alias,
+                    line,
                 });
             }
             StatementKind::FromImport { module, names } => {
                 self.outline.imports.push(Import::Names {
                     segments: module.segments.clone(),
                     names: names.clone(),
+                    line,
                 });
             }
             _ => {}
@@ -300,7 +333,7 @@ fn indentation(text: &str) -> usize {
     text.chars().take_while(|c| *c == ' ' || *c == '\t').count()
 }
 
-fn is_word(c: char) -> bool {
+pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -308,7 +341,7 @@ fn starts_with_word(text: &str, word: &str) -> bool {
     text.starts_with(word) && !text[word.len()..].starts_with(is_word)
 }
 
-fn find_word(line: &str, from: usize, word: &str) -> Option<usize> {
+pub fn find_word(line: &str, from: usize, word: &str) -> Option<usize> {
     let chars: Vec<char> = line.chars().collect();
     let target: Vec<char> = word.chars().collect();
     if target.is_empty() {
@@ -366,16 +399,29 @@ pub fn module_path(base: &Path, segments: &[String], exists: &dyn Fn(&Path) -> b
 pub struct Workspace<'a> {
     pub read: &'a dyn Fn(&Path) -> Option<String>,
     pub cached: &'a dyn Fn(&Path) -> Option<Outline>,
+    pub memo: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<Outline>>>,
 }
 
-impl Workspace<'_> {
+impl<'a> Workspace<'a> {
+    pub fn new(read: &'a dyn Fn(&Path) -> Option<String>, cached: &'a dyn Fn(&Path) -> Option<Outline>) -> Self {
+        Workspace {
+            read,
+            cached,
+            memo: Default::default(),
+        }
+    }
+
     fn exists(&self, path: &Path) -> bool {
         (self.read)(path).is_some()
     }
 
-    fn outline_of(&self, path: &Path) -> Option<Outline> {
-        let text = (self.read)(path)?;
-        outline(&text).or_else(|| (self.cached)(path))
+    pub fn outline_of(&self, path: &Path) -> Option<Outline> {
+        if let Some(found) = self.memo.borrow().get(path) {
+            return found.clone();
+        }
+        let found = (self.read)(path).and_then(|text| outline(&text)).or_else(|| (self.cached)(path));
+        self.memo.borrow_mut().insert(path.to_path_buf(), found.clone());
+        found
     }
 
     fn module(&self, from: &Path, segments: &[String]) -> Option<(PathBuf, Outline)> {
@@ -395,13 +441,31 @@ impl Workspace<'_> {
     }
 
     pub fn resolve(&self, path: &Path, outline: &Outline, line: usize, cursor: &Cursor) -> Option<(PathBuf, Symbol)> {
+        self.resolve_with(path, outline, line, cursor, false)
+    }
+
+    pub fn resolve_with(
+        &self,
+        path: &Path,
+        outline: &Outline,
+        line: usize,
+        cursor: &Cursor,
+        strict: bool,
+    ) -> Option<(PathBuf, Symbol)> {
         let name = cursor.word.as_str();
         if name.is_empty() {
             return None;
         }
+        if let Some(symbol) = outline
+            .symbols
+            .iter()
+            .find(|s| s.line == line && s.column == cursor.start && s.name == name)
+        {
+            return Some((path.to_path_buf(), symbol.clone()));
+        }
         if let Some(receiver) = &cursor.receiver {
             for import in &outline.imports {
-                if let Import::Module { segments, alias } = import
+                if let Import::Module { segments, alias, .. } = import
                     && alias == receiver
                 {
                     let (target, module) = self.module(path, segments)?;
@@ -411,7 +475,8 @@ impl Workspace<'_> {
             }
             let mut places = vec![(path.to_path_buf(), outline.clone())];
             places.extend(self.imported_outlines(path, outline));
-            for owned_by_receiver in [true, false] {
+            let passes: &[bool] = if strict { &[true] } else { &[true, false] };
+            for &owned_by_receiver in passes {
                 for (target, module) in &places {
                     if let Some(symbol) = module.symbols.iter().find(|s| {
                         s.name == name
@@ -439,14 +504,14 @@ impl Workspace<'_> {
         }
         for import in &outline.imports {
             match import {
-                Import::Names { segments, names } => {
+                Import::Names { segments, names, .. } => {
                     if let Some((original, _)) = names.iter().find(|(_, local)| local == name) {
                         let (target, module) = self.module(path, segments)?;
                         let symbol = module.symbols.into_iter().find(|s| s.is_top_level() && &s.name == original)?;
                         return Some((target, symbol));
                     }
                 }
-                Import::Module { segments, alias } if alias == name => {
+                Import::Module { segments, alias, .. } if alias == name => {
                     let target = module_path(path, segments, &|p| self.exists(p))?;
                     let symbol = Symbol {
                         name: name.to_string(),
@@ -457,6 +522,9 @@ impl Workspace<'_> {
                         docs: String::new(),
                         scope: None,
                         owner: None,
+                        end_line: 0,
+                        params: Vec::new(),
+                        assigned: false,
                     };
                     return Some((target, symbol));
                 }
@@ -481,27 +549,11 @@ impl Workspace<'_> {
         })
     }
 
-    pub fn hover(&self, path: &Path, outline: &Outline, line: usize, cursor: &Cursor) -> Option<String> {
-        if let Some((_, symbol)) = self.resolve(path, outline, line, cursor) {
-            let mut text = format!("```xe\n{}\n```", symbol.detail);
-            if !symbol.docs.is_empty() {
-                text.push_str("\n\n");
-                text.push_str(&symbol.docs);
-            }
-            return Some(text);
-        }
-        if cursor.receiver.is_none() {
-            let builtin = Builtin::from_name(&cursor.word)?;
-            return Some(format!("```xe\n{}\n```\n\nBuilt-in function", builtin_signature(builtin)));
-        }
-        None
-    }
-
-    pub fn completions(&self, path: &Path, outline: &Outline, line: usize, cursor: &Cursor) -> Vec<(String, Kind, String, bool)> {
-        let mut items: Vec<(String, Kind, String, bool)> = Vec::new();
-        let mut add = |name: &str, kind: Kind, detail: String, keyword: bool| {
-            if !items.iter().any(|(existing, ..)| existing == name) {
-                items.push((name.to_string(), kind, detail, keyword));
+    pub fn completions(&self, path: &Path, outline: &Outline, line: usize, cursor: &Cursor) -> Vec<Suggestion> {
+        let mut items: Vec<Suggestion> = Vec::new();
+        let mut add = |item: Suggestion| {
+            if !items.iter().any(|existing| existing.name == item.name) {
+                items.push(item);
             }
         };
         if cursor.after_dot {
@@ -509,12 +561,12 @@ impl Workspace<'_> {
                 return Vec::new();
             };
             for import in &outline.imports {
-                if let Import::Module { segments, alias } = import
+                if let Import::Module { segments, alias, .. } = import
                     && alias == receiver
                 {
                     if let Some((_, module)) = self.module(path, segments) {
                         for symbol in module.symbols.iter().filter(|s| s.is_top_level()) {
-                            add(&symbol.name, symbol.kind, symbol.detail.clone(), false);
+                            add(Suggestion::from_symbol(symbol));
                         }
                     }
                     return items;
@@ -531,7 +583,7 @@ impl Workspace<'_> {
                     if enum_named && owner != receiver {
                         continue;
                     }
-                    add(&symbol.name, symbol.kind, symbol.detail.clone(), false);
+                    add(Suggestion::from_symbol(symbol));
                 }
             }
             return items;
@@ -544,37 +596,83 @@ impl Workspace<'_> {
             .collect();
         locals.sort_by_key(|s| std::cmp::Reverse(s.scope.map(|(start, _)| start)));
         for symbol in locals {
-            add(&symbol.name, symbol.kind, symbol.detail.clone(), false);
+            add(Suggestion::from_symbol(symbol));
         }
         for symbol in outline.symbols.iter().filter(|s| s.is_top_level()) {
-            add(&symbol.name, symbol.kind, symbol.detail.clone(), false);
+            add(Suggestion::from_symbol(symbol));
         }
         for import in &outline.imports {
             match import {
-                Import::Module { alias, segments } => {
-                    add(alias, Kind::Variable, format!("import {}", segments.join(".")), false);
+                Import::Module { alias, segments, .. } => {
+                    add(Suggestion::plain(alias, Kind::Variable, format!("import {}", segments.join("."))));
                 }
-                Import::Names { segments, names } => {
+                Import::Names { segments, names, .. } => {
                     let module = self.module(path, segments).map(|(_, o)| o);
                     for (original, local) in names {
                         let found = module
                             .as_ref()
                             .and_then(|m| m.symbols.iter().find(|s| s.is_top_level() && &s.name == original));
                         match found {
-                            Some(symbol) => add(local, symbol.kind, symbol.detail.clone(), false),
-                            None => add(local, Kind::Variable, format!("from {} import {original}", segments.join(".")), false),
+                            Some(symbol) => {
+                                let mut item = Suggestion::from_symbol(symbol);
+                                item.name = local.clone();
+                                add(item);
+                            }
+                            None => add(Suggestion::plain(
+                                local,
+                                Kind::Variable,
+                                format!("from {} import {original}", segments.join(".")),
+                            )),
                         }
                     }
                 }
             }
         }
         for builtin in Builtin::ALL {
-            add(builtin.name(), Kind::Function, builtin_signature(*builtin), false);
+            let signature = builtin.signature();
+            let mut item = Suggestion::plain(builtin.name(), Kind::Function, builtin_signature(*builtin));
+            item.params = (0..signature.min_args).map(|i| shown_type(&signature.param_type(i))).collect();
+            add(item);
         }
         for keyword in KEYWORDS {
-            add(keyword, Kind::Variable, String::new(), true);
+            let mut item = Suggestion::plain(keyword, Kind::Variable, String::new());
+            item.keyword = true;
+            add(item);
         }
         items
+    }
+}
+
+pub struct Suggestion {
+    pub name: String,
+    pub kind: Kind,
+    pub detail: String,
+    pub docs: String,
+    pub params: Vec<String>,
+    pub keyword: bool,
+}
+
+impl Suggestion {
+    pub fn from_symbol(symbol: &Symbol) -> Suggestion {
+        Suggestion {
+            name: symbol.name.clone(),
+            kind: symbol.kind,
+            detail: symbol.detail.clone(),
+            docs: symbol.docs.clone(),
+            params: symbol.params.clone(),
+            keyword: false,
+        }
+    }
+
+    fn plain(name: &str, kind: Kind, detail: String) -> Suggestion {
+        Suggestion {
+            name: name.to_string(),
+            kind,
+            detail,
+            docs: String::new(),
+            params: Vec::new(),
+            keyword: false,
+        }
     }
 }
 

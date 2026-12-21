@@ -81,12 +81,19 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
     })
 }
 
-pub fn check_path(entry_path: &Path, overlay: HashMap<PathBuf, String>) -> Result<(), XeError> {
+pub fn check_path(
+    entry_path: &Path,
+    overlay: HashMap<PathBuf, String>,
+) -> (Option<crate::ast::TypedProgram>, Vec<XeError>) {
     let mut compiler = ModuleCompiler::new(true);
     compiler.overlay = overlay;
-    let entry_id = compiler.load_entry_module(entry_path)?;
-    let (linked_program, _) = compiler.link_program(entry_id, CompileMode::Tests)?;
-    crate::semantic::check_program(&linked_program)
+    let linked = compiler
+        .load_entry_module(entry_path)
+        .and_then(|entry_id| compiler.link_program(entry_id, CompileMode::Tests));
+    match linked {
+        Ok((program, _)) => crate::semantic::check_program(&program),
+        Err(error) => (None, vec![error]),
+    }
 }
 
 struct ModuleCompiler {
