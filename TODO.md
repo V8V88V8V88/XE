@@ -43,7 +43,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ### Docs
 
-- [ ] A diagram of the compiler stages on the contributing page
+- [x] A diagram of the compiler stages on the contributing page
 
 ## Long term
 

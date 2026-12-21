@@ -2241,6 +2241,38 @@ fn xe_text_length(text: &XeStr) -> XeNum {
     XeNum::from(text.char_count())
 }
 
+#[inline]
+fn xe_list_slot(len: usize, index: XeNum, kind: &str) -> usize {
+    match index {
+        XeNum::Int(i) if i >= 0 && (i as u64) < len as u64 => i as usize,
+        other => xe_position(len, xe_index_number(&XeValue::Number(other), kind), kind),
+    }
+}
+
+#[inline]
+fn xe_index_num(object: &XeValue, index: XeNum) -> XeValue {
+    match object {
+        XeValue::List(items) => {
+            let items = items.borrow();
+            let position = xe_list_slot(items.len(), index, "list");
+            items[position].clone()
+        }
+        _ => xe_index(object, &XeValue::Number(index)),
+    }
+}
+
+#[inline]
+fn xe_set_index_num(object: &XeValue, index: XeNum, value: XeValue) {
+    match object {
+        XeValue::List(items) => {
+            let mut items = items.borrow_mut();
+            let position = xe_list_slot(items.len(), index, "list");
+            items[position] = value;
+        }
+        _ => xe_set_index(object, XeValue::Number(index), value),
+    }
+}
+
 fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
     match object {
         XeValue::List(items) => {
