@@ -5,7 +5,7 @@ const { LanguageClient } = require("vscode-languageclient/node");
 let client;
 
 function xePath() {
-  return vscode.workspace.getConfiguration("xe").get("path") || "xe";
+  return (vscode.workspace.getConfiguration("xe").get("path") || "").trim() || "xe";
 }
 
 function hasLanguageServer(command) {
