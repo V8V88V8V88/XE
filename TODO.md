@@ -26,6 +26,10 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] Typed lists
 - [ ] Faster list keys in maps and sets
 
+### Tooling
+
+- [ ] A debugger: pause a program on a line of your `.xe` file, step through it and look at the variables
+
 ### Testing
 
 - [ ] Golden-file tests: one `.xe` file per test with its expected output or error next to it
