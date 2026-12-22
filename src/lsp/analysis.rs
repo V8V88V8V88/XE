@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::ast::{TypedProgram, TypedStatement, TypedStatementKind, XeType};
 use crate::builtins::Builtin;
 use crate::error::demangle;
-use crate::lexer::{Lexer, TokenKind};
 
+use super::bindings::{self, Role};
 use super::symbols::{self, Cursor, Kind, Outline, Symbol, Workspace};
 
 #[derive(Clone, Debug, Default)]
@@ -17,6 +17,7 @@ pub struct FunctionTypes {
 
 #[derive(Clone, Debug, Default)]
 pub struct FileTypes {
+    pub text: String,
     pub functions: HashMap<usize, FunctionTypes>,
     pub loops: HashMap<(usize, String), XeType>,
     pub globals: HashMap<(usize, String), XeType>,
@@ -27,6 +28,29 @@ pub fn file_types(program: &TypedProgram) -> HashMap<PathBuf, FileTypes> {
     let mut files: HashMap<PathBuf, FileTypes> = HashMap::new();
     collect(&program.statements, &globals, &mut files, true);
     files
+}
+
+impl FileTypes {
+    pub fn place(&self, text: &str, symbol: &Symbol) -> Option<Symbol> {
+        if self.text == text {
+            return Some(symbol.clone());
+        }
+        let old: Vec<&str> = self.text.lines().collect();
+        let new: Vec<&str> = text.lines().collect();
+        let same_above = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let same_below = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        let old_line = |line: usize| match line {
+            _ if line < same_above => Some(line),
+            _ if new.len().saturating_sub(line) <= same_below => (line + old.len()).checked_sub(new.len()),
+            _ => None,
+        };
+        let mut placed = symbol.clone();
+        placed.line = old_line(symbol.line)?;
+        if let Some((start, _)) = &mut placed.scope {
+            *start = old_line(*start)?;
+        }
+        Some(placed)
+    }
 }
 
 fn plain(name: &str) -> String {
@@ -150,27 +174,12 @@ pub struct Occurrence {
     pub write: bool,
 }
 
-pub fn identifiers(text: &str) -> Vec<(String, usize, usize, bool)> {
-    let Ok(tokens) = Lexer::new(text).tokenize() else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for (index, token) in tokens.iter().enumerate() {
-        if let TokenKind::Identifier(name) = &token.kind {
-            let write = matches!(tokens.get(index + 1).map(|t| &t.kind), Some(TokenKind::Equal));
-            found.push((
-                name.clone(),
-                token.span.line.saturating_sub(1),
-                token.span.column.saturating_sub(1),
-                write,
-            ));
-        }
-    }
-    found
-}
-
 pub fn same(a: &(PathBuf, Symbol), b: &(PathBuf, Symbol)) -> bool {
     a.0 == b.0 && a.1.line == b.1.line && a.1.column == b.1.column && a.1.name == b.1.name
+}
+
+fn imported(outline: &Outline, line: usize) -> bool {
+    outline.imports.iter().any(|import| matches!(import, symbols::Import::Names { line: at, .. } if *at == line))
 }
 
 pub fn occurrences_in(
@@ -188,10 +197,11 @@ pub fn occurrences_in(
     };
     let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
-    for (word, line, column, write) in identifiers(text) {
-        if word != name {
+    for word in &outline.bindings.words {
+        if word.name != name || word.role == Role::Skip && !imported(&outline, word.line) {
             continue;
         }
+        let (line, column) = (word.line, word.column);
         let cursor = symbols::cursor(lines.get(line).copied().unwrap_or(""), column);
         if let Some(resolved) = workspace.resolve_with(path, &outline, line, &cursor, true)
             && same(&resolved, target)
@@ -200,11 +210,47 @@ pub fn occurrences_in(
                 line,
                 column,
                 length: name.chars().count(),
-                write: write || (resolved.1.line == line && resolved.1.column == column),
+                write: word.write || (resolved.1.line == line && resolved.1.column == column),
             });
         }
     }
     found
+}
+
+pub fn renamed(text: &str, found: &[Occurrence], new_name: &str) -> String {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let mut order: Vec<&Occurrence> = found.iter().collect();
+    order.sort_by_key(|o| std::cmp::Reverse((o.line, o.column)));
+    for o in order {
+        let chars: Vec<char> = lines[o.line].chars().collect();
+        let mut changed: String = chars[..o.column].iter().collect();
+        changed.push_str(new_name);
+        changed.extend(&chars[o.column + o.length..]);
+        lines[o.line] = changed;
+    }
+    lines.join("\n")
+}
+
+pub fn unclear_use(workspace: &Workspace, path: &Path, outline: &Outline, target: &(PathBuf, Symbol)) -> Option<usize> {
+    let text = (workspace.read)(path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let words = &outline.bindings.words;
+    words
+        .iter()
+        .filter(|word| word.name == target.1.name)
+        .find(|word| {
+            let relevant = match &word.role {
+                Role::Member { called: true } => target.1.kind == Kind::Function,
+                Role::Label { callee } => {
+                    target.1.kind == Kind::Parameter
+                        && callee.is_none_or(|callee| target.1.detail.ends_with(&format!(" of {})", words[callee].name)))
+                }
+                _ => false,
+            };
+            let cursor = symbols::cursor(lines.get(word.line).copied().unwrap_or(""), word.column);
+            relevant && workspace.resolve_with(path, outline, word.line, &cursor, true).is_none()
+        })
+        .map(|word| word.line)
 }
 
 pub fn workspace_files(root: &Path, limit: usize) -> Vec<PathBuf> {
@@ -248,62 +294,38 @@ pub struct Unused {
     pub message: String,
 }
 
-pub fn unused(text: &str, outline: &Outline) -> Vec<Unused> {
-    let identifiers = identifiers(text);
-    let lines: Vec<&str> = text.lines().collect();
+pub fn unused(outline: &Outline) -> Vec<Unused> {
+    let bindings = &outline.bindings;
     let mut found = Vec::new();
-    for symbol in &outline.symbols {
-        if symbol.kind != Kind::Variable || !symbol.assigned || symbol.name.starts_with('_') {
-            continue;
-        }
-        let Some((start, end)) = symbol.scope else {
-            continue;
-        };
-        if outline
-            .shared
+    for (index, binding) in bindings.list.iter().enumerate() {
+        let read = bindings
+            .words
             .iter()
-            .any(|(scope, name)| *scope == symbol.scope && name == &symbol.name)
-        {
-            continue;
-        }
-        let read = identifiers
-            .iter()
-            .any(|(name, line, _, write)| name == &symbol.name && *line >= start && *line <= end && !write);
-        if !read {
-            found.push(Unused {
-                line: symbol.line,
-                column: symbol.column,
-                length: symbol.name.chars().count(),
-                message: format!("'{}' is assigned but never used", symbol.name),
-            });
-        }
-    }
-    for import in &outline.imports {
-        let line = import.line();
-        let names: Vec<String> = match import {
-            symbols::Import::Module { alias, .. } => vec![alias.split('.').next().unwrap_or(alias).to_string()],
-            symbols::Import::Names { names, .. } => names.iter().map(|(_, local)| local.clone()).collect(),
+            .enumerate()
+            .any(|(at, word)| word.binding == Some(index) && !word.write && at != binding.word);
+        let message = match binding.kind {
+            bindings::Kind::Local if !binding.definition && !binding.unpacked && !binding.name.starts_with('_') && !read => {
+                format!("'{}' is assigned but never used", binding.name)
+            }
+            bindings::Kind::Import => {
+                let called = bindings
+                    .words
+                    .iter()
+                    .any(|word| word.name == binding.name && word.role == Role::Member { called: true });
+                if read || called {
+                    continue;
+                }
+                format!("'{}' is imported but never used", binding.name)
+            }
+            _ => continue,
         };
-        for name in names {
-            let used = identifiers
-                .iter()
-                .any(|(word, at, _, _)| word == &name && *at != line);
-            if used {
-                continue;
-            }
-            let content = lines.get(line).copied().unwrap_or("");
-            let after = symbols::find_word(content, 0, "import").map_or(0, |at| at + "import".len());
-            let mut column = symbols::find_word(content, after, &name).unwrap_or(after);
-            while let Some(next) = symbols::find_word(content, column + 1, &name) {
-                column = next;
-            }
-            found.push(Unused {
-                line,
-                column,
-                length: name.chars().count(),
-                message: format!("'{name}' is imported but never used"),
-            });
-        }
+        let word = &bindings.words[binding.word];
+        found.push(Unused {
+            line: word.line,
+            column: word.column,
+            length: word.name.chars().count(),
+            message,
+        });
     }
     found
 }

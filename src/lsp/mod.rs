@@ -4,6 +4,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant, SystemTime};
 
 mod analysis;
+mod bindings;
 mod symbols;
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -271,7 +272,10 @@ impl Server {
                 self.outlines.insert(path.to_path_buf(), outline.clone());
                 outline
             }
-            None => self.outlines.get(path).cloned().unwrap_or_default(),
+            None => Outline {
+                stale: true,
+                ..self.outlines.get(path).cloned().unwrap_or_default()
+            },
         }
     }
 
@@ -318,6 +322,11 @@ impl Server {
 
     fn text_of(&self, path: &Path) -> String {
         self.read(path).unwrap_or_default()
+    }
+
+    fn typed(&self, path: &Path, symbol: &Symbol) -> Option<(&FileTypes, Symbol)> {
+        let types = self.types.get(path)?;
+        Some((types, types.place(&self.text_of(path), symbol)?))
     }
 
     fn range_in(&self, path: &Path, line: usize, column: usize, length: usize) -> Range {
@@ -391,12 +400,12 @@ impl Server {
         let resolved = self.with_workspace(|w| w.resolve(&path, &outline, line, &cursor));
         let text = match resolved {
             Some((target, symbol)) => {
-                let types = self.types.get(&target);
+                let types = self.typed(&target, &symbol);
                 let mut code = symbol.detail.clone();
-                if let Some(types) = types {
-                    if let Some(signature) = analysis::function_signature(types, &symbol) {
+                if let Some((types, symbol)) = &types {
+                    if let Some(signature) = analysis::function_signature(types, symbol) {
                         code = signature;
-                    } else if let Some(ty) = analysis::symbol_type(types, &symbol).as_ref().and_then(analysis::shown) {
+                    } else if let Some(ty) = analysis::symbol_type(types, symbol).as_ref().and_then(analysis::shown) {
                         code = match symbol.kind {
                             Kind::Parameter => format!("{}: {ty} (parameter)", symbol.name),
                             _ => format!("{}: {ty}", symbol.name),
@@ -533,8 +542,8 @@ impl Server {
         let resolved = self.with_workspace(|w| w.resolve(&path, &outline, call.line, &call.cursor));
         let (label_name, params, returns, docs, variadic) = match resolved {
             Some((target, symbol)) => {
-                let types = self.types.get(&target);
-                let function = types.and_then(|t| t.functions.get(&symbol.line));
+                let types = self.typed(&target, &symbol);
+                let function = types.as_ref().and_then(|(types, placed)| types.functions.get(&placed.line));
                 let skip_self = symbol.kind == Kind::Method || call.cursor.receiver.is_some();
                 let params: Vec<String> = symbol
                     .params
@@ -605,7 +614,7 @@ impl Server {
     }
 
     fn occurrences(&mut self, path: &Path, target: &(PathBuf, Symbol)) -> Vec<(PathBuf, Occurrence)> {
-        let files = if target.1.scope.is_some() {
+        let files = if target.1.scope.is_some() && target.1.kind != Kind::Parameter {
             vec![path.to_path_buf()]
         } else {
             let mut files = self.files(path);
@@ -690,11 +699,51 @@ impl Server {
             return Err(format!("'{new_name}' is not a valid name"));
         }
         let (path, target) = self.renamable(&position)?;
-        let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+        if new_name == target.1.name {
+            return Ok(WorkspaceEdit::default());
+        }
+        if target.1.is_top_level() && target.1.kind == Kind::Function && [new_name, target.1.name.as_str()].contains(&"main") {
+            return Err("XE runs a function named 'main' by itself, so renaming it would change your program".to_string());
+        }
+        let mut edits: HashMap<PathBuf, Vec<Occurrence>> = HashMap::new();
         for (file, o) in self.occurrences(&path, &target) {
+            edits.entry(file).or_default().push(o);
+        }
+        let mut files = if target.1.scope.is_some() && target.1.kind != Kind::Parameter {
+            Vec::new()
+        } else {
+            self.files(&path)
+        };
+        files.extend(edits.keys().filter(|file| !files.contains(file)).cloned().collect::<Vec<_>>());
+        for file in &files {
+            let text = self.text_of(file);
+            if !text.contains(&target.1.name) {
+                continue;
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let Some(before) = symbols::outline(&text) else {
+                return Err(format!("fix the syntax errors in {name} before renaming"));
+            };
+            if let Some(line) = self.with_workspace(|w| analysis::unclear_use(w, file, &before, &target)) {
+                return Err(format!(
+                    "XE can't tell whether '{}' on line {} of {name} is the same name, so it changed nothing",
+                    target.1.name,
+                    line + 1
+                ));
+            }
+            let Some(found) = edits.get(file) else { continue };
+            let after = symbols::outline(&analysis::renamed(&text, found, new_name));
+            if !after.is_some_and(|after| before.bindings.same_shape(&after.bindings)) {
+                return Err(format!("'{new_name}' already means something else in {name}, so XE changed nothing"));
+            }
+        }
+        let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+        for (file, found) in edits {
             let Some(uri) = self.uri_for(&file) else { continue };
-            let range = self.range_in(&file, o.line, o.column, o.length);
-            changes.entry(uri).or_default().push(TextEdit::new(range, new_name.to_string()));
+            for o in found {
+                let range = self.range_in(&file, o.line, o.column, o.length);
+                changes.entry(uri.clone()).or_default().push(TextEdit::new(range, new_name.to_string()));
+            }
         }
         Ok(WorkspaceEdit {
             changes: Some(changes),
@@ -839,6 +888,7 @@ impl Server {
                 word: String::new(),
                 start: 0,
                 receiver: None,
+                chain: None,
                 after_dot: false,
             };
             let names: Vec<String> = self
@@ -907,7 +957,10 @@ impl Server {
             if !wanted || (symbol.line as u32) < range.start.line || (symbol.line as u32) > range.end.line {
                 continue;
             }
-            let Some(ty) = analysis::symbol_type(types, symbol).as_ref().and_then(analysis::shown) else {
+            let Some(placed) = types.place(&text, symbol) else {
+                continue;
+            };
+            let Some(ty) = analysis::symbol_type(types, &placed).as_ref().and_then(analysis::shown) else {
                 continue;
             };
             let content = lines.get(symbol.line).copied().unwrap_or("");
@@ -981,7 +1034,10 @@ impl Server {
             };
             let (typed, errors) = check(&path, overlay.clone());
             if let Some(typed) = typed {
-                self.types.extend(analysis::file_types(&typed));
+                for (file, mut types) in analysis::file_types(&typed) {
+                    types.text = self.text_of(&file);
+                    self.types.insert(file, types);
+                }
             }
             for error in errors {
                 let target = error
@@ -1009,7 +1065,7 @@ impl Server {
             if let Some(outline) = symbols::outline(&text) {
                 let lines: Vec<&str> = text.lines().collect();
                 let entry = found.get_mut(uri.as_str()).expect("added above");
-                for unused in analysis::unused(&text, &outline) {
+                for unused in analysis::unused(&outline) {
                     let content = lines.get(unused.line).copied().unwrap_or("");
                     let start = utf16_column(content, unused.column);
                     let end = utf16_column(content, unused.column + unused.length);

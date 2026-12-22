@@ -606,3 +606,207 @@ fn understands_the_file_addresses_editors_send() {
     client.stop();
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
+
+fn rename(client: &mut Client, path: &Path, text: &str, (line, needle, new_name): (usize, &str, &str)) -> Result<Value, String> {
+    client.send(json!({"jsonrpc": "2.0", "id": 90, "method": "textDocument/rename", "params": {
+        "textDocument": {"uri": uri(path)},
+        "position": at(path, text, line, needle, 0)["position"],
+        "newName": new_name
+    }}));
+    let response = client.response(90);
+    match response["error"]["message"].as_str() {
+        Some(message) => Err(message.to_string()),
+        None => Ok(response["result"].clone()),
+    }
+}
+
+fn applied(result: &Value, file: &str, text: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut found = edits(result);
+    found.sort_by_key(|e| std::cmp::Reverse((e.1, e.2)));
+    let changes = result["changes"].as_object().unwrap();
+    for (_, line, start, new_text) in found.into_iter().filter(|e| e.0 == file) {
+        let end = changes
+            .values()
+            .flat_map(|list| list.as_array().unwrap())
+            .find(|e| e["range"]["start"] == json!({"line": line, "character": start}))
+            .unwrap()["range"]["end"]["character"]
+            .as_u64()
+            .unwrap();
+        lines[line as usize].replace_range(start as usize..end as usize, &new_text);
+    }
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn rename_follows_the_scopes_of_the_language() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    std::fs::write(&main, "").unwrap();
+    let mut client = Client::start();
+    let cases = [
+        (
+            "fun f(x):\n    return f\"{x} {x + 1:>4}\"\nprint(f(1))\n",
+            (0, "x", "n"),
+            "fun f(n):\n    return f\"{n} {n + 1:>4}\"\nprint(f(1))\n",
+        ),
+        (
+            "fun f(a, b = 2):\n    return a + b\nprint(f(1, b = 3), f(b = 1, a = 2))\n",
+            (1, "b", "extra"),
+            "fun f(a, extra = 2):\n    return a + extra\nprint(f(1, extra = 3), f(extra = 1, a = 2))\n",
+        ),
+        (
+            "fun f(\n    x,\n    y = 1\n):\n    return x + y\nprint(f(1))\n",
+            (4, "x", "n"),
+            "fun f(\n    n,\n    y = 1\n):\n    return n + y\nprint(f(1))\n",
+        ),
+        (
+            "i = 10\nfor i in range(2):\n    print(i)\nprint(i)\n",
+            (2, "i)", "k"),
+            "i = 10\nfor k in range(2):\n    print(k)\nprint(i)\n",
+        ),
+        (
+            "n = 0\nfun up():\n    global n\n    n = n + 1\nfun local():\n    n = 5\n    return n\nup()\nprint(n, local())\n",
+            (3, "n", "hits"),
+            "hits = 0\nfun up():\n    global hits\n    hits = hits + 1\nfun local():\n    n = 5\n    return n\nup()\nprint(hits, local())\n",
+        ),
+        (
+            "fun outer():\n    n = 0\n    fun up():\n        nonlocal n\n        n = n + 1\n    up()\n    return n\nprint(outer())\n",
+            (1, "n", "hits"),
+            "fun outer():\n    hits = 0\n    fun up():\n        nonlocal hits\n        hits = hits + 1\n    up()\n    return hits\nprint(outer())\n",
+        ),
+        (
+            "x = 1\nadd = lambda x: x + 1\nys = [x * 2 for x in [x, 3] if x > 0]\nprint(x, add(2), ys)\n",
+            (2, "x", "v"),
+            "x = 1\nadd = lambda x: x + 1\nys = [v * 2 for v in [x, 3] if v > 0]\nprint(x, add(2), ys)\n",
+        ),
+        (
+            "x = 1\nadd = lambda x: x + 1\nys = [x * 2 for x in [x, 3] if x > 0]\nprint(x, add(2), ys)\n",
+            (0, "x", "v"),
+            "v = 1\nadd = lambda x: x + 1\nys = [x * 2 for x in [v, 3] if x > 0]\nprint(v, add(2), ys)\n",
+        ),
+        (
+            "e = 1\nfun f():\n    try:\n        error(\"e\")\n    catch ValueError as e:\n        print(e)\n    catch e:\n        print(e)\nf()\nprint(e)\n",
+            (5, "e)", "problem"),
+            "e = 1\nfun f():\n    try:\n        error(\"e\")\n    catch ValueError as problem:\n        print(problem)\n    catch problem:\n        print(problem)\nf()\nprint(e)\n",
+        ),
+    ];
+    for (text, target, expected) in cases {
+        client.open(&main, text);
+        let result = rename(&mut client, &main, text, target).unwrap();
+        assert_eq!(applied(&result, "main.xe", text), expected);
+    }
+    finish(dir, client);
+}
+
+#[test]
+fn rename_reaches_labels_and_dotted_modules_in_other_files() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let lib = dir.join("pkg").join("lib.xe");
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    let lib_text = "fun helper(count = 1):\n    return count\n";
+    let text = "import pkg.lib\nprint(pkg.lib.helper(count = 2))\ncount = 3\nprint(count)\n";
+    std::fs::write(&lib, lib_text).unwrap();
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.open(&lib, lib_text);
+
+    let result = rename(&mut client, &main, text, (1, "helper", "assist")).unwrap();
+    assert_eq!(applied(&result, "main.xe", text), text.replace("helper", "assist"));
+    assert_eq!(applied(&result, "lib.xe", lib_text), lib_text.replace("helper", "assist"));
+
+    let result = rename(&mut client, &lib, lib_text, (1, "count", "total")).unwrap();
+    assert_eq!(applied(&result, "main.xe", text), text.replace("(count = 2", "(total = 2"));
+    assert_eq!(applied(&result, "lib.xe", lib_text), lib_text.replace("count", "total"));
+
+    let typing = "import pkg.lib\npkg.lib.\n";
+    client.change(&main, typing);
+    let names = labels(&client.request(12, "textDocument/completion", at(&main, typing, 1, "pkg.lib.", 8)));
+    assert_eq!(names, ["helper"]);
+    finish(dir, client);
+}
+
+#[test]
+fn rename_refuses_a_name_that_would_change_the_program() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    std::fs::write(&main, "").unwrap();
+    let mut client = Client::start();
+    let text = "size = 1\nfun f(n):\n    for item in [n]:\n        print(item, size)\n    return total(n)\nfun total(n, m = 2):\n    return 1\nprint(f(1))\nfun main():\n    pass\n";
+    client.open(&main, text);
+    for (target, reason) in [
+        ((1, "n)", "size"), "already means something else"),
+        ((2, "item", "total"), "already means something else"),
+        ((0, "size", "print"), "already means something else"),
+        ((5, "m", "n"), "already means something else"),
+        ((8, "main", "start"), "by itself"),
+    ] {
+        let message = rename(&mut client, &main, text, target).unwrap_err();
+        assert!(message.contains(reason), "{message}");
+    }
+    finish(dir, client);
+}
+
+#[test]
+fn unused_warnings_follow_each_variable_and_not_its_name() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    std::fs::write(&main, "").unwrap();
+    let mut client = Client::start();
+    client.open(
+        &main,
+        "fun f():\n    shown = 1\n    return f\"{shown}\"\n\nfun g():\n    item = 1\n    return [item for item in [1]]\n\nprint(f(), g())\n",
+    );
+    assert_eq!(
+        client.diagnostics(1),
+        [("main.xe".to_string(), vec![(range(5, 4, 8), "'item' is assigned but never used".to_string())])]
+    );
+    finish(dir, client);
+}
+
+#[test]
+fn types_stay_with_their_lines_while_the_file_has_errors() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    std::fs::write(&main, "").unwrap();
+    let mut client = Client::start();
+    client.open(&main, "a = 1\nb = \"x\"\nprint(a, b)\n");
+    client.diagnostics(1);
+    let broken = "zz = nope\na = 1\nb = \"x\"\nprint(a, b)\n";
+    client.change(&main, broken);
+    client.diagnostics(1);
+    let hints = client.request(10, "textDocument/inlayHint", json!({
+        "textDocument": {"uri": uri(&main)},
+        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}}
+    }));
+    let hints: Vec<(u64, &str)> = hints
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["position"]["line"].as_u64().unwrap(), h["label"].as_str().unwrap()))
+        .collect();
+    assert_eq!(hints, [(1, ": number"), (2, ": text")]);
+    finish(dir, client);
+}
+
+#[test]
+fn open_files_still_work_after_they_are_deleted() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let lib = dir.join("lib.xe");
+    let text = "from lib import helper\nprint(helper(1))\n";
+    std::fs::write(&main, text).unwrap();
+    std::fs::write(&lib, LIB).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.open(&lib, LIB);
+    assert!(client.diagnostics(2).iter().all(|(_, found)| found.is_empty()));
+    std::fs::remove_file(&main).unwrap();
+    std::fs::remove_file(&lib).unwrap();
+    client.change(&main, "from lib import helper\nprint(helper(oops))\n");
+    let found = client.diagnostics(2);
+    assert_eq!(found[1].1, [(range(1, 13, 17), "undefined variable 'oops'".to_string())]);
+    finish(dir, client);
+}

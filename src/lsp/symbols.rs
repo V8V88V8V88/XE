@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::ast::{ExpressionKind, Program, Statement, StatementKind};
+use crate::ast::{Program, Statement, StatementKind};
 use crate::builtins::Builtin;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+
+use super::bindings::{self, Bindings, Role};
 
 pub const KEYWORDS: &[&str] = &[
     "and", "as", "break", "case", "catch", "const", "continue", "elif", "else", "enum", "false", "finally", "for",
@@ -63,7 +66,8 @@ impl Import {
 pub struct Outline {
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
-    pub shared: Vec<(Option<(usize, usize)>, String)>,
+    pub bindings: Arc<Bindings>,
+    pub stale: bool,
     pub tests: Vec<(usize, String)>,
 }
 
@@ -78,7 +82,14 @@ pub struct Cursor {
     pub word: String,
     pub start: usize,
     pub receiver: Option<String>,
+    pub chain: Option<(usize, String)>,
     pub after_dot: bool,
+}
+
+impl Cursor {
+    fn reaches(&self, alias: &str) -> bool {
+        self.chain.as_ref().is_some_and(|(_, chain)| chain == alias)
+    }
 }
 
 pub fn outline(text: &str) -> Option<Outline> {
@@ -87,7 +98,8 @@ pub fn outline(text: &str) -> Option<Outline> {
         Parser::new(tokens).parse().ok()
     })
     .ok()??;
-    Some(Walker::new(text).run(&program))
+    let bindings = std::panic::catch_unwind(|| bindings::bindings(text)).unwrap_or_default();
+    Some(Walker::new(text, bindings).run(&program))
 }
 
 struct Walker<'a> {
@@ -96,15 +108,19 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    fn new(text: &'a str) -> Self {
+    fn new(text: &'a str, bindings: Bindings) -> Self {
         Walker {
             lines: text.lines().collect(),
-            outline: Outline::default(),
+            outline: Outline {
+                bindings: Arc::new(bindings),
+                ..Outline::default()
+            },
         }
     }
 
     fn run(mut self, program: &Program) -> Outline {
         self.statements(&program.statements, None, None);
+        self.variables();
         self.outline
     }
 
@@ -151,6 +167,9 @@ impl<'a> Walker<'a> {
     }
 
     fn block_end(&self, start: usize) -> usize {
+        if let Some(&end) = self.outline.bindings.ends.get(&start) {
+            return end;
+        }
         let indent = indentation(self.line(start));
         let mut end = start;
         for index in start + 1..self.lines.len() {
@@ -167,20 +186,24 @@ impl<'a> Walker<'a> {
         end
     }
 
-    fn known(&self, name: &str, scope: Option<(usize, usize)>) -> bool {
-        self.outline
-            .symbols
-            .iter()
-            .any(|symbol| symbol.name == name && symbol.scope == scope && symbol.owner.is_none())
-    }
-
-    fn variable(&mut self, name: &str, line: usize, from: usize, scope: Option<(usize, usize)>, assigned: bool) {
-        if name == "_" || self.known(name, scope) {
-            return;
+    fn variables(&mut self) {
+        let bindings = self.outline.bindings.clone();
+        for binding in &bindings.list {
+            if binding.definition || binding.kind == bindings::Kind::Import {
+                continue;
+            }
+            let word = &bindings.words[binding.word];
+            let parameter = binding.kind == bindings::Kind::Parameter;
+            let detail = if parameter {
+                format!("{} (parameter of {})", binding.name, binding.function)
+            } else {
+                self.line(word.line).trim().to_string()
+            };
+            let kind = if parameter { Kind::Parameter } else { Kind::Variable };
+            let index = self.push(&binding.name, kind, (word.line, word.column), binding.lines, None, detail);
+            self.outline.symbols[index].assigned =
+                matches!(binding.kind, bindings::Kind::Module | bindings::Kind::Local);
         }
-        let detail = self.line(line).trim().to_string();
-        let index = self.push(name, Kind::Variable, (line, from), scope, None, detail);
-        self.outline.symbols[index].assigned = assigned;
     }
 
     fn statements(&mut self, statements: &[Statement], scope: Option<(usize, usize)>, owner: Option<&str>) {
@@ -208,11 +231,6 @@ impl<'a> Walker<'a> {
                 self.outline.symbols[index].end_line = end;
                 self.outline.symbols[index].params = params.clone();
                 let inner = Some((line, end));
-                let after_name = find_word(self.line(line), column, name).map_or(column, |at| at + name.len());
-                for param in params {
-                    let detail = format!("{param} (parameter of {name})");
-                    self.push(param, Kind::Parameter, (line, after_name), inner, None, detail);
-                }
                 self.statements(body, inner, None);
             }
             StatementKind::StructDef { name, fields, methods, .. } => {
@@ -257,26 +275,7 @@ impl<'a> Walker<'a> {
                 let detail = self.line(line).trim().to_string();
                 self.push(name, Kind::Const, (line, column), scope, None, detail);
             }
-            StatementKind::Assignment { name, .. } => self.variable(name, line, column, scope, true),
-            StatementKind::Global { names } | StatementKind::Nonlocal { names } => {
-                for name in names {
-                    self.outline.shared.push((scope, name.clone()));
-                }
-            }
-            StatementKind::Unpack { targets, .. } => {
-                for target in targets {
-                    if let ExpressionKind::Identifier(name) = &target.kind {
-                        let at = target.span.line.saturating_sub(1);
-                        self.variable(name, at, target.span.column.saturating_sub(1), scope, true);
-                    }
-                }
-            }
-            StatementKind::For { variables, body, .. } => {
-                for name in variables {
-                    self.variable(name, line, column, scope, false);
-                }
-                self.statements(body, scope, None);
-            }
+            StatementKind::For { body, .. } => self.statements(body, scope, None),
             StatementKind::If { then_block, else_block, .. } => {
                 self.statements(then_block, scope, None);
                 if let Some(block) = else_block {
@@ -284,15 +283,9 @@ impl<'a> Walker<'a> {
                 }
             }
             StatementKind::While { body, .. } | StatementKind::Repeat { body, .. } => self.statements(body, scope, None),
-            StatementKind::Try { body, catch_variable, handler, finally } => {
+            StatementKind::Try { body, handler, finally, .. } => {
                 self.statements(body, scope, None);
                 if let Some(handler) = handler {
-                    if let Some(name) = catch_variable {
-                        let at = (line..=self.block_end(line).max(line))
-                            .find(|&index| self.line(index).trim_start().starts_with("catch"))
-                            .unwrap_or(line);
-                        self.variable(name, at, 0, scope, false);
-                    }
                     self.statements(handler, scope, None);
                 }
                 if let Some(block) = finally {
@@ -374,10 +367,18 @@ pub fn cursor(line: &str, column: usize) -> Cursor {
         }
         chars[begin..start - 1].iter().collect::<String>()
     });
+    let chain = after_dot.then(|| {
+        let mut begin = start - 1;
+        while begin > 0 && (is_word(chars[begin - 1]) || chars[begin - 1] == '.') {
+            begin -= 1;
+        }
+        (begin, chars[begin..start - 1].iter().collect::<String>())
+    });
     Cursor {
         word,
         start,
         receiver: receiver.filter(|r| !r.is_empty()),
+        chain: chain.filter(|(_, c)| !c.is_empty()),
         after_dot,
     }
 }
@@ -419,7 +420,9 @@ impl<'a> Workspace<'a> {
         if let Some(found) = self.memo.borrow().get(path) {
             return found.clone();
         }
-        let found = (self.read)(path).and_then(|text| outline(&text)).or_else(|| (self.cached)(path));
+        let found = (self.read)(path)
+            .and_then(|text| outline(&text))
+            .or_else(|| (self.cached)(path).map(|old| Outline { stale: true, ..old }));
         self.memo.borrow_mut().insert(path.to_path_buf(), found.clone());
         found
     }
@@ -463,10 +466,18 @@ impl<'a> Workspace<'a> {
         {
             return Some((path.to_path_buf(), symbol.clone()));
         }
-        if let Some(receiver) = &cursor.receiver {
+        let word = outline.bindings.word_at(line, cursor.start).filter(|&i| outline.bindings.words[i].name == name);
+        if let Some(word) = word
+            && let Role::Label { callee } = &outline.bindings.words[word].role
+        {
+            return self.labelled(path, outline, name, (*callee)?);
+        }
+        if cursor.after_dot {
+            let receiver = cursor.receiver.as_deref().unwrap_or_default();
             for import in &outline.imports {
                 if let Import::Module { segments, alias, .. } = import
-                    && alias == receiver
+                    && cursor.reaches(alias)
+                    && !self.shadowed(outline, line, cursor)
                 {
                     let (target, module) = self.module(path, segments)?;
                     let symbol = module.symbols.into_iter().find(|s| s.is_top_level() && s.name == name)?;
@@ -481,12 +492,38 @@ impl<'a> Workspace<'a> {
                     if let Some(symbol) = module.symbols.iter().find(|s| {
                         s.name == name
                             && s.owner.is_some()
-                            && (!owned_by_receiver || s.owner.as_deref() == Some(receiver.as_str()))
+                            && (!owned_by_receiver || s.owner.as_deref() == Some(receiver))
                     }) {
                         return Some((target.clone(), symbol.clone()));
                     }
                 }
             }
+            let called = word.is_some_and(|i| outline.bindings.words[i].role == Role::Member { called: true });
+            let owned = places.iter().any(|(_, module)| module.symbols.iter().any(|s| s.name == name && s.owner.is_some()));
+            if !called || owned {
+                return None;
+            }
+            let function = self.module_level(path, outline, line, name)?;
+            return (function.1.kind == Kind::Function).then_some(function);
+        }
+
+        if let Some(word) = word {
+            let bindings = &outline.bindings;
+            let entry = &bindings.words[word];
+            if entry.role == Role::Name {
+                let binding = bindings.of(entry)?;
+                if binding.kind != bindings::Kind::Import {
+                    let at = &bindings.words[binding.word];
+                    let symbol = outline
+                        .symbols
+                        .iter()
+                        .find(|s| s.name == name && s.line == at.line && s.column == at.column && s.owner.is_none())?;
+                    return Some((path.to_path_buf(), symbol.clone()));
+                }
+            }
+            return self.module_level(path, outline, line, name);
+        }
+        if !outline.stale {
             return None;
         }
 
@@ -499,6 +536,56 @@ impl<'a> Workspace<'a> {
         if let Some(symbol) = local {
             return Some((path.to_path_buf(), symbol.clone()));
         }
+        self.module_level(path, outline, line, name)
+    }
+
+    fn shadowed(&self, outline: &Outline, line: usize, cursor: &Cursor) -> bool {
+        let bindings = &outline.bindings;
+        cursor
+            .chain
+            .as_ref()
+            .and_then(|(start, _)| bindings.word_at(line, *start))
+            .and_then(|root| bindings.of(&bindings.words[root]))
+            .is_some_and(|binding| binding.kind != bindings::Kind::Import)
+    }
+
+    fn labelled(&self, path: &Path, outline: &Outline, name: &str, callee: usize) -> Option<(PathBuf, Symbol)> {
+        let word = &outline.bindings.words[callee];
+        let text = (self.read)(path)?;
+        let cursor = cursor(text.lines().nth(word.line)?, word.column);
+        let (target, function) = self
+            .resolve_with(path, outline, word.line, &cursor, true)
+            .or_else(|| self.only_method(path, outline, &word.name).filter(|_| cursor.after_dot))?;
+        let module = if target == path { outline.clone() } else { self.outline_of(&target)? };
+        let symbol = module.symbols.into_iter().find(|s| {
+            s.name == name
+                && match function.kind {
+                    Kind::Function | Kind::Method => {
+                        s.kind == Kind::Parameter && s.scope.is_some_and(|(start, _)| start == function.line)
+                    }
+                    Kind::Struct => s.kind == Kind::Field && s.owner.as_ref() == Some(&function.name),
+                    _ => false,
+                }
+        })?;
+        Some((target, symbol))
+    }
+
+    fn only_method(&self, path: &Path, outline: &Outline, name: &str) -> Option<(PathBuf, Symbol)> {
+        let mut places = vec![(path.to_path_buf(), outline.clone())];
+        places.extend(self.imported_outlines(path, outline));
+        let mut found = places.into_iter().flat_map(|(target, module)| {
+            module
+                .symbols
+                .into_iter()
+                .filter(|s| s.name == name && s.owner.is_some())
+                .map(move |s| (target.clone(), s))
+                .collect::<Vec<_>>()
+        });
+        let only = found.next()?;
+        (found.next().is_none() && only.1.kind == Kind::Method).then_some(only)
+    }
+
+    fn module_level(&self, path: &Path, outline: &Outline, line: usize, name: &str) -> Option<(PathBuf, Symbol)> {
         if let Some(symbol) = outline.symbols.iter().find(|s| s.is_top_level() && s.name == name) {
             return Some((path.to_path_buf(), symbol.clone()));
         }
@@ -568,7 +655,7 @@ impl<'a> Workspace<'a> {
             };
             for import in &outline.imports {
                 if let Import::Module { segments, alias, .. } = import
-                    && alias == receiver
+                    && cursor.reaches(alias)
                 {
                     if let Some((_, module)) = self.module(path, segments) {
                         for symbol in module.symbols.iter().filter(|s| s.is_top_level()) {
@@ -598,7 +685,7 @@ impl<'a> Workspace<'a> {
         let mut locals: Vec<&Symbol> = outline
             .symbols
             .iter()
-            .filter(|s| s.owner.is_none() && s.scope.is_some_and(|(start, end)| start <= line && line <= end))
+            .filter(|s| s.owner.is_none() && s.scope.is_some_and(|(start, end)| start <= line && line <= end + 1))
             .collect();
         locals.sort_by_key(|s| std::cmp::Reverse(s.scope.map(|(start, _)| start)));
         for symbol in locals {
@@ -634,7 +721,7 @@ impl<'a> Workspace<'a> {
                 }
             }
         }
-        for builtin in Builtin::ALL {
+        for builtin in Builtin::ALL.iter().filter(|b| !b.name().starts_with('0')) {
             let signature = builtin.signature();
             let mut item = Suggestion::plain(builtin.name(), Kind::Function, builtin_signature(*builtin));
             item.params = (0..signature.min_args).map(|i| shown_type(&signature.param_type(i))).collect();

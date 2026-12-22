@@ -52,10 +52,9 @@ fn print_compile_error(failure: &CompilationFailure) {
         if index > 0 {
             eprintln!();
         }
-        if reported.source.is_empty() {
-            eprintln!("{}", reported.error);
-        } else {
-            eprintln!("{}", reported.error.render_with_source(&reported.source));
+        match failure.source_of(&reported.error) {
+            Some(source) if !source.is_empty() => eprintln!("{}", reported.error.render_with_source(source)),
+            _ => eprintln!("{}", reported.error),
         }
         if !reported.also_on.is_empty() {
             eprintln!("{}", repeated_lines(&reported.also_on));

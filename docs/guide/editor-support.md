@@ -26,7 +26,7 @@ These come from `xe lsp`, so they need XE 0.3.7 or newer:
 - **Parameter hints** while you type a call.
 - **Outline** of the file's functions, structs and enums, and **Go to Symbol in Workspace** (<kbd>Ctrl</kbd>+<kbd>T</kbd>).
 - **Formatting** with `xe fmt` (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>). Set `"editor.formatOnSave": true` to format every time you save.
-- A **▶ Run test** button above the first `test` block, which runs `xe test` on the file.
+- In VS Code, a **▶ Run test** button above the first `test` block, which runs `xe test` on the file.
 
 These work with any XE version:
 
@@ -66,7 +66,7 @@ The extension's source lives in [`editors/vscode`](https://github.com/V8V88V8V88
 
 ## Other editors
 
-Any editor that speaks the Language Server Protocol gets the same errors, warnings, hover, completion, rename and the rest. Tell it to start `xe lsp` for `.xe` files. Highlighting is a separate matter: until your editor has an XE grammar, Python highlighting is a reasonable stand-in, since XE uses the same indentation.
+Any editor that speaks the Language Server Protocol gets the same errors, warnings, hover, completion and rename. Only the **▶ Run test** button needs the VS Code extension. Tell it to start `xe lsp` for `.xe` files. Highlighting is a separate matter: until your editor has an XE grammar, Python highlighting is a reasonable stand-in, since XE uses the same indentation.
 
 ### Neovim
 
