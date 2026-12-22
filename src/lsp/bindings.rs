@@ -48,11 +48,12 @@ pub struct Bindings {
     pub list: Vec<Binding>,
     pub ends: HashMap<usize, usize>,
     pub duplicates: usize,
+    at: HashMap<(usize, usize), usize>,
 }
 
 impl Bindings {
     pub fn word_at(&self, line: usize, column: usize) -> Option<usize> {
-        self.words.iter().position(|w| w.line == line && w.column == column)
+        self.at.get(&(line, column)).copied()
     }
 
     pub fn of(&self, word: &Word) -> Option<&Binding> {
@@ -96,6 +97,7 @@ struct Binder {
     pairs: HashMap<usize, usize>,
     opener: Vec<Option<usize>>,
     scopes: Vec<Scope>,
+    places: HashMap<String, Vec<usize>>,
     module: HashMap<String, usize>,
     bound: HashMap<usize, usize>,
     skipped: HashSet<usize>,
@@ -290,15 +292,19 @@ impl Binder {
         self.list.len() - 1
     }
 
+    fn place(&mut self, scope: usize, name: &str) {
+        let scopes = self.places.entry(name.to_string()).or_default();
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+
     fn scope_at(&self, index: usize, name: &str) -> Option<usize> {
-        self.scopes
+        self.places
+            .get(name)?
             .iter()
-            .enumerate()
-            .filter_map(|(id, scope)| {
-                let known = scope.names.contains_key(name)
-                    || scope.globals.contains(name)
-                    || scope.hidden.contains(name);
-                let range = scope.ranges.iter().find(|r| r.contains(&index)).filter(|_| known)?;
+            .filter_map(|&id| {
+                let range = self.scopes[id].ranges.iter().find(|r| r.contains(&index))?;
                 Some((range.len(), std::cmp::Reverse(id), id))
             })
             .min()
@@ -329,6 +335,7 @@ impl Binder {
                     Some(&binding) => binding,
                     None => {
                         let binding = self.create(index, Kind::Local, place.lines, place.name);
+                        self.place(function, &name);
                         self.scopes[function].names.insert(name, binding);
                         binding
                     }
@@ -370,8 +377,12 @@ impl Binder {
             self.bound.insert(index, binding);
             self.writes.insert(index);
         }
+        let id = self.scopes.len();
+        for name in scope.names.keys() {
+            self.places.entry(name.clone()).or_default().push(id);
+        }
         self.scopes.push(scope);
-        self.scopes.len() - 1
+        id
     }
 
     fn function(&mut self, start: usize, name: &str, params: &[usize], body: Range<usize>) {
@@ -394,8 +405,12 @@ impl Binder {
                     let stop = self.statement_end(index, body.end);
                     for at in index + 1..stop {
                         if let Some(name) = self.name(at).map(str::to_string) {
-                            let names = &mut self.scopes[scope];
-                            if global { names.globals.insert(name) } else { names.nonlocals.insert(name) };
+                            if global {
+                                self.place(scope, &name);
+                                self.scopes[scope].globals.insert(name);
+                            } else {
+                                self.scopes[scope].nonlocals.insert(name);
+                            }
                         }
                     }
                     index = stop;
@@ -561,7 +576,10 @@ impl Binder {
                 self.scoped(&words, vec![body.clone()], Kind::Loop, lines, place.name);
                 if let Some(function) = place.function {
                     let names: Vec<String> = words.iter().filter_map(|&i| self.name(i).map(str::to_string)).collect();
-                    self.scopes[function].hidden.extend(names);
+                    for name in names {
+                        self.place(function, &name);
+                        self.scopes[function].hidden.insert(name);
+                    }
                 }
                 self.block(body, place);
                 stop
@@ -786,6 +804,7 @@ impl Binder {
                 write: self.writes.contains(&index),
             });
         }
+        let at = words.iter().enumerate().map(|(index, word)| ((word.line, word.column), index)).collect();
         for binding in &mut self.list {
             binding.word = positions.get(&binding.word).copied().unwrap_or(0);
         }
@@ -794,6 +813,7 @@ impl Binder {
             list: self.list,
             ends: self.ends,
             duplicates: self.duplicates,
+            at,
         }
     }
 }

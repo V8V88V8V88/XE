@@ -810,3 +810,33 @@ fn open_files_still_work_after_they_are_deleted() {
     assert_eq!(found[1].1, [(range(1, 13, 17), "undefined variable 'oops'".to_string())]);
     finish(dir, client);
 }
+
+#[test]
+fn rename_keeps_calls_written_with_a_dot() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let lib = dir.join("lib.xe");
+    let lib_text = "fun helper(t):\n    return \"mine\"\n";
+    std::fs::write(&main, "").unwrap();
+    std::fs::write(&lib, lib_text).unwrap();
+    let mut client = Client::start();
+    for text in [
+        "fun helper(t):\n    return \"mine\"\nprint(\"a\".upper(), helper(\"a\"))\n",
+        "from lib import helper\nx = 1\nprint(\"a\".upper(), helper(\"a\"))\n",
+    ] {
+        client.open(&main, text);
+        let message = rename(&mut client, &main, text, (2, "helper", "upper")).unwrap_err();
+        assert!(message.contains("'.upper()'"), "{message}");
+    }
+
+    let text = "fun total(xs):\n    return sum(xs)\nxs = [1, 2]\nprint(xs.total(), total(xs))\n";
+    client.open(&main, text);
+    let result = rename(&mut client, &main, text, (0, "total", "added")).unwrap();
+    assert_eq!(applied(&result, "main.xe", text), text.replace("total", "added"));
+
+    let both = format!("struct Bag:\n    items\n    fun total(self):\n        return 0\n{text}print(Bag([]).total())\n");
+    client.open(&main, &both);
+    let message = rename(&mut client, &main, &both, (4, "total", "added")).unwrap_err();
+    assert!(message.contains("can't tell"), "{message}");
+    finish(dir, client);
+}

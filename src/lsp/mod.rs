@@ -732,6 +732,13 @@ impl Server {
                 ));
             }
             let Some(found) = edits.get(file) else { continue };
+            let taken = |word: &bindings::Word| word.name == new_name && word.role == bindings::Role::Member { called: true };
+            if target.1.is_top_level()
+                && matches!(target.1.kind, Kind::Function | Kind::Struct | Kind::Enum)
+                && before.bindings.words.iter().any(taken)
+            {
+                return Err(format!("{name} already calls something else with '.{new_name}()', so XE changed nothing"));
+            }
             let after = symbols::outline(&analysis::renamed(&text, found, new_name));
             if !after.is_some_and(|after| before.bindings.same_shape(&after.bindings)) {
                 return Err(format!("'{new_name}' already means something else in {name}, so XE changed nothing"));
