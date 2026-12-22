@@ -6,6 +6,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 - [x] Language server: errors while you type
 - [x] Language server: hover, go to definition and completion
+- [x] Show every mistake in a program at once
 
 ## Planned
 

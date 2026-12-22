@@ -43,11 +43,39 @@ fn print_usage() {
     eprintln!("  xe --version, -v               Show the version of the compiler");
 }
 
-fn print_compile_error(error: &CompilationFailure) {
-    if error.source.is_empty() {
-        eprintln!("{}", error.error);
-    } else {
-        eprintln!("{}", error.error.render_with_source(&error.source));
+const MAX_SHOWN_ERRORS: usize = 10;
+const MAX_REPEATED_LINES: usize = 5;
+
+fn print_compile_error(failure: &CompilationFailure) {
+    let total = failure.errors.len();
+    for (index, reported) in failure.errors.iter().take(MAX_SHOWN_ERRORS).enumerate() {
+        if index > 0 {
+            eprintln!();
+        }
+        if reported.source.is_empty() {
+            eprintln!("{}", reported.error);
+        } else {
+            eprintln!("{}", reported.error.render_with_source(&reported.source));
+        }
+        if !reported.also_on.is_empty() {
+            eprintln!("{}", repeated_lines(&reported.also_on));
+        }
+    }
+    if total > MAX_SHOWN_ERRORS {
+        eprintln!("\n{total} errors found, showing the first {MAX_SHOWN_ERRORS}");
+    } else if total > 1 {
+        eprintln!("\n{total} errors found");
+    }
+}
+
+fn repeated_lines(lines: &[usize]) -> String {
+    if let [line] = lines {
+        return format!("Also on line {line}");
+    }
+    let shown = lines.iter().take(MAX_REPEATED_LINES).map(usize::to_string).collect::<Vec<_>>();
+    match lines.len() - shown.len() {
+        0 => format!("Also on lines {} and {}", shown[..shown.len() - 1].join(", "), shown[shown.len() - 1]),
+        more => format!("Also on lines {} and {more} more", shown.join(", ")),
     }
 }
 

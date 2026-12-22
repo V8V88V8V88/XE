@@ -9,8 +9,13 @@ use crate::lexer::Lexer;
 use crate::parser::Parser;
 
 pub struct CompilationFailure {
+    pub errors: Vec<ReportedError>,
+}
+
+pub struct ReportedError {
     pub error: XeError,
     pub source: String,
+    pub also_on: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -71,8 +76,11 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
         .link_program(entry_id, mode)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
 
-    let typed_program = crate::semantic::analyze_program(&linked_program)
-        .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
+    let typed_program = crate::semantic::analyze_program(&linked_program).map_err(|error| {
+        let check = std::panic::AssertUnwindSafe(|| crate::semantic::check_program(&linked_program).1);
+        let others = std::panic::catch_unwind(check).unwrap_or_default();
+        Box::new(compiler.failure_for_errors(error, others))
+    })?;
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
     Ok(CompiledProgram {
@@ -1479,21 +1487,79 @@ impl ModuleCompiler {
     }
 
     fn failure_for_error(&self, error: XeError) -> CompilationFailure {
-        let source = error
-            .span
-            .as_ref()
-            .and_then(|span| span.source_name.as_ref())
-            .and_then(|source_name| self.sources.get(&**source_name))
-            .cloned()
-            .unwrap_or_default();
+        self.failure_for_errors(error, Vec::new())
+    }
 
-        CompilationFailure { error, source }
+    fn failure_for_errors(&self, first: XeError, others: Vec<XeError>) -> CompilationFailure {
+        let mut found = vec![first];
+        found.extend(others);
+        let mut files: Vec<Option<std::sync::Arc<str>>> = Vec::new();
+        for error in &found {
+            let file = error.span.as_ref().and_then(|span| span.source_name.clone());
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        found.sort_by_key(|error| {
+            let file = error.span.as_ref().and_then(|span| span.source_name.clone());
+            let place = error.span.as_ref().map_or((0, 0), |span| (span.line, span.column));
+            (files.iter().position(|seen| *seen == file), place)
+        });
+
+        let mut errors: Vec<ReportedError> = Vec::new();
+        for error in &found {
+            if found.iter().any(|cause| follows_from(cause, error)) {
+                continue;
+            }
+            if let Some(seen) = errors.iter_mut().find(|seen| repeats(&seen.error, error)) {
+                let line = error.span.as_ref().map_or(0, |span| span.line);
+                let first_line = seen.error.span.as_ref().map_or(0, |span| span.line);
+                if line != first_line && !seen.also_on.contains(&line) {
+                    seen.also_on.push(line);
+                }
+                continue;
+            }
+            let source = error
+                .span
+                .as_ref()
+                .and_then(|span| span.source_name.as_ref())
+                .and_then(|source_name| self.sources.get(&**source_name))
+                .cloned()
+                .unwrap_or_default();
+            errors.push(ReportedError { error: error.clone(), source, also_on: Vec::new() });
+        }
+        CompilationFailure { errors }
     }
 
     fn allocate_module_id(&mut self) -> usize {
         let module_id = self.next_module_id;
         self.next_module_id += 1;
         module_id
+    }
+}
+
+fn repeats(seen: &XeError, error: &XeError) -> bool {
+    let (Some(a), Some(b)) = (&seen.span, &error.span) else {
+        return seen.message == error.message;
+    };
+    let same_cause = matches!(
+        error.kind,
+        XeErrorKind::UndefinedVariable(_)
+            | XeErrorKind::UndefinedFunction(_)
+            | XeErrorKind::NotCallable(_)
+            | XeErrorKind::MaybeUnassigned(_)
+    );
+    seen.message == error.message
+        && a.source_name == b.source_name
+        && (same_cause || (a.line == b.line && a.column == b.column))
+}
+
+fn follows_from(seen: &XeError, error: &XeError) -> bool {
+    match (&seen.kind, &error.kind) {
+        (XeErrorKind::UndefinedVariable(a), XeErrorKind::MaybeUnassigned(b)) => {
+            crate::error::demangle(a) == crate::error::demangle(b)
+        }
+        _ => false,
     }
 }
 

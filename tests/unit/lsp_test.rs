@@ -388,7 +388,7 @@ fn reports_several_errors_without_follow_on_errors_and_warns_about_unused_names(
 }
 
 #[test]
-fn the_command_line_still_stops_at_the_first_error() {
+fn the_command_line_reports_the_same_errors() {
     let dir = scratch_dir();
     let main = dir.join("main.xe");
     std::fs::write(&main, "x = helpr(1)\ny = totl + 2\n").unwrap();
@@ -396,7 +396,7 @@ fn the_command_line_still_stops_at_the_first_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(stderr.contains("helpr"), "{stderr}");
-    assert!(!stderr.contains("totl"), "{stderr}");
+    assert!(stderr.contains("totl"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
