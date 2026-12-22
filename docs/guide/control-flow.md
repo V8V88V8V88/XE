@@ -133,12 +133,13 @@ label = "adult" if age >= 18 else "minor"
 
 ## Comprehensions
 
-A comprehension builds a list or map from a loop in one expression:
+A comprehension builds a list, map or set from a loop in one expression:
 
 ```xe
 squares = [n * n for n in range(5)]            # [0, 1, 4, 9, 16]
 evens = [n for n in range(10) if n % 2 == 0]
 lengths = {word: length(word) for word in ["hi", "there"]}
+sizes = {length(word) for word in ["hi", "yo", "there"]}   # {2, 5}
 total = sum(n for n in range(101))             # 5050
 ```
 

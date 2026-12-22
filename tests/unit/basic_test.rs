@@ -5055,3 +5055,23 @@ fn test_errors_in_imported_files_show_their_own_source() {
     assert!(err.contains("main.xe at line 3, column 7: undefined variable 'nope'\nprint(nope)\n"), "{err}");
     assert!(err.ends_with("2 errors found\n"), "{err}");
 }
+
+#[test]
+fn test_set_literals_and_comprehensions() {
+    let source = "limit = 3\nfun square(n):\n    return n * n\nfun odd(items):\n    return {square(n) for n in items if n % 2 == 1}\nstruct P:\n    x\n    seen = {0}\nxs = {n * n for n in [3, -3, 1, 2]}\nprint(xs, length(xs), 9 in xs, type(xs))\nprint({1, 2, 2, 3,}, {\"a\"}, {square(2), 4}, {}, type({}))\nprint(odd([1, 2, 3, 3]), {[i, j] for i in range(2) for j in range(i + 1)})\nprint({c for c in \"hello\" if c != \"l\"} == {\"o\", \"h\", \"e\"}, {1, 2} == set([2, 1]))\nprint({k: {v, 1} for k, v in items({\"a\": 2})}, [{n} for n in range(2)])\nprint(union({1}, {2, 3}), sorted({3, 1, 2}), sum({n for n in [1, 1, 2]}))\na = P(1)\nb = P(2)\nadd(a.seen, 5)\nprint(a, b)\nfs = [lambda: {n, limit} for n in range(2)]\nprint([f() for f in fs])\nprint({\n    \"x\",\n    \"y\",\n})\nfor item in {1, 2}:\n    print(item)\nprint(f\"{length({1, 2})}\")\nprint(\"yes\" if {n for n in [1] if n > 1} else \"empty\")\ntry:\n    print({{\"a\": 1} for i in range(2)})\ncatch err:\n    print(err)\ntry:\n    print({1, {\"a\": 1}})\ncatch err:\n    print(err)\n";
+    assert_eq!(run_xe(source).unwrap(), "{9, 1, 4} 3 true set\n{1, 2, 3} {\"a\"} {4} {} map\n{1, 9} {[0, 0], [1, 0], [1, 1]}\ntrue true\n{\"a\": {2, 1}} [{0}, {1}]\n{1, 2, 3} [1, 2, 3] 3\nP { x: 1, seen: {0, 5} } P { x: 2, seen: {0} }\n[{0, 3}, {1, 3}]\n{\"x\", \"y\"}\n1\n2\n2\nempty\na map cannot be used as a map key or set item; use a number, text, boolean or list\na map cannot be used as a map key or set item; use a number, text, boolean or list\n");
+    assert_eq!(run_xe("set = 5\nprint({set, 6}, {set for i in range(3)})\n").unwrap(), "{5, 6} {5}\n");
+}
+
+#[test]
+fn test_set_literal_mistakes() {
+    for (source, message) in [
+        ("x = {1, \"a\": 2}\n", "line 1, column 12: expected '}'"),
+        ("x = {\"a\": 1, \"b\"}\n", "line 1, column 17: expected ':'"),
+        ("x = {1 2}\n", "line 1, column 8: expected ':'"),
+        ("x = {n for n in [1]}\nprint(n)\n", "line 2, column 7: undefined variable 'n'"),
+    ] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(message), "{source}{err}");
+    }
+}

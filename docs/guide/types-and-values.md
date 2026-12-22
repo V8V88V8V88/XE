@@ -304,6 +304,9 @@ print(grid[[2, 3]], has_key(grid, [0, 0]))   # # false
 A set holds each item once and keeps insertion order. Items follow the same rules as map keys.
 
 ```xe
+primes = {2, 3, 5, 3}      # {2, 3, 5}
+last_digits = {n * n % 10 for n in range(10)}   # {0, 1, 4, 9, 6, 5}
+
 seen = set()
 print(add(seen, [0, 0]))   # true: it was new
 print(add(seen, [0, 0]))   # false: it was already there
@@ -314,7 +317,7 @@ remove(letters, "h")
 print(union(letters, ["x"]), intersection(letters, "low"), difference(letters, "l"))
 ```
 
-`set()` also takes a list, a map (its keys) or another set. Loop over a set with `for item in seen`.
+An empty set is `set()`, because `{}` is an empty map. `set()` also takes a list, a map (its keys) or another set. Loop over a set with `for item in seen`.
 
 ## Structs
 

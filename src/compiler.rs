@@ -1295,6 +1295,9 @@ impl ModuleCompiler {
             ExpressionKind::List(elements) => {
                 ExpressionKind::List(self.rewrite_expressions(elements, resolver, scopes, ctx)?)
             }
+            ExpressionKind::Set(elements) => {
+                ExpressionKind::Set(self.rewrite_expressions(elements, resolver, scopes, ctx)?)
+            }
             ExpressionKind::Map(entries) => ExpressionKind::Map(
                 entries
                     .iter()
@@ -1438,6 +1441,7 @@ impl ModuleCompiler {
                 };
                 let kind = match kind {
                     ComprehensionKind::List(element) => ComprehensionKind::List(inner(element)?),
+                    ComprehensionKind::Set(element) => ComprehensionKind::Set(inner(element)?),
                     ComprehensionKind::Map(key, value) => {
                         ComprehensionKind::Map(inner(key)?, inner(value)?)
                     }

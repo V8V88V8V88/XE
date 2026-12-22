@@ -197,6 +197,7 @@ squares = [x * x for x in range(5)]
 evens = [x for x in numbers if x % 2 == 0]
 pairs = [(i, j) for i in range(3) for j in range(i)]
 lookup = {name: length(name) for name in names}
+initials = {name[0] for name in names}
 total = sum(x * x for x in range(10))
 ```
 
@@ -565,7 +566,7 @@ functions are listed in the [Standard Library](/reference/standard-library).
 | `keys(map)`, `values(map)`, `has_key(map, key)` | Map access |
 | `get(map, key)`, `get(map, key, default)` | The value for `key`, or `default` (`none` if not given) when it is missing |
 | `setdefault(map, key, default)` | The value for `key`; when it is missing, `default` is stored first and returned |
-| `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set |
+| `set()`, `set(items)` | A new set, empty or with the items of a list, text, map (its keys) or set. `{1, 2}` also makes a set; `{}` is an empty map |
 | `add(set, item)` | Add an item; `true` when it was not already there |
 | `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | A new set from two sets, lists or texts |
 | `items(map)` | `[key, value]` pairs of a map or struct |

@@ -1234,6 +1234,14 @@ impl CodeGenerator {
                     .join(", ");
                 format!("xe_list(vec![{items}])")
             }
+            TypedExpressionKind::Set(elements) => {
+                let items = elements
+                    .iter()
+                    .map(|e| self.expr_as(e, &XeType::Unknown))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("xe_new_set(vec![{items}].iter().map(XeKey::from_value))")
+            }
             TypedExpressionKind::Map(entries) => {
                 let entries = entries
                     .iter()
@@ -1484,7 +1492,11 @@ impl CodeGenerator {
         let base = self.scopes.len();
         self.temp_counter += 1;
         let out = format!("__xe_out{}", self.temp_counter);
-        let mut code = format!("{{ let mut {out} = Vec::new(); ");
+        let empty = match kind {
+            TypedComprehensionKind::Set(_) => "XeMap::<()>::default()",
+            _ => "Vec::new()",
+        };
+        let mut code = format!("{{ let mut {out} = {empty}; ");
         let mut open = 0;
         for clause in clauses {
             match clause {
@@ -1510,6 +1522,11 @@ impl CodeGenerator {
                 let element = self.expr_as(element, &XeType::Unknown);
                 code.push_str(&format!("let __xe_e = {element}; {out}.push(__xe_e); "));
                 format!("xe_list({out})")
+            }
+            TypedComprehensionKind::Set(element) => {
+                let element = self.expr_as(element, &XeType::Unknown);
+                code.push_str(&format!("let __xe_e = {element}; {out}.insert(XeKey::from_value(&__xe_e), ()); "));
+                format!("XeValue::Set(Rc::new(RefCell::new({out})))")
             }
             TypedComprehensionKind::Map(key, value) => {
                 let key = self.expr_as(key, &XeType::Unknown);
@@ -2056,7 +2073,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         } => has_user_calls(condition) || has_user_calls(then_value) || has_user_calls(else_value),
         K::Comprehension { kind, clauses } => {
             let in_kind = match kind {
-                TypedComprehensionKind::List(element) => has_user_calls(element),
+                TypedComprehensionKind::List(element) | TypedComprehensionKind::Set(element) => has_user_calls(element),
                 TypedComprehensionKind::Map(key, value) => has_user_calls(key) || has_user_calls(value),
             };
             in_kind
@@ -2074,7 +2091,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         | K::BuiltinRef(_)
         | K::Lambda { .. }
         | K::Closure { .. } => false,
-        K::List(items) => items.iter().any(has_user_calls),
+        K::List(items) | K::Set(items) => items.iter().any(has_user_calls),
         K::Map(entries) => entries
             .iter()
             .any(|(key, value)| has_user_calls(key) || has_user_calls(value)),
@@ -2365,7 +2382,7 @@ impl AssignmentFlow {
                     }
                 }
                 match kind {
-                    TypedComprehensionKind::List(value) => self.expression(value),
+                    TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => self.expression(value),
                     TypedComprehensionKind::Map(key, value) => {
                         self.expression(key);
                         self.expression(value);
@@ -2509,7 +2526,7 @@ fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>
                 }
             }
             match kind {
-                TypedComprehensionKind::List(value) => names_in_expression(value, names),
+                TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => names_in_expression(value, names),
                 TypedComprehensionKind::Map(key, value) => {
                     names_in_expression(key, names);
                     names_in_expression(value, names);
@@ -2532,7 +2549,7 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
         | K::BuiltinRef(_)
         | K::DefaultArg { .. }
         | K::UnpackItem(_) => {}
-        K::List(items) => items.iter().for_each(&mut *visit),
+        K::List(items) | K::Set(items) => items.iter().for_each(&mut *visit),
         K::Map(entries) => {
             for (key, value) in entries {
                 visit(key);
@@ -2598,7 +2615,7 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
                 }
             }
             match kind {
-                TypedComprehensionKind::List(value) => visit(value),
+                TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => visit(value),
                 TypedComprehensionKind::Map(key, value) => {
                     visit(key);
                     visit(value);

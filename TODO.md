@@ -8,6 +8,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Language server: hover, go to definition and completion
 - [x] Show every mistake in a program at once
 - [x] Faster struct fields
+- [x] Set literals and set comprehensions: `{1, 2}`, `{n * n for n in numbers}`
 
 ## Planned
 

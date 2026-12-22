@@ -1477,7 +1477,7 @@ impl Parser {
                 let expr = if self.check(&TokenKind::For) {
                     self.comprehension(ComprehensionKind::List(Box::new(first)), span)?
                 } else {
-                    let elements = self.parse_list_elements(first)?;
+                    let elements = self.parse_elements(first, &TokenKind::RightBracket)?;
                     Expression {
                         kind: ExpressionKind::List(elements),
                         span,
@@ -1495,6 +1495,19 @@ impl Parser {
                     });
                 }
                 let key = self.parse_expression()?;
+                if self.check(&TokenKind::For) {
+                    let set = self.comprehension(ComprehensionKind::Set(Box::new(key)), span)?;
+                    self.expect(&TokenKind::RightBrace)?;
+                    return Ok(set);
+                }
+                if self.check(&TokenKind::Comma) || self.check(&TokenKind::RightBrace) {
+                    let elements = self.parse_elements(key, &TokenKind::RightBrace)?;
+                    self.expect(&TokenKind::RightBrace)?;
+                    return Ok(Expression {
+                        kind: ExpressionKind::Set(elements),
+                        span,
+                    });
+                }
                 self.expect(&TokenKind::Colon)?;
                 let value = self.parse_expression()?;
                 let expr = if self.check(&TokenKind::For) {
@@ -1562,10 +1575,10 @@ impl Parser {
         Ok(args)
     }
 
-    fn parse_list_elements(&mut self, first: Expression) -> XeResult<Vec<Expression>> {
+    fn parse_elements(&mut self, first: Expression, end: &TokenKind) -> XeResult<Vec<Expression>> {
         let mut elements = vec![first];
         while self.match_token(&TokenKind::Comma) {
-            if self.check(&TokenKind::RightBracket) {
+            if self.check(end) {
                 break;
             }
             elements.push(self.parse_expression()?);

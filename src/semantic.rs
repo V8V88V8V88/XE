@@ -1942,7 +1942,7 @@ impl SemanticAnalyzer {
                 }
             }
 
-            ExpressionKind::List(elements) => {
+            ExpressionKind::List(elements) | ExpressionKind::Set(elements) => {
                 let elements = elements
                     .iter()
                     .map(|e| {
@@ -1950,7 +1950,10 @@ impl SemanticAnalyzer {
                         Ok(self.coerce_to_dynamic(typed))
                     })
                     .collect::<XeResult<Vec<_>>>()?;
-                (TypedExpressionKind::List(elements), XeType::List)
+                match &expr.kind {
+                    ExpressionKind::Set(_) => (TypedExpressionKind::Set(elements), XeType::Unknown),
+                    _ => (TypedExpressionKind::List(elements), XeType::List),
+                }
             }
 
             ExpressionKind::Map(entries) => {
@@ -2297,6 +2300,13 @@ impl SemanticAnalyzer {
                 (
                     TypedComprehensionKind::List(Box::new(self.coerce_to_dynamic(element))),
                     XeType::List,
+                )
+            }
+            ComprehensionKind::Set(element) => {
+                let element = self.analyze_expression(element)?;
+                (
+                    TypedComprehensionKind::Set(Box::new(self.coerce_to_dynamic(element))),
+                    XeType::Unknown,
                 )
             }
             ComprehensionKind::Map(key, value) => {
