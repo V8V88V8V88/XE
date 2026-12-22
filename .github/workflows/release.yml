@@ -46,11 +46,6 @@ jobs:
             asset_name: xe-x86_64-pc-windows-gnu.zip
             binary_name: xe.exe
             archive_kind: zip
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset_name: xe-x86_64-pc-windows-msvc.zip
-            binary_name: xe.exe
-            archive_kind: zip
           - runner: ubuntu-latest
             target: x86_64-unknown-freebsd
             asset_name: xe-x86_64-unknown-freebsd.tar.gz
@@ -110,9 +105,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" "dist/xe.exe"
           Compress-Archive -Path "dist/xe.exe" -DestinationPath "dist/${{ matrix.asset_name }}" -Force
-          if ("${{ matrix.target }}" -ne "x86_64-pc-windows-gnu") {
-            Remove-Item "dist/xe.exe"
-          }
 
       - name: Upload packaged asset
         uses: actions/upload-artifact@v6
