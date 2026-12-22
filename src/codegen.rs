@@ -34,6 +34,8 @@ pub struct CodeGenerator {
     std_modules: Vec<StdModule>,
     temp_counter: usize,
     unpack_stack: Vec<String>,
+    struct_fields: HashMap<String, Vec<String>>,
+    field_positions: HashMap<String, usize>,
 }
 
 impl CodeGenerator {
@@ -57,6 +59,8 @@ impl CodeGenerator {
             std_modules: Vec::new(),
             temp_counter: 0,
             unpack_stack: Vec::new(),
+            struct_fields: HashMap::new(),
+            field_positions: HashMap::new(),
         }
     }
 
@@ -93,6 +97,10 @@ impl CodeGenerator {
                     self.function_returns.insert(name.clone(), return_type.clone());
                 }
                 TypedStatementKind::StructDef { name, fields, .. } => {
+                    for (position, field) in fields.iter().enumerate() {
+                        self.field_positions.entry(field.clone()).or_insert(position);
+                    }
+                    self.struct_fields.insert(name.clone(), fields.clone());
                     self.function_params
                         .insert(name.clone(), vec![XeType::Unknown; fields.len()]);
                     self.function_returns
@@ -100,6 +108,9 @@ impl CodeGenerator {
                 }
                 TypedStatementKind::EnumDef { name, variants, .. } => {
                     for (variant, fields) in variants {
+                        for (position, field) in fields.iter().flatten().enumerate() {
+                            self.field_positions.entry(field.clone()).or_insert(position);
+                        }
                         let symbol = variant_symbol(name, variant);
                         let count = fields.as_ref().map_or(0, Vec::len);
                         self.function_params.insert(symbol.clone(), vec![XeType::Unknown; count]);
@@ -699,18 +710,23 @@ impl CodeGenerator {
                 op,
             } => {
                 let value = self.expr_as(value, &XeType::Unknown);
-                let object = self.expr_as(object, &XeType::Unknown);
+                let position = self.field_position(object, field);
                 let update = match op {
                     Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, xe_get_field(&__xe_o, {:?}), __xe_v); ",
+                        "let __xe_v = xe_binary({:?}, {}, __xe_v); ",
                         op.symbol(),
-                        field
+                        field_read("__xe_o", field, position)
                     ),
                     None => String::new(),
                 };
-                self.line(&format!(
-                    "{{ let __xe_v = {value}; let __xe_o = {object}; {update}xe_set_field(&__xe_o, {field:?}, __xe_v); }}"
-                ));
+                let write = match position {
+                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v)"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v)"),
+                };
+                let store = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                    format!("{{ let __xe_o = &{}; {update}{write} }}", r[0])
+                });
+                self.line(&format!("{{ let __xe_v = {value}; {store}; }}"));
             }
             TypedStatementKind::Try {
                 body,
@@ -903,6 +919,16 @@ impl CodeGenerator {
 
     /// Module-level variables are borrowed only while no later operand can run user code
     /// that might reassign them.
+    fn field_position(&self, object: &TypedExpression, field: &str) -> Option<usize> {
+        let known = match &object.ty {
+            XeType::Struct(name) => self.struct_fields.get(name),
+            _ => None,
+        };
+        known
+            .and_then(|fields| fields.iter().position(|name| name == field))
+            .or_else(|| self.field_positions.get(field).copied())
+    }
+
     fn with_operands(
         &mut self,
         operands: &[(&TypedExpression, XeType, Pass)],
@@ -1411,12 +1437,11 @@ impl CodeGenerator {
                 convert(&code, &XeType::Unknown, &expr.ty)
             }
             TypedExpressionKind::FieldAccess { object, field } => {
-                let object = self.expr_as(object, &XeType::Unknown);
-                convert(
-                    &format!("xe_get_field(&{object}, {field:?})"),
-                    &XeType::Unknown,
-                    &expr.ty,
-                )
+                let position = self.field_position(object, field);
+                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                    field_read(&format!("&{}", r[0]), field, position)
+                });
+                convert(&code, &XeType::Unknown, &expr.ty)
             }
             TypedExpressionKind::Truthy(inner) if inner.ty == XeType::Text => self.with_operands(
                 &[(inner, XeType::Text, Pass::Ref)],
@@ -1990,6 +2015,13 @@ impl CodeGenerator {
 struct Local {
     ty: XeType,
     cell: bool,
+}
+
+fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
+    match position {
+        Some(position) => format!("xe_get_field_at({object}, {field:?}, {position})"),
+        None => format!("xe_get_field({object}, {field:?})"),
+    }
 }
 
 #[derive(Clone, Copy)]

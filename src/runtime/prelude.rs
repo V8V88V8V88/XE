@@ -1121,9 +1121,9 @@ impl<V> XeMap<V> {
 
 #[derive(Clone)]
 struct XeStruct {
-    name: String,
+    name: &'static str,
     id: &'static str,
-    fields: Vec<(String, XeValue)>,
+    fields: Vec<(&'static str, XeValue)>,
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
 }
@@ -1134,13 +1134,13 @@ fn xe_no_methods(_: &str) -> Option<XeValue> {
 
 impl XeStruct {
     fn get(&self, field: &str) -> Option<&XeValue> {
-        self.fields.iter().find(|(name, _)| name == field).map(|(_, v)| v)
+        self.fields.iter().find(|(name, _)| *name == field).map(|(_, v)| v)
     }
 
     fn get_mut(&mut self, field: &str) -> Option<&mut XeValue> {
         self.fields
             .iter_mut()
-            .find(|(name, _)| name == field)
+            .find(|(name, _)| *name == field)
             .map(|(_, v)| v)
     }
 }
@@ -1296,19 +1296,15 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
 }
 
 fn xe_make_struct(
-    name: &str,
+    name: &'static str,
     id: &'static str,
-    field_names: &[&str],
+    field_names: &[&'static str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
 ) -> XeValue {
-    let fields = field_names
-        .iter()
-        .zip(values)
-        .map(|(name, value)| (name.to_string(), value))
-        .collect();
+    let fields = field_names.iter().copied().zip(values).collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name: name.to_string(),
+        name,
         id,
         fields,
         methods,
@@ -1317,19 +1313,15 @@ fn xe_make_struct(
 }
 
 fn xe_make_enum(
-    name: &str,
+    name: &'static str,
     id: &'static str,
-    field_names: &[&str],
+    field_names: &[&'static str],
     values: Vec<XeValue>,
     methods: fn(&str) -> Option<XeValue>,
 ) -> XeValue {
-    let fields = field_names
-        .iter()
-        .zip(values)
-        .map(|(name, value)| (name.to_string(), value))
-        .collect();
+    let fields = field_names.iter().copied().zip(values).collect();
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name: name.to_string(),
+        name,
         id,
         fields,
         methods,
@@ -2292,6 +2284,32 @@ fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
     }
 }
 
+#[inline]
+fn xe_get_field_at(object: &XeValue, field: &'static str, position: usize) -> XeValue {
+    if let XeValue::Struct(object) = object
+        && let Some((name, value)) = object.borrow().fields.get(position)
+        && (std::ptr::eq(*name, field) || *name == field)
+    {
+        return value.clone();
+    }
+    xe_get_field(object, field)
+}
+
+#[inline]
+fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value: XeValue) {
+    if let XeValue::Struct(object) = object {
+        let mut object = object.borrow_mut();
+        if !object.is_enum
+            && let Some((name, slot)) = object.fields.get_mut(position)
+            && (std::ptr::eq(*name, field) || *name == field)
+        {
+            *slot = value;
+            return;
+        }
+    }
+    xe_set_field(object, field, value)
+}
+
 fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
     match object {
         XeValue::Struct(object) => {
@@ -2327,7 +2345,7 @@ fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
         }
         XeValue::Struct(object) => {
             let mut object = object.borrow_mut();
-            let name = object.name.clone();
+            let name = object.name;
             match object.get_mut(field) {
                 Some(slot) => *slot = value,
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
@@ -2471,7 +2489,7 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
             .borrow()
             .fields
             .iter()
-            .map(|(name, _)| XeValue::from(name.clone()))
+            .map(|(name, _)| XeValue::from(*name))
             .collect(),
         other => xe_raise("TypeError", &format!("cannot loop over a {} value", other.type_name())),
     }
@@ -3334,7 +3352,7 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
                 .borrow()
                 .fields
                 .iter()
-                .map(|(name, v)| pair(XeValue::from(name.clone()), v.clone()))
+                .map(|(name, v)| pair(XeValue::from(*name), v.clone()))
                 .collect(),
         ),
         other => xe_raise("TypeError", &format!("items() expected a map or struct, got {}", other.type_name())),

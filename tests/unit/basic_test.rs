@@ -4973,6 +4973,12 @@ fn test_numeric_indexes_keep_their_behaviour() {
 }
 
 #[test]
+fn test_field_access_with_fields_at_different_positions() {
+    let source = "struct A:\n    x\n    y = 5\nstruct B:\n    y\n    x\n    link = none\n    fun bump(self, n):\n        self.y += n\n        return self.y\nenum Shape:\n    Circle(r)\n    Rect(w, x)\n\nshared = B(1, 2)\nfun touch():\n    shared.x += 10\n    shared.link = shared.x\n    return shared.x\nfun pair():\n    return [A(1), B(3, 4)]\nfun boxed():\n    p = A(1)\n    f = lambda: p.x\n    p.x = 9\n    return f()\nfun boom():\n    shared.x = error(\"raised\")\nfun dyn(v):\n    return [v][0]\nfor item in pair():\n    item.x = item.x * 100\n    item.y += 1\n    print(item, item.x, item.y)\nprint(touch(), touch(), shared, shared.bump(4))\nprint(boxed(), Shape.Rect(2, 7).x, Shape.Circle(1).r)\nm = {\"x\": 3}\nm.x += 4\nm.zed = 1\nprint(m, m.x)\npair()[1].x = 5\ntry:\n    boom()\ncatch err:\n    print(err)\nshared.x = 77\ns = shared\ns.link = s\nprint(s, items(A(1, 2)), to_json(A(1, 2)))\nfor bad in [lambda: dyn(Shape.Rect(1, 2)).q, lambda: dyn(A(1)).nope, lambda: dyn(m).nope, lambda: dyn([1]).x]:\n    try:\n        print(bad())\n    catch err:\n        print(err)\nc = dyn(Shape.Circle(1))\ntry:\n    c.r = 4\ncatch err:\n    print(err)\nfor k in A(1, 2):\n    print(k)\nprint(A(1, 2) == A(1, 2), A(1, 2) == B(2, 1))\nq = dyn(A(1))\nfor bad in [lambda: put(q), lambda: put([1]), lambda: put(none)]:\n    try:\n        bad()\n    catch err:\n        print(err)\nfun put(t):\n    t.zzz = 1\n";
+    assert_eq!(run_xe(source).unwrap(), "A { x: 100, y: 6 } 100 6\nB { y: 4, x: 400, link: none } 400 4\n12 22 B { y: 5, x: 22, link: 22 } 5\n9 7 1\n{\"x\": 7, \"zed\": 1} 7\nraised\nB { y: 5, x: 77, link: ... } [[\"x\", 1], [\"y\", 2]] {\"x\":1,\"y\":2}\nShape.Rect has no field 'q'\nstruct 'A' has no field 'nope'\nmap has no key \"nope\"\ncannot access field 'x' on a list value\ncannot set field 'r' of Shape.Circle: enum values cannot be changed\nx\ny\ntrue false\nstruct 'A' has no field 'zzz'\ncannot set field 'zzz' on a list value\ncannot set field 'zzz' on a none value\n");
+}
+
+#[test]
 fn test_every_error_is_reported_at_once() {
     let err = run_xe("fun f(a):\n    return a + missing\n\nprint(f(1, 2))\nprint(\"a\" - 1)\n").unwrap_err();
     assert_eq!(err.matches("Error in ").count(), 3, "{err}");
