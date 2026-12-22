@@ -45,8 +45,18 @@ fib 20 = 6765</span>
           <span class="xe-install-kicker">Install</span>
           <span class="xe-install-headline">Get the latest release in one command</span>
         </h2>
+        <div class="xe-install-systems" role="group" aria-label="Operating system">
+          <button
+            v-for="(item, key) in installs"
+            :key="key"
+            type="button"
+            class="xe-install-system"
+            :aria-pressed="system === key"
+            @click="chooseSystem(key)"
+          >{{ item.label }}</button>
+        </div>
         <div class="xe-command-box" role="group" aria-label="Install command">
-          <code id="xe-install-command"><span class="xe-prompt" aria-hidden="true">$ </span>curl -fsSL https://xe-lang.vercel.app/install.sh | bash</code>
+          <code id="xe-install-command"><span class="xe-prompt" aria-hidden="true">{{ installs[system].prompt + ' ' }}</span>{{ installs[system].command }}</code>
           <button
             type="button"
             class="xe-copy-trigger"
@@ -57,9 +67,12 @@ fib 20 = 6765</span>
             <svg v-else xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--vp-c-brand-1)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
           </button>
         </div>
-        <p class="xe-install-note">
-          Works on Linux, macOS, and FreeBSD. On Windows, grab the zip from
-          <a href="https://github.com/V8V88V8V88/XE/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> or use <code>cargo install</code>.
+        <p v-if="system === 'windows'" class="xe-install-note">
+          Paste it into PowerShell, then run <code>xe setup</code>. Or download <code>xe.exe</code> from
+          <a href="https://github.com/V8V88V8V88/XE/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and double-click it.
+        </p>
+        <p v-else class="xe-install-note">
+          Works on Linux, macOS, and FreeBSD. Then run <code>xe setup</code>.
         </p>
       </div>
     </section>
@@ -79,7 +92,26 @@ fib 20 = 6765</span>
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 
+const installs = {
+  unix: {
+    label: 'Linux, macOS, FreeBSD',
+    prompt: '$',
+    command: 'curl -fsSL https://xe-lang.vercel.app/install.sh | bash'
+  },
+  windows: {
+    label: 'Windows',
+    prompt: '>',
+    command: 'irm https://xe-lang.vercel.app/install.ps1 | iex'
+  }
+}
+
+const system = ref('unix')
 const copied = ref(false)
+
+const chooseSystem = (key) => {
+  system.value = key
+  copied.value = false
+}
 const showScrollDown = ref(true)
 
 let installInView = false
@@ -91,6 +123,9 @@ const handleScroll = () => {
 }
 
 onMounted(() => {
+  if (/Windows/.test(navigator.userAgent)) {
+    system.value = 'windows'
+  }
   window.addEventListener('scroll', handleScroll, { passive: true })
   const install = document.getElementById('install')
   if (install && 'IntersectionObserver' in window) {
@@ -115,7 +150,7 @@ const scrollToInstall = () => {
 }
 
 const copyCommand = async () => {
-  const command = 'curl -fsSL https://xe-lang.vercel.app/install.sh | bash'
+  const command = installs[system.value].command
   try {
     await navigator.clipboard.writeText(command)
     copied.value = true

@@ -29,7 +29,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 xe run hello.xe
 ```
 
-See the [documentation](https://xe-lang.vercel.app/guide/getting-started) to learn the language.
+See the [documentation](https://xe-lang.vercel.app/guide/getting-started.html) to learn the language.
 
 ## Issues
 

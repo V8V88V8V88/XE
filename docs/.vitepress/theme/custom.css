@@ -444,6 +444,36 @@ body {
   color: inherit;
 }
 
+.xe-install-systems {
+  display: flex;
+  gap: 20px;
+}
+
+.xe-install-system {
+  min-height: 32px;
+  padding: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--vp-c-text-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.xe-install-system:hover {
+  color: var(--vp-c-text-1);
+}
+
+.xe-install-system[aria-pressed="true"] {
+  color: var(--vp-c-text-1);
+  border-bottom-color: var(--vp-c-brand-1);
+}
+
+.xe-install-system:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
+
 .xe-command-box {
   display: flex;
   align-items: center;
