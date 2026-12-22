@@ -81,7 +81,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > curl -fsSL https://xe-lang.vercel.app/install.sh | XE_INSTALL_DIR="$HOME/bin" bash
 >
 > # Install a specific release version
-> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.6" bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.7" bash
 > ```
 
 The script checks the download against the release's `sha256sums.txt`. If
@@ -112,7 +112,7 @@ XE needs Rust to build programs, and this installs it if you don't have it. You 
 > **Custom directory or specific version:**
 > ```powershell
 > $env:XE_INSTALL_DIR = "D:\Tools\XE"
-> $env:XE_VERSION = "v0.3.6"
+> $env:XE_VERSION = "v0.3.7"
 > irm https://xe-lang.vercel.app/install.ps1 | iex
 > ```
 
@@ -157,7 +157,7 @@ xe --version
 ```
 Expected output:
 ```text
-xe version 0.3.6
+xe version 0.3.7
 ```
 
 Then check that XE can build programs:
