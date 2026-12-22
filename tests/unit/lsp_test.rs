@@ -574,3 +574,35 @@ fn rename_refuses_fields_and_follows_aliased_imports() {
     client.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn understands_the_file_addresses_editors_send() {
+    let dir = scratch_dir().join("my files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.xe");
+    std::fs::write(dir.join("lib.xe"), "fun helper(x):\n    return x + 1\n").unwrap();
+    std::fs::write(&main, "").unwrap();
+    let mut address = uri(&main).replace(' ', "%20");
+    if cfg!(windows) {
+        let (drive, rest) = address["file:///".len()..].split_once(':').unwrap();
+        address = format!("file:///{}%3A{rest}", drive.to_lowercase());
+    }
+
+    let mut client = Client::start();
+    client.send(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": address, "languageId": "xe", "version": 1, "text": "from lib import helper\nprint(helper(missing))\n"}
+    }}));
+    let published = client.receive();
+    assert_eq!(published["params"]["uri"], address.as_str(), "{published}");
+    let messages = published["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{published}");
+    assert_eq!(messages[0]["message"], "undefined variable 'missing'");
+
+    let target = client.request(3, "textDocument/definition", json!({
+        "textDocument": {"uri": address}, "position": {"line": 1, "character": 8}
+    }));
+    let target = target.to_string();
+    assert!(target.contains("my%20files/lib.xe"), "{target}");
+    client.stop();
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
