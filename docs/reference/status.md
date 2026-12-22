@@ -21,6 +21,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Every mistake at once**: `xe run`, `xe compile` and `xe test` used to stop at the first mistake in a program. Now they show up to 10 together, and a misspelled name is shown once with the other lines it is on. A syntax error or a missing import is still shown on its own. See [compiler errors](../guide/runtime-and-errors.md#compiler-errors).
 *   **Faster struct fields**: reading or changing a field, as in `p.x = p.x + 1`, goes straight to its place in the struct instead of searching for it by name, and creating a struct no longer copies its field names.
 *   **Set literals and comprehensions**: `{1, 2, 3}` makes a set, and `{n * n for n in numbers}` builds one from a loop. `{}` is still an empty map, so an empty set is `set()`. See [sets](../guide/types-and-values.md#sets).
+*   **Easier Windows install**: download `xe.exe` and double-click it, or paste one line into PowerShell. Both put XE on your `PATH`, and `xe setup` installs a version of Rust that needs no Visual C++. See [installing on Windows](../guide/getting-started.md#windows-install).
 
 ## New in v0.3.6
 

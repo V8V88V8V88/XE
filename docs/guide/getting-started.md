@@ -47,11 +47,8 @@ pkg install -y rust git curl
 ```
 
 ```powershell [Windows]
-# Install Rust toolchain using winget
-winget install Rustlang.Rustup
-
-# Alternatively, download and run the installer from:
-# https://rustup.rs/
+# Nothing to do here: `xe setup` installs Rust for you.
+# See the Windows section below.
 ```
 
 :::
@@ -94,23 +91,30 @@ release is refused. Releases before signing began need
 `XE_ALLOW_UNSIGNED=1` when minisign is installed. The script first looks up the tag of the
 latest release with `curl` or `wget`; if it cannot, it stops and asks you to set `XE_VERSION`.
 
-### 2. Windows Installation
+### 2. Windows {#windows-install}
 
-::: code-group
+Open PowerShell and paste this line:
 
-```powershell [Via GitHub Releases (Zip)]
-# 1. Download the latest release zip for Windows:
-#    https://github.com/v8v88v8v88/XE/releases/latest
-# 2. Extract xe.exe to your preferred directory (e.g. %LOCALAPPDATA%\Programs\XE\bin)
-# 3. Add that directory to your PATH environment variable.
+```powershell
+irm https://xe-lang.vercel.app/install.ps1 | iex
 ```
 
-```powershell [Via Cargo]
-# If you have Rust/Cargo installed:
-cargo install --git https://github.com/V8V88V8V88/XE --bin xe
+It downloads the latest release, checks it against the release's `sha256sums.txt`, installs it to `%LOCALAPPDATA%\Programs\XE\bin` and adds that folder to your `PATH`. Then run:
+
+```powershell
+xe setup
 ```
 
-:::
+XE needs Rust to build programs, and this installs it if you don't have it. You don't need Visual Studio or Visual C++, because the Rust that `xe setup` installs comes with its own linker.
+
+**Without PowerShell:** download `xe.exe` from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and double-click it. It installs itself, adds XE to your `PATH` and offers to install Rust. Windows may say it protected your PC, because the file has no paid publisher certificate. To continue, choose **More info**, then **Run anyway**. Open a new terminal when it has finished.
+
+> **Custom directory or specific version:**
+> ```powershell
+> $env:XE_INSTALL_DIR = "D:\Tools\XE"
+> $env:XE_VERSION = "v0.3.6"
+> irm https://xe-lang.vercel.app/install.ps1 | iex
+> ```
 
 ### 3. Build from Source (All Platforms)
 

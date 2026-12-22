@@ -30,7 +30,7 @@ fn print_usage() {
     eprintln!("  xe compile <file.xe>           Compile and print generated Rust code");
     eprintln!("  xe compile <file.xe> -o <out>  Compile and build a native executable");
     eprintln!(
-        "  xe install [--to <dir>]        Install the current XE binary into a local bin directory"
+        "  xe install [-y] [--to <dir>]   Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
     eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
@@ -499,7 +499,7 @@ fn linker_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         "Install the Xcode Command Line Tools with `xcode-select --install`, then run `xe setup` again."
     } else if cfg!(windows) {
-        "Install the Visual Studio Build Tools, or switch to the GNU toolchain with `rustup default stable-x86_64-pc-windows-gnu`, then run `xe setup` again."
+        "Switch Rust to its GNU toolchain, which comes with a linker, with `rustup default stable-x86_64-pc-windows-gnu`, then run `xe setup` again. The Visual Studio Build Tools work too, but they are a much larger download."
     } else {
         "Install a C compiler and linker, for example with `sudo apt install build-essential` or `sudo dnf install gcc`, then run `xe setup` again."
     }
@@ -865,8 +865,68 @@ fn exit_with_permission_guidance(args: &[String], install_dir: &Path, operation:
     std::process::exit(1);
 }
 
+fn copy_binary(source: &Path, target: &Path) -> io::Result<()> {
+    if let (Ok(from), Ok(to)) = (fs::canonicalize(source), fs::canonicalize(target))
+        && from == to
+    {
+        return Ok(());
+    }
+    if !cfg!(windows) || !target.exists() {
+        return fs::copy(source, target).map(|_| ());
+    }
+
+    let old = target.with_extension("old");
+    let _ = fs::remove_file(&old);
+    fs::rename(target, &old)?;
+    if let Err(error) = fs::copy(source, target) {
+        let _ = fs::remove_file(target);
+        let _ = fs::rename(&old, target);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&old);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn opened_by_double_click() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+    }
+    let mut processes = [0u32; 2];
+    unsafe { GetConsoleProcessList(processes.as_mut_ptr(), 2) == 1 }
+}
+
+#[cfg(windows)]
+fn install_from_double_click() -> i32 {
+    println!("XE {}\n", env!("CARGO_PKG_VERSION"));
+    let step = |args: &[&str]| {
+        env::current_exe()
+            .and_then(|exe| Command::new(exe).args(args).status())
+            .is_ok_and(|status| status.success())
+    };
+    let installed = step(&["install", "-y"]);
+    let ready = installed && {
+        println!();
+        step(&["setup"])
+    };
+    if ready {
+        println!("\nXE is installed. Open a new terminal and try `xe run hello.xe`.");
+    } else if installed {
+        println!("\nXE is installed, but it still needs Rust. Open a new terminal and run `xe setup`.");
+    } else {
+        println!("\nXE was not installed.");
+    }
+    print!("Press Enter to close this window.");
+    let _ = io::stdout().flush();
+    let _ = io::stdin().read_line(&mut String::new());
+    i32::from(!ready)
+}
+
 fn install_binary(args: &[String]) {
-    let install_dir = match args {
+    let assume_yes = args.iter().any(|arg| arg == "-y" || arg == "--yes");
+    let rest: Vec<String> = args.iter().filter(|arg| *arg != "-y" && *arg != "--yes").cloned().collect();
+    let install_dir = match rest.as_slice() {
         [] => match default_install_dir() {
             Ok(dir) => dir,
             Err(message) => {
@@ -877,7 +937,7 @@ fn install_binary(args: &[String]) {
         [flag, dir] if flag == "--to" => PathBuf::from(dir),
         _ => {
             eprintln!("Error: Invalid install arguments");
-            eprintln!("Usage: xe install [--to <directory>]");
+            eprintln!("Usage: xe install [-y] [--to <directory>]");
             std::process::exit(1);
         }
     };
@@ -905,7 +965,7 @@ fn install_binary(args: &[String]) {
     let target_name = if cfg!(windows) { "xe.exe" } else { "xe" };
     let target = install_dir.join(target_name);
 
-    if let Err(e) = fs::copy(&source, &target) {
+    if let Err(e) = copy_binary(&source, &target) {
         if e.kind() == io::ErrorKind::PermissionDenied {
             exit_with_permission_guidance(args, &target, "write");
         }
@@ -917,6 +977,9 @@ fn install_binary(args: &[String]) {
         );
         std::process::exit(1);
     }
+
+    #[cfg(windows)]
+    let _ = fs::remove_file(format!("{}:Zone.Identifier", target.display()));
 
     #[cfg(unix)]
     if let Err(e) = fs::set_permissions(&target, fs::Permissions::from_mode(0o755)) {
@@ -945,7 +1008,7 @@ fn install_binary(args: &[String]) {
     } else {
         format!("Add '{}' to PATH in your shell profile?", install_dir.display())
     };
-    if !prompt_yes_no(&question) {
+    if !assume_yes && !prompt_yes_no(&question) {
         eprintln!(
             "Add '{}' to your PATH yourself to run 'xe' directly in new shells.",
             install_dir.display()
@@ -1470,6 +1533,10 @@ fn main() {
     let args: Vec<String> = env::args().collect();
 
     if args.len() < 2 {
+        #[cfg(windows)]
+        if opened_by_double_click() {
+            std::process::exit(install_from_double_click());
+        }
         print_usage();
         std::process::exit(1);
     }

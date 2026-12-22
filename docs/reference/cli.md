@@ -103,6 +103,8 @@ test result: ok. 2 passed; 0 failed
 - Default install target is `~/.local/bin`
 - `--to <directory>` lets you choose a custom install directory
 - If the directory is not on your `PATH`, XE asks before adding it to your shell profile (or your user `PATH` on Windows); in a non-interactive shell it only prints instructions
+- `-y` adds the directory without asking
+- On Windows, double-clicking `xe.exe` does the same as `xe install -y` followed by `xe setup`
 
 ## `update`
 

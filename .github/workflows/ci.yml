@@ -26,7 +26,7 @@ jobs:
         run: cargo test --locked
 
   windows:
-    name: Language server on Windows
+    name: Windows
     runs-on: windows-latest
     env:
       AWS_LC_SYS_PREBUILT_NASM: 1
@@ -43,3 +43,7 @@ jobs:
 
       - name: Test
         run: cargo test --locked --test lsp
+
+      - name: Install and run programs without Visual C++
+        shell: pwsh
+        run: .github/scripts/windows-install.ps1
