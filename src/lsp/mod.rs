@@ -1013,7 +1013,8 @@ impl Server {
     }
 
     fn open(&mut self, uri: Uri, text: String) {
-        let path = uri_to_path(&uri).map(|path| std::fs::canonicalize(&path).unwrap_or(path));
+        let known = self.documents.get(uri.as_str()).and_then(|document| document.path.clone());
+        let path = uri_to_path(&uri).map(|path| std::fs::canonicalize(&path).ok().or(known).unwrap_or(path));
         self.documents.insert(uri.as_str().to_string(), Document { uri, path, text });
         self.dirty = true;
     }
