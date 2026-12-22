@@ -1,23 +1,23 @@
 # Benchmarks
 
 XE compiles to a native program, so loops over numbers, calls between functions and
-list indexing run faster than the same code in Python. Code that spends most of its time
-in maps and struct fields is a different story today: there XE is still slower than
-Python. This page shows both, and you can run every program yourself.
+list indexing run faster than the same code in Python. Code that works mostly with struct
+fields runs at about the same speed, and code that spends most of its time in maps is
+still slower. This page shows all of these, and you can run every program yourself.
 
 ## Results
 
 Each program was run 5 times, and the table shows the middle time. Python 3.11.18 and XE
-v0.3.6 ran on Linux with an Intel Core i7-12700H.
+v0.3.7 ran on Linux with an Intel Core i7-12700H.
 
 | Program | What it does | XE | Python | Speedup |
 |---|---|---:|---:|---:|
-| fib | Recursive Fibonacci of 32 | 12 ms | 251 ms | 20.9x |
-| counter | A function updates two top-level counters 20 million times | 265 ms | 1824 ms | 6.9x |
-| collatz | Longest Collatz chain below one million | 1111 ms | 6875 ms | 6.2x |
-| sieve | Counts primes below 10 million in a list of booleans | 944 ms | 1265 ms | 1.3x |
-| words | Counts 5 million words in a map | 638 ms | 485 ms | 0.8x |
-| particles | Moves 10,000 structs for 300 steps | 474 ms | 261 ms | 0.6x |
+| fib | Recursive Fibonacci of 32 | 11 ms | 246 ms | 22.4x |
+| counter | A function updates two top-level counters 20 million times | 256 ms | 2013 ms | 7.9x |
+| collatz | Longest Collatz chain below one million | 994 ms | 6275 ms | 6.3x |
+| sieve | Counts primes below 10 million in a list of booleans | 733 ms | 1209 ms | 1.6x |
+| words | Counts 5 million words in a map | 655 ms | 485 ms | 0.7x |
+| particles | Moves 10,000 structs for 300 steps | 234 ms | 254 ms | 1.1x |
 
 A speedup above 1x means XE was faster.
 
@@ -28,11 +28,11 @@ plain machine integers, so there's no work left at run time beyond the arithmeti
 
 Lists, maps and struct fields can hold any kind of value, so XE checks the type of each
 item when the program reads or changes it. When the index is a number, as in `sieve`'s
-`marks[j] = false`, XE goes straight to the item, which is why `sieve` is ahead. Map
-lookups by text in `words` and field lookups by name in `particles` still take the
-general path. Python does the same kind of work, but its dictionary and object code has
-had decades of tuning. Making these two faster is the next big piece of work on the
-compiler.
+`marks[j] = false`, XE goes straight to the item, which is why `sieve` is ahead. Struct
+fields work the same way since v0.3.7: the compiler knows where `p.x` is stored, so
+`particles` no longer looks fields up by name and takes half the time it did in v0.3.6.
+Map lookups by text in `words` still take the general path. Python does the same kind of
+work, but its dictionary code has had decades of tuning.
 
 ## Run them yourself
 
