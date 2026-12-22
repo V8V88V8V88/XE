@@ -11,6 +11,7 @@ xe setup [-y]
 xe test [path]
 xe fmt [--check] [paths...]
 xe fmt -
+xe lsp
 xe update
 xe help
 ```
@@ -76,6 +77,15 @@ test result: ok. 2 passed; 0 failed
 - `xe fmt -` reads a program from standard input and prints the formatted program, for editors
 - A file that does not lex is reported and left alone. Before writing a file, `xe fmt` checks that the program still reads the same; if it does not, the file is left alone
 
+## `lsp`
+
+- Starts the XE language server, which editors use to underline mistakes while you type. You don't run it yourself: the editor starts it and talks to it over standard input and output
+- Checks every open file as you edit it, without saving and without building anything, including the files it imports and its `test` blocks
+- A mistake in an imported file is shown in that file. Like `xe run` and `xe compile`, it keeps going after the first mistake and reports most of the mistakes in a file. A syntax error still stops it
+- Warns about local variables that are never read and imports that are never used
+- Also answers the editor's requests for hover, completion, parameter hints, go to definition, references, rename, quick fixes, type hints, the outline, workspace symbols and formatting
+- See [editor support](../guide/editor-support.md) for VS Code, Neovim and other editors
+
 ## Rust toolchain
 
 `run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking. To check the toolchain before your first build, run `xe setup`.
@@ -93,6 +103,8 @@ test result: ok. 2 passed; 0 failed
 - Default install target is `~/.local/bin`
 - `--to <directory>` lets you choose a custom install directory
 - If the directory is not on your `PATH`, XE asks before adding it to your shell profile (or your user `PATH` on Windows); in a non-interactive shell it only prints instructions
+- `-y` adds the directory without asking
+- On Windows, double-clicking `xe.exe` does the same as `xe install -y` followed by `xe setup`
 
 ## `update`
 

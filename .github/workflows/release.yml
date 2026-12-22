@@ -110,13 +110,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" "dist/xe.exe"
           Compress-Archive -Path "dist/xe.exe" -DestinationPath "dist/${{ matrix.asset_name }}" -Force
-          Remove-Item "dist/xe.exe"
+          if ("${{ matrix.target }}" -ne "x86_64-pc-windows-gnu") {
+            Remove-Item "dist/xe.exe"
+          }
 
       - name: Upload packaged asset
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.target }}
-          path: dist/${{ matrix.asset_name }}
+          path: dist/*
 
   publish:
     name: Publish release

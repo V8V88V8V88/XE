@@ -15,6 +15,14 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
 
+## New in v0.3.7
+
+*   **A language server**: `xe lsp` lets editors underline mistakes as you edit, most of them at once, before you save or run anything, and warn about unused variables and imports. Hover shows types, and you get completion that fills in parameters and adds imports, parameter hints, go to definition, find references, rename across files, quick fixes for misspelled names and missing imports, type hints, an outline, workspace symbol search and formatting with `xe fmt`. The VS Code extension uses it and adds a button to run a file's tests, and Neovim needs a few lines of setup. See [editor support](../guide/editor-support.md).
+*   **Every mistake at once**: `xe run`, `xe compile` and `xe test` used to stop at the first mistake in a program. Now they show up to 10 together, and a misspelled name is shown once with the other lines it is on. A syntax error or a missing import is still shown on its own. See [compiler errors](../guide/runtime-and-errors.md#compiler-errors).
+*   **Faster struct fields**: reading or changing a field, as in `p.x = p.x + 1`, goes straight to its place in the struct instead of searching for it by name, and creating a struct no longer copies its field names.
+*   **Set literals and comprehensions**: `{1, 2, 3}` makes a set, and `{n * n for n in numbers}` builds one from a loop. `{}` is still an empty map, so an empty set is `set()`. See [sets](../guide/types-and-values.md#sets).
+*   **Easier Windows install**: download `xe.exe` and double-click it, or paste one line into PowerShell. Both put XE on your `PATH`, and `xe setup` installs a version of Rust that needs no Visual C++. See [installing on Windows](../guide/getting-started.md#windows-install).
+
 ## New in v0.3.6
 
 *   **Command-line flags**: `opts, files = flags({"count": 1, "verbose": false})` reads `--count 3` and `--verbose` from the command line, and gives back the other arguments in order. The type of each default decides how its flag is read, and `--help` lists every flag. See [command-line flags](standard-library.md#command-line-flags).

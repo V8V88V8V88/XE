@@ -44,6 +44,26 @@ print(name)
       ^
 ```
 
+When a program has several mistakes, `xe run`, `xe compile` and `xe test` show up to 10 of
+them at once, so you can fix them together. A name that is wrong in several places is shown
+once, with the other lines listed below it:
+
+```text
+Error in /path/to/app.xe at line 1, column 7: undefined variable 'cuont'
+print(cuont)
+      ^
+Also on lines 4 and 9
+
+Error in /path/to/app.xe at line 6, column 7: operator '-' is not defined for text and number
+print("a" - 1)
+      ^
+
+2 errors found
+```
+
+Some mistakes have to be fixed before the compiler can look any further, such as a syntax
+error or an import that can't be found. Those are shown on their own.
+
 ## Runtime errors
 
 Runtime errors currently cover cases like:

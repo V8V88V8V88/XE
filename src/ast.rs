@@ -247,6 +247,7 @@ pub enum ExpressionKind {
     Boolean(bool),
     None,
     List(Vec<Expression>),
+    Set(Vec<Expression>),
     Map(Vec<(Expression, Expression)>),
 
     // Variable
@@ -415,6 +416,7 @@ pub fn match_is_exhaustive(cases: &[MatchCase]) -> bool {
 #[derive(Debug, Clone)]
 pub enum ComprehensionKind {
     List(Box<Expression>),
+    Set(Box<Expression>),
     Map(Box<Expression>, Box<Expression>),
 }
 
@@ -653,6 +655,7 @@ pub enum TypedExpressionKind {
     Boolean(bool),
     None,
     List(Vec<TypedExpression>),
+    Set(Vec<TypedExpression>),
     Map(Vec<(TypedExpression, TypedExpression)>),
 
     // Variable
@@ -790,6 +793,7 @@ pub enum TypedPattern {
 #[derive(Debug, Clone)]
 pub enum TypedComprehensionKind {
     List(Box<TypedExpression>),
+    Set(Box<TypedExpression>),
     Map(Box<TypedExpression>, Box<TypedExpression>),
 }
 

@@ -9,8 +9,20 @@ use crate::lexer::Lexer;
 use crate::parser::Parser;
 
 pub struct CompilationFailure {
+    pub errors: Vec<ReportedError>,
+    sources: HashMap<String, String>,
+}
+
+impl CompilationFailure {
+    pub fn source_of(&self, error: &XeError) -> Option<&str> {
+        let file = error.span.as_ref()?.source_name.as_ref()?;
+        self.sources.get(&**file).map(String::as_str)
+    }
+}
+
+pub struct ReportedError {
     pub error: XeError,
-    pub source: String,
+    pub also_on: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -71,8 +83,11 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
         .link_program(entry_id, mode)
         .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
 
-    let typed_program = crate::semantic::analyze_program(&linked_program)
-        .map_err(|error| Box::new(compiler.failure_for_error(error)))?;
+    let typed_program = crate::semantic::analyze_program(&linked_program).map_err(|error| {
+        let check = std::panic::AssertUnwindSafe(|| crate::semantic::check_program(&linked_program).1);
+        let others = std::panic::catch_unwind(check).unwrap_or_default();
+        Box::new(compiler.failure_for_errors(error, others))
+    })?;
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
     Ok(CompiledProgram {
@@ -81,7 +96,23 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
     })
 }
 
+pub fn check_path(
+    entry_path: &Path,
+    overlay: HashMap<PathBuf, String>,
+) -> (Option<crate::ast::TypedProgram>, Vec<XeError>) {
+    let mut compiler = ModuleCompiler::new(true);
+    compiler.overlay = overlay;
+    let linked = compiler
+        .load_entry_module(entry_path)
+        .and_then(|entry_id| compiler.link_program(entry_id, CompileMode::Tests));
+    match linked {
+        Ok((program, _)) => crate::semantic::check_program(&program),
+        Err(error) => (None, vec![error]),
+    }
+}
+
 struct ModuleCompiler {
+    overlay: HashMap<PathBuf, String>,
     next_module_id: usize,
     modules: HashMap<usize, ModuleRecord>,
     module_ids_by_path: HashMap<PathBuf, usize>,
@@ -103,6 +134,7 @@ struct Resolver<'a> {
 impl ModuleCompiler {
     fn new(links_tests: bool) -> Self {
         Self {
+            overlay: HashMap::new(),
             next_module_id: 0,
             modules: HashMap::new(),
             module_ids_by_path: HashMap::new(),
@@ -115,8 +147,19 @@ impl ModuleCompiler {
         }
     }
 
+    fn locate(&self, path: &Path) -> std::io::Result<PathBuf> {
+        fs::canonicalize(path).or_else(|error| match self.overlay.contains_key(path) {
+            true => Ok(path.to_path_buf()),
+            false => Err(error),
+        })
+    }
+
+    fn is_module(&self, path: &Path) -> bool {
+        path.is_file() || self.overlay.contains_key(path)
+    }
+
     fn load_entry_module(&mut self, entry_path: &Path) -> Result<usize, XeError> {
-        let canonical = fs::canonicalize(entry_path).map_err(|error| {
+        let canonical = self.locate(entry_path).map_err(|error| {
             XeError::new(
                 XeErrorKind::IoError(format!("{}: {}", entry_path.display(), error)),
                 None,
@@ -127,7 +170,8 @@ impl ModuleCompiler {
     }
 
     fn load_module(&mut self, path: &Path, import_span: Option<&Span>) -> Result<usize, XeError> {
-        let canonical = fs::canonicalize(path)
+        let canonical = self
+            .locate(path)
             .map_err(|error| XeError::new(XeErrorKind::IoError(error.to_string()), None))?;
 
         if let Some(module_id) = self.module_ids_by_path.get(&canonical) {
@@ -152,7 +196,11 @@ impl ModuleCompiler {
         }
 
         let source_name = canonical.display().to_string();
-        let source = fs::read_to_string(&canonical).map_err(|error| {
+        let source = match self.overlay.get(&canonical) {
+            Some(text) => Ok(text.clone()),
+            None => fs::read_to_string(&canonical),
+        }
+        .map_err(|error| {
             XeError::new(
                 XeErrorKind::IoError(format!("{source_name}: {error}")),
                 None,
@@ -262,12 +310,12 @@ impl ModuleCompiler {
         }
 
         let file_candidate = base_path.with_extension("xe");
-        if file_candidate.is_file() {
+        if self.is_module(&file_candidate) {
             return Ok(file_candidate);
         }
 
         let index_candidate = base_path.join("index.xe");
-        if index_candidate.is_file() {
+        if self.is_module(&index_candidate) {
             return Ok(index_candidate);
         }
 
@@ -1266,6 +1314,9 @@ impl ModuleCompiler {
             ExpressionKind::List(elements) => {
                 ExpressionKind::List(self.rewrite_expressions(elements, resolver, scopes, ctx)?)
             }
+            ExpressionKind::Set(elements) => {
+                ExpressionKind::Set(self.rewrite_expressions(elements, resolver, scopes, ctx)?)
+            }
             ExpressionKind::Map(entries) => ExpressionKind::Map(
                 entries
                     .iter()
@@ -1409,6 +1460,7 @@ impl ModuleCompiler {
                 };
                 let kind = match kind {
                     ComprehensionKind::List(element) => ComprehensionKind::List(inner(element)?),
+                    ComprehensionKind::Set(element) => ComprehensionKind::Set(inner(element)?),
                     ComprehensionKind::Map(key, value) => {
                         ComprehensionKind::Map(inner(key)?, inner(value)?)
                     }
@@ -1458,15 +1510,70 @@ impl ModuleCompiler {
     }
 
     fn failure_for_error(&self, error: XeError) -> CompilationFailure {
-        let source = error
-            .span
-            .as_ref()
-            .and_then(|span| span.source_name.as_ref())
-            .and_then(|source_name| self.sources.get(&**source_name))
-            .cloned()
-            .unwrap_or_default();
+        self.failure_for_errors(error, Vec::new())
+    }
 
-        CompilationFailure { error, source }
+    fn failure_for_errors(&self, first: XeError, others: Vec<XeError>) -> CompilationFailure {
+        let mut found = vec![first];
+        found.extend(others);
+        let mut files: Vec<Option<std::sync::Arc<str>>> = Vec::new();
+        for error in &found {
+            let file = error.span.as_ref().and_then(|span| span.source_name.clone());
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        found.sort_by_key(|error| {
+            let file = error.span.as_ref().and_then(|span| span.source_name.clone());
+            let place = error.span.as_ref().map_or((0, 0), |span| (span.line, span.column));
+            (files.iter().position(|known| *known == file), place)
+        });
+
+        let mut functions = Vec::new();
+        for module in self.modules.values() {
+            function_lines(&module.program.statements, &mut functions);
+        }
+        let place = |error: &XeError, name: &str| {
+            let span = error.span.as_ref()?;
+            let function = functions
+                .iter()
+                .filter(|(file, start, end)| *file == span.source_name && (*start..=*end).contains(&span.line))
+                .map(|(_, start, _)| *start)
+                .max();
+            Some((crate::error::demangle(name), span.source_name.clone(), function))
+        };
+        let undefined: HashSet<_> = found
+            .iter()
+            .filter_map(|error| match &error.kind {
+                XeErrorKind::UndefinedVariable(name) => place(error, name),
+                _ => None,
+            })
+            .collect();
+
+        let mut errors: Vec<ReportedError> = Vec::new();
+        let mut seen: HashMap<_, usize> = HashMap::new();
+        for error in found {
+            if let XeErrorKind::MaybeUnassigned(name) = &error.kind
+                && place(&error, name).is_some_and(|place| undefined.contains(&place))
+            {
+                continue;
+            }
+            let line = error.span.as_ref().map_or(0, |span| span.line);
+            if let Some(&index) = seen.get(&repeat_key(&error)) {
+                let first: &mut ReportedError = &mut errors[index];
+                let first_line = first.error.span.as_ref().map_or(0, |span| span.line);
+                if line != first_line && first.also_on.last() != Some(&line) {
+                    first.also_on.push(line);
+                }
+                continue;
+            }
+            seen.insert(repeat_key(&error), errors.len());
+            errors.push(ReportedError { error, also_on: Vec::new() });
+        }
+        CompilationFailure {
+            errors,
+            sources: self.sources.clone(),
+        }
     }
 
     fn allocate_module_id(&mut self) -> usize {
@@ -1474,6 +1581,46 @@ impl ModuleCompiler {
         self.next_module_id += 1;
         module_id
     }
+}
+
+type RepeatKey = (String, Option<std::sync::Arc<str>>, Option<(usize, usize)>);
+
+fn repeat_key(error: &XeError) -> RepeatKey {
+    let same_cause = matches!(
+        error.kind,
+        XeErrorKind::UndefinedVariable(_)
+            | XeErrorKind::UndefinedFunction(_)
+            | XeErrorKind::NotCallable(_)
+            | XeErrorKind::MaybeUnassigned(_)
+    );
+    let span = error.span.as_ref();
+    (
+        error.message.clone(),
+        span.and_then(|span| span.source_name.clone()),
+        span.filter(|_| !same_cause).map(|span| (span.line, span.column)),
+    )
+}
+
+type FunctionLines = (Option<std::sync::Arc<str>>, usize, usize);
+
+fn function_lines(statements: &[Statement], found: &mut Vec<FunctionLines>) -> usize {
+    let mut last = 0;
+    visit_function_body(statements, &mut |statement| {
+        let start = statement.span.line;
+        last = last.max(start);
+        match &statement.kind {
+            StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } => {
+                let end = function_lines(body, found).max(start);
+                found.push((statement.span.source_name.clone(), start, end));
+                last = last.max(end);
+            }
+            StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
+                last = last.max(function_lines(methods, found));
+            }
+            _ => {}
+        }
+    });
+    last
 }
 
 fn entry_main(program: &Program) -> Result<Option<&String>, XeError> {

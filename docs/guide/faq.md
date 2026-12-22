@@ -10,7 +10,7 @@ XE is a programming language with Python-like, indentation-based syntax that com
 
 ## How fast is XE?
 
-Code whose types XE can infer, such as arithmetic in functions, becomes plain Rust: a recursive `fib(32)` runs about 18 times faster than in CPython. Lists, maps and structs are stored as dynamic values, so code built on them runs only somewhat faster than Python today. Giving them native layouts is on the roadmap.
+Code whose types XE can infer, such as arithmetic in functions, becomes plain Rust: a recursive `fib(32)` runs about 22 times faster than in CPython. Lists, maps and structs hold dynamic values, so the gain there is smaller: code that mostly works with struct fields runs at about Python's speed, and map-heavy code is slower. The [benchmarks](./benchmarks) page has the numbers.
 
 ## Do I need Rust installed?
 

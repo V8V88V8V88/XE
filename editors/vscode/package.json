@@ -1,8 +1,8 @@
 {
   "name": "xe-language",
   "displayName": "XE Lang",
-  "description": "Syntax highlighting, snippets and editor support for the XE programming language.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, errors while you type, snippets and editor support for the XE programming language.",
+  "version": "0.2.0",
   "publisher": "xe-lang",
   "license": "GPL-3.0-or-later",
   "icon": "images/icon.png",
@@ -16,11 +16,12 @@
     "url": "https://github.com/V8V88V8V88/XE/issues"
   },
   "engines": {
-    "vscode": "^1.79.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages",
-    "Snippets"
+    "Snippets",
+    "Linters"
   ],
   "keywords": [
     "xe",
@@ -28,6 +29,10 @@
     "syntax",
     "highlighting",
     "transpiler"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:xe"
   ],
   "contributes": {
     "languages": [
@@ -59,6 +64,46 @@
         "language": "xe",
         "path": "./snippets/xe.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "XE",
+      "properties": {
+        "xe.path": {
+          "type": "string",
+          "default": "xe",
+          "description": "The xe program to run the language server with. Set it when xe is not on your PATH."
+        },
+        "xe.languageServer.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show errors while you type, using xe lsp."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "xe.restartLanguageServer",
+        "title": "XE: Restart Language Server"
+      },
+      {
+        "command": "xe.runTests",
+        "title": "XE: Run Tests in File"
+      }
+    ],
+    "configurationDefaults": {
+      "[xe]": {
+        "editor.defaultFormatter": "xe-lang.xe-language"
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild extension.js --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",
+    "vscode:prepublish": "npm run build"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

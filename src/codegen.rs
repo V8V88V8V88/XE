@@ -34,6 +34,8 @@ pub struct CodeGenerator {
     std_modules: Vec<StdModule>,
     temp_counter: usize,
     unpack_stack: Vec<String>,
+    struct_fields: HashMap<String, Vec<String>>,
+    field_positions: HashMap<String, usize>,
 }
 
 impl CodeGenerator {
@@ -57,6 +59,8 @@ impl CodeGenerator {
             std_modules: Vec::new(),
             temp_counter: 0,
             unpack_stack: Vec::new(),
+            struct_fields: HashMap::new(),
+            field_positions: HashMap::new(),
         }
     }
 
@@ -93,6 +97,10 @@ impl CodeGenerator {
                     self.function_returns.insert(name.clone(), return_type.clone());
                 }
                 TypedStatementKind::StructDef { name, fields, .. } => {
+                    for (position, field) in fields.iter().enumerate() {
+                        self.field_positions.entry(field.clone()).or_insert(position);
+                    }
+                    self.struct_fields.insert(name.clone(), fields.clone());
                     self.function_params
                         .insert(name.clone(), vec![XeType::Unknown; fields.len()]);
                     self.function_returns
@@ -100,6 +108,9 @@ impl CodeGenerator {
                 }
                 TypedStatementKind::EnumDef { name, variants, .. } => {
                     for (variant, fields) in variants {
+                        for (position, field) in fields.iter().flatten().enumerate() {
+                            self.field_positions.entry(field.clone()).or_insert(position);
+                        }
                         let symbol = variant_symbol(name, variant);
                         let count = fields.as_ref().map_or(0, Vec::len);
                         self.function_params.insert(symbol.clone(), vec![XeType::Unknown; count]);
@@ -699,18 +710,23 @@ impl CodeGenerator {
                 op,
             } => {
                 let value = self.expr_as(value, &XeType::Unknown);
-                let object = self.expr_as(object, &XeType::Unknown);
+                let position = self.field_position(object, field);
                 let update = match op {
                     Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, xe_get_field(&__xe_o, {:?}), __xe_v); ",
+                        "let __xe_v = xe_binary({:?}, {}, __xe_v); ",
                         op.symbol(),
-                        field
+                        field_read("__xe_o", field, position)
                     ),
                     None => String::new(),
                 };
-                self.line(&format!(
-                    "{{ let __xe_v = {value}; let __xe_o = {object}; {update}xe_set_field(&__xe_o, {field:?}, __xe_v); }}"
-                ));
+                let write = match position {
+                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v)"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v)"),
+                };
+                let store = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                    format!("{{ let __xe_o = &{}; {update}{write} }}", r[0])
+                });
+                self.line(&format!("{{ let __xe_v = {value}; {store}; }}"));
             }
             TypedStatementKind::Try {
                 body,
@@ -903,6 +919,16 @@ impl CodeGenerator {
 
     /// Module-level variables are borrowed only while no later operand can run user code
     /// that might reassign them.
+    fn field_position(&self, object: &TypedExpression, field: &str) -> Option<usize> {
+        let known = match &object.ty {
+            XeType::Struct(name) => self.struct_fields.get(name),
+            _ => None,
+        };
+        known
+            .and_then(|fields| fields.iter().position(|name| name == field))
+            .or_else(|| self.field_positions.get(field).copied())
+    }
+
     fn with_operands(
         &mut self,
         operands: &[(&TypedExpression, XeType, Pass)],
@@ -1208,6 +1234,14 @@ impl CodeGenerator {
                     .join(", ");
                 format!("xe_list(vec![{items}])")
             }
+            TypedExpressionKind::Set(elements) => {
+                let items = elements
+                    .iter()
+                    .map(|e| self.expr_as(e, &XeType::Unknown))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("xe_new_set(vec![{items}].iter().map(XeKey::from_value))")
+            }
             TypedExpressionKind::Map(entries) => {
                 let entries = entries
                     .iter()
@@ -1411,12 +1445,11 @@ impl CodeGenerator {
                 convert(&code, &XeType::Unknown, &expr.ty)
             }
             TypedExpressionKind::FieldAccess { object, field } => {
-                let object = self.expr_as(object, &XeType::Unknown);
-                convert(
-                    &format!("xe_get_field(&{object}, {field:?})"),
-                    &XeType::Unknown,
-                    &expr.ty,
-                )
+                let position = self.field_position(object, field);
+                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                    field_read(&format!("&{}", r[0]), field, position)
+                });
+                convert(&code, &XeType::Unknown, &expr.ty)
             }
             TypedExpressionKind::Truthy(inner) if inner.ty == XeType::Text => self.with_operands(
                 &[(inner, XeType::Text, Pass::Ref)],
@@ -1459,7 +1492,11 @@ impl CodeGenerator {
         let base = self.scopes.len();
         self.temp_counter += 1;
         let out = format!("__xe_out{}", self.temp_counter);
-        let mut code = format!("{{ let mut {out} = Vec::new(); ");
+        let empty = match kind {
+            TypedComprehensionKind::Set(_) => "XeMap::<()>::default()",
+            _ => "Vec::new()",
+        };
+        let mut code = format!("{{ let mut {out} = {empty}; ");
         let mut open = 0;
         for clause in clauses {
             match clause {
@@ -1485,6 +1522,11 @@ impl CodeGenerator {
                 let element = self.expr_as(element, &XeType::Unknown);
                 code.push_str(&format!("let __xe_e = {element}; {out}.push(__xe_e); "));
                 format!("xe_list({out})")
+            }
+            TypedComprehensionKind::Set(element) => {
+                let element = self.expr_as(element, &XeType::Unknown);
+                code.push_str(&format!("let __xe_e = {element}; {out}.insert(XeKey::from_value(&__xe_e), ()); "));
+                format!("XeValue::Set(Rc::new(RefCell::new({out})))")
             }
             TypedComprehensionKind::Map(key, value) => {
                 let key = self.expr_as(key, &XeType::Unknown);
@@ -1992,6 +2034,13 @@ struct Local {
     cell: bool,
 }
 
+fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
+    match position {
+        Some(position) => format!("xe_get_field_at({object}, {field:?}, {position})"),
+        None => format!("xe_get_field({object}, {field:?})"),
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Pass {
     Owned,
@@ -2024,7 +2073,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         } => has_user_calls(condition) || has_user_calls(then_value) || has_user_calls(else_value),
         K::Comprehension { kind, clauses } => {
             let in_kind = match kind {
-                TypedComprehensionKind::List(element) => has_user_calls(element),
+                TypedComprehensionKind::List(element) | TypedComprehensionKind::Set(element) => has_user_calls(element),
                 TypedComprehensionKind::Map(key, value) => has_user_calls(key) || has_user_calls(value),
             };
             in_kind
@@ -2042,7 +2091,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         | K::BuiltinRef(_)
         | K::Lambda { .. }
         | K::Closure { .. } => false,
-        K::List(items) => items.iter().any(has_user_calls),
+        K::List(items) | K::Set(items) => items.iter().any(has_user_calls),
         K::Map(entries) => entries
             .iter()
             .any(|(key, value)| has_user_calls(key) || has_user_calls(value)),
@@ -2333,7 +2382,7 @@ impl AssignmentFlow {
                     }
                 }
                 match kind {
-                    TypedComprehensionKind::List(value) => self.expression(value),
+                    TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => self.expression(value),
                     TypedComprehensionKind::Map(key, value) => {
                         self.expression(key);
                         self.expression(value);
@@ -2477,7 +2526,7 @@ fn names_in_expression(expression: &TypedExpression, names: &mut HashSet<String>
                 }
             }
             match kind {
-                TypedComprehensionKind::List(value) => names_in_expression(value, names),
+                TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => names_in_expression(value, names),
                 TypedComprehensionKind::Map(key, value) => {
                     names_in_expression(key, names);
                     names_in_expression(value, names);
@@ -2500,7 +2549,7 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
         | K::BuiltinRef(_)
         | K::DefaultArg { .. }
         | K::UnpackItem(_) => {}
-        K::List(items) => items.iter().for_each(&mut *visit),
+        K::List(items) | K::Set(items) => items.iter().for_each(&mut *visit),
         K::Map(entries) => {
             for (key, value) in entries {
                 visit(key);
@@ -2566,7 +2615,7 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
                 }
             }
             match kind {
-                TypedComprehensionKind::List(value) => visit(value),
+                TypedComprehensionKind::List(value) | TypedComprehensionKind::Set(value) => visit(value),
                 TypedComprehensionKind::Map(key, value) => {
                     visit(key);
                     visit(value);

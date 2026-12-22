@@ -514,7 +514,7 @@ fn pattern_expressions<'a>(pattern: &'a mut Pattern, out: &mut Vec<&'a mut Expre
 
 fn expression_children(expression: &mut Expression) -> Vec<&mut Expression> {
     match &mut expression.kind {
-        ExpressionKind::List(items) => items.iter_mut().collect(),
+        ExpressionKind::List(items) | ExpressionKind::Set(items) => items.iter_mut().collect(),
         ExpressionKind::Map(entries) => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
         ExpressionKind::BinaryOp { left, right, .. } => vec![left, right],
         ExpressionKind::UnaryOp { operand, .. } => vec![operand],
@@ -557,7 +557,7 @@ fn expression_children(expression: &mut Expression) -> Vec<&mut Expression> {
                 }
             }
             match kind {
-                ComprehensionKind::List(element) => all.push(element),
+                ComprehensionKind::List(element) | ComprehensionKind::Set(element) => all.push(element),
                 ComprehensionKind::Map(key, value) => {
                     all.push(key);
                     all.push(value);
@@ -601,7 +601,7 @@ fn rename_expression(expression: &mut Expression, renames: &HashMap<String, Stri
             }
         }
         match kind {
-            ComprehensionKind::List(element) => rename_expression(element, &current),
+            ComprehensionKind::List(element) | ComprehensionKind::Set(element) => rename_expression(element, &current),
             ComprehensionKind::Map(key, value) => {
                 rename_expression(key, &current);
                 rename_expression(value, &current);
@@ -671,7 +671,7 @@ fn check_no_capture(
             }
         }
         return match kind {
-            ComprehensionKind::List(element) => check_no_capture(element, &current, outer, struct_name),
+            ComprehensionKind::List(element) | ComprehensionKind::Set(element) => check_no_capture(element, &current, outer, struct_name),
             ComprehensionKind::Map(key, value) => {
                 check_no_capture(key, &current, outer, struct_name)?;
                 check_no_capture(value, &current, outer, struct_name)

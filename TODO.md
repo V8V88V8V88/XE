@@ -4,13 +4,11 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [x] Command-line flags
-- [x] CSV
-- [x] Nested structs
-- [x] Logging
-- [x] Fast top-level variables that functions also use
-- [x] A benchmarks page on the website, with several programs, repeated runs and a script to reproduce them
-- [x] Two or three real command-line tools written in XE, as examples
+- [x] Language server: errors while you type
+- [x] Language server: hover, go to definition and completion
+- [x] Show every mistake in a program at once
+- [x] Faster struct fields
+- [x] Set literals and set comprehensions: `{1, 2}`, `{n * n for n in numbers}`
 
 ## Planned
 
@@ -33,17 +31,13 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ### Tooling
 
-- [ ] A language server: errors, go to definition and hover in the editor
+- [ ] A debugger: pause a program on a line of your `.xe` file, step through it and look at the variables
 
 ### Testing
 
 - [ ] Golden-file tests: one `.xe` file per test with its expected output or error next to it
 - [ ] A command that updates the expected output files when the output changes on purpose
 - [ ] Differential tests that run the same program in XE and Python and compare the output
-
-### Docs
-
-- [x] A diagram of the compiler stages on the contributing page
 
 ## Long term
 

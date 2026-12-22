@@ -82,9 +82,15 @@ Linux, macOS and FreeBSD:
 curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 ```
 
-On Windows, download the zip from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and put `xe.exe` on your `PATH`.
+Windows, in PowerShell:
 
-XE uses the Rust toolchain to build programs. Run `xe setup` after installing: it checks for [Rust](https://rustup.rs/) 1.100 or newer and offers to install or update it. Releases are signed with minisign, and the install script and `xe update` check the signature before installing.
+```powershell
+irm https://xe-lang.vercel.app/install.ps1 | iex
+```
+
+Or download `xe.exe` from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and double-click it.
+
+XE uses the Rust toolchain to build programs. Run `xe setup` after installing: it checks for [Rust](https://rustup.rs/) 1.100 or newer and offers to install or update it. Releases are signed with minisign. `xe update` checks the signature before installing, and so does the Linux and macOS install script when minisign is installed. The Windows script checks the download's checksum.
 
 To build XE from source:
 

@@ -4971,3 +4971,119 @@ fn test_numeric_indexes_keep_their_behaviour() {
         assert!(err.contains(message), "{source}: {err}");
     }
 }
+
+#[test]
+fn test_field_access_with_fields_at_different_positions() {
+    let source = "struct A:\n    x\n    y = 5\nstruct B:\n    y\n    x\n    link = none\n    fun bump(self, n):\n        self.y += n\n        return self.y\nenum Shape:\n    Circle(r)\n    Rect(w, x)\n\nshared = B(1, 2)\nfun touch():\n    shared.x += 10\n    shared.link = shared.x\n    return shared.x\nfun pair():\n    return [A(1), B(3, 4)]\nfun boxed():\n    p = A(1)\n    f = lambda: p.x\n    p.x = 9\n    return f()\nfun boom():\n    shared.x = error(\"raised\")\nfun dyn(v):\n    return [v][0]\nfor item in pair():\n    item.x = item.x * 100\n    item.y += 1\n    print(item, item.x, item.y)\nprint(touch(), touch(), shared, shared.bump(4))\nprint(boxed(), Shape.Rect(2, 7).x, Shape.Circle(1).r)\nm = {\"x\": 3}\nm.x += 4\nm.zed = 1\nprint(m, m.x)\npair()[1].x = 5\ntry:\n    boom()\ncatch err:\n    print(err)\nshared.x = 77\ns = shared\ns.link = s\nprint(s, items(A(1, 2)), to_json(A(1, 2)))\nfor bad in [lambda: dyn(Shape.Rect(1, 2)).q, lambda: dyn(A(1)).nope, lambda: dyn(m).nope, lambda: dyn([1]).x]:\n    try:\n        print(bad())\n    catch err:\n        print(err)\nc = dyn(Shape.Circle(1))\ntry:\n    c.r = 4\ncatch err:\n    print(err)\nfor k in A(1, 2):\n    print(k)\nprint(A(1, 2) == A(1, 2), A(1, 2) == B(2, 1))\nq = dyn(A(1))\nfor bad in [lambda: put(q), lambda: put([1]), lambda: put(none)]:\n    try:\n        bad()\n    catch err:\n        print(err)\nfun put(t):\n    t.zzz = 1\n";
+    assert_eq!(run_xe(source).unwrap(), "A { x: 100, y: 6 } 100 6\nB { y: 4, x: 400, link: none } 400 4\n12 22 B { y: 5, x: 22, link: 22 } 5\n9 7 1\n{\"x\": 7, \"zed\": 1} 7\nraised\nB { y: 5, x: 77, link: ... } [[\"x\", 1], [\"y\", 2]] {\"x\":1,\"y\":2}\nShape.Rect has no field 'q'\nstruct 'A' has no field 'nope'\nmap has no key \"nope\"\ncannot access field 'x' on a list value\ncannot set field 'r' of Shape.Circle: enum values cannot be changed\nx\ny\ntrue false\nstruct 'A' has no field 'zzz'\ncannot set field 'zzz' on a list value\ncannot set field 'zzz' on a none value\n");
+}
+
+#[test]
+fn test_every_error_is_reported_at_once() {
+    let err = run_xe("fun f(a):\n    return a + missing\n\nprint(f(1, 2))\nprint(\"a\" - 1)\n").unwrap_err();
+    assert_eq!(err.matches("Error in ").count(), 3, "{err}");
+    let first = err.find("line 2, column 16: undefined variable 'missing'").expect(&err);
+    let second = err.find("line 4, column 7: function 'f' expects 1 argument, got 2").expect(&err);
+    let third = err.find("line 5, column 7: operator '-' is not defined for text and number").expect(&err);
+    assert!(first < second && second < third, "{err}");
+    assert!(err.ends_with("\n\n3 errors found\n"), "{err}");
+}
+
+#[test]
+fn test_errors_are_listed_from_top_to_bottom() {
+    let err = run_xe("print(first)\n\nfun f():\n    return second\n\nprint(third)\nprint(f())\n").unwrap_err();
+    let at = |name: &str| err.find(&format!("undefined variable '{name}'")).expect(&err);
+    assert!(at("first") < at("second") && at("second") < at("third"), "{err}");
+}
+
+#[test]
+fn test_a_single_error_has_no_summary() {
+    let err = run_xe("total = missing + 1\nprint(total)\nprint(total * 2)\n").unwrap_err();
+    assert!(err.ends_with("line 1, column 9: undefined variable 'missing'\ntotal = missing + 1\n        ^\n"), "{err}");
+    assert_eq!(err.matches("Error in ").count(), 1, "{err}");
+}
+
+#[test]
+fn test_repeated_mistakes_are_reported_once() {
+    let err = run_xe("print(cuont)\nprint(cuont)\n").unwrap_err();
+    assert!(err.ends_with("print(cuont)\n      ^\nAlso on line 2\n"), "{err}");
+
+    let err = run_xe(&"print(cuont)\n".repeat(4)).unwrap_err();
+    assert!(err.ends_with("Also on lines 2, 3 and 4\n"), "{err}");
+
+    let err = run_xe(&"print(cuont)\n".repeat(9)).unwrap_err();
+    assert!(err.ends_with("Also on lines 2, 3, 4, 5, 6 and 3 more\n"), "{err}");
+
+    let err = run_xe("size = 3\nsize(1)\nsize(2)\n").unwrap_err();
+    assert_eq!(err.matches("is not a function").count(), 1, "{err}");
+    assert!(err.ends_with("Also on line 3\n"), "{err}");
+
+    let err = run_xe("fun f():\n    for i in range(3):\n        steps += 1\n    return steps\n\nprint(f())\n").unwrap_err();
+    assert_eq!(err.matches("Error in ").count(), 1, "{err}");
+}
+
+#[test]
+fn test_long_error_lists_are_cut_short() {
+    let source = (1..=12).map(|n| format!("print(missing{n})\n")).collect::<String>();
+    let err = run_xe(&source).unwrap_err();
+    assert_eq!(err.matches("Error in ").count(), 10, "{err}");
+    assert!(err.contains("'missing10'") && !err.contains("'missing11'"), "{err}");
+    assert!(err.ends_with("\n\n12 errors found, showing the first 10\n"), "{err}");
+}
+
+#[test]
+fn test_run_leaves_out_errors_in_test_blocks() {
+    let err = run_xe("print(missing)\n\ntest \"t\":\n    assert(missing_in_test == 1)\n").unwrap_err();
+    assert!(err.contains("'missing'") && !err.contains("missing_in_test"), "{err}");
+}
+
+#[test]
+fn test_errors_in_imported_files_show_their_own_source() {
+    let dir = std::env::temp_dir().join(format!("xe_every_error_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.xe"), "fun g():\n    return nope\n").unwrap();
+    std::fs::write(dir.join("main.xe"), "import lib\nprint(lib.g())\nprint(nope)\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+        .arg("compile")
+        .arg(dir.join("main.xe"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&output.stderr).to_string();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(err.contains("lib.xe at line 2, column 12: undefined variable 'nope'\n    return nope\n"), "{err}");
+    assert!(err.contains("main.xe at line 3, column 7: undefined variable 'nope'\nprint(nope)\n"), "{err}");
+    assert!(err.ends_with("2 errors found\n"), "{err}");
+}
+
+#[test]
+fn test_an_undefined_name_does_not_hide_a_mistake_in_another_function() {
+    let err = run_xe(
+        "fun a():\n    print(total)\n\nfun b(flag):\n    if flag:\n        total = 1\n    print(total)\n\na()\nb(false)\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("line 2, column 11: undefined variable 'total'"), "{err}");
+    assert!(err.contains("line 7, column 11: variable 'total' might not be assigned yet"), "{err}");
+    let err = run_xe("fun a(items):\n    for n in items:\n        total = total + n\n    print(total)\n\na([1])\n").unwrap_err();
+    assert!(!err.contains("errors found"), "{err}");
+}
+
+#[test]
+fn test_set_literals_and_comprehensions() {
+    let source = "limit = 3\nfun square(n):\n    return n * n\nfun odd(items):\n    return {square(n) for n in items if n % 2 == 1}\nstruct P:\n    x\n    seen = {0}\nxs = {n * n for n in [3, -3, 1, 2]}\nprint(xs, length(xs), 9 in xs, type(xs))\nprint({1, 2, 2, 3,}, {\"a\"}, {square(2), 4}, {}, type({}))\nprint(odd([1, 2, 3, 3]), {[i, j] for i in range(2) for j in range(i + 1)})\nprint({c for c in \"hello\" if c != \"l\"} == {\"o\", \"h\", \"e\"}, {1, 2} == set([2, 1]))\nprint({k: {v, 1} for k, v in items({\"a\": 2})}, [{n} for n in range(2)])\nprint(union({1}, {2, 3}), sorted({3, 1, 2}), sum({n for n in [1, 1, 2]}))\na = P(1)\nb = P(2)\nadd(a.seen, 5)\nprint(a, b)\nfs = [lambda: {n, limit} for n in range(2)]\nprint([f() for f in fs])\nprint({\n    \"x\",\n    \"y\",\n})\nfor item in {1, 2}:\n    print(item)\nprint(f\"{length({1, 2})}\")\nprint(\"yes\" if {n for n in [1] if n > 1} else \"empty\")\ntry:\n    print({{\"a\": 1} for i in range(2)})\ncatch err:\n    print(err)\ntry:\n    print({1, {\"a\": 1}})\ncatch err:\n    print(err)\n";
+    assert_eq!(run_xe(source).unwrap(), "{9, 1, 4} 3 true set\n{1, 2, 3} {\"a\"} {4} {} map\n{1, 9} {[0, 0], [1, 0], [1, 1]}\ntrue true\n{\"a\": {2, 1}} [{0}, {1}]\n{1, 2, 3} [1, 2, 3] 3\nP { x: 1, seen: {0, 5} } P { x: 2, seen: {0} }\n[{0, 3}, {1, 3}]\n{\"x\", \"y\"}\n1\n2\n2\nempty\na map cannot be used as a map key or set item; use a number, text, boolean or list\na map cannot be used as a map key or set item; use a number, text, boolean or list\n");
+    assert_eq!(run_xe("set = 5\nprint({set, 6}, {set for i in range(3)})\n").unwrap(), "{5, 6} {5}\n");
+}
+
+#[test]
+fn test_set_literal_mistakes() {
+    for (source, message) in [
+        ("x = {1, \"a\": 2}\n", "line 1, column 12: expected '}'"),
+        ("x = {\"a\": 1, \"b\"}\n", "line 1, column 17: expected ':'"),
+        ("x = {1 2}\n", "line 1, column 8: expected ':'"),
+        ("x = {n for n in [1]}\nprint(n)\n", "line 2, column 7: undefined variable 'n'"),
+    ] {
+        let err = run_xe(source).unwrap_err();
+        assert!(err.contains(message), "{source}{err}");
+    }
+}

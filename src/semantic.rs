@@ -13,6 +13,32 @@ pub fn analyze_program(program: &Program) -> XeResult<TypedProgram> {
     Ok(optimize(program, base, analyzer.report))
 }
 
+pub fn check_program(program: &Program) -> (Option<TypedProgram>, Vec<XeError>) {
+    let mut analyzer = SemanticAnalyzer::new(Seeds::default());
+    analyzer.recovered = Some(Vec::new());
+    let typed = analyzer.analyze(program);
+    let mut errors = analyzer.recovered.unwrap_or_default();
+    match typed {
+        Ok(typed) => (Some(typed), errors),
+        Err(error) => {
+            errors.push(error);
+            (None, errors)
+        }
+    }
+}
+
+fn recoverable(error: &XeError) -> bool {
+    matches!(
+        error.kind,
+        XeErrorKind::UndefinedVariable(_)
+            | XeErrorKind::UndefinedFunction(_)
+            | XeErrorKind::WrongArgumentCount { .. }
+            | XeErrorKind::TypeMismatch { .. }
+            | XeErrorKind::InvalidOperation(_)
+            | XeErrorKind::NotCallable(_)
+    )
+}
+
 /// Type guesses for function parameters and return values.
 #[derive(Clone, Default, PartialEq)]
 struct Seeds {
@@ -347,6 +373,7 @@ pub struct SemanticAnalyzer {
     bind_counter: usize,
     seeds: Seeds,
     report: Report,
+    recovered: Option<Vec<XeError>>,
 }
 
 impl SemanticAnalyzer {
@@ -369,6 +396,32 @@ impl SemanticAnalyzer {
             bind_counter: 0,
             seeds,
             report: Report::default(),
+            recovered: None,
+        }
+    }
+
+    fn recover(&mut self, error: XeError, depth: (usize, usize, usize)) {
+        self.scopes.truncate(depth.0);
+        self.loop_depth = depth.1;
+        self.closures.truncate(depth.2);
+        let Some(recovered) = &mut self.recovered else {
+            return;
+        };
+        let place = |e: &XeError| e.span.as_ref().map(|s| (s.line, s.column, s.source_name.clone()));
+        if !recovered.iter().any(|seen| seen.message == error.message && place(seen) == place(&error)) {
+            recovered.push(error);
+        }
+    }
+
+    fn depth(&self) -> (usize, usize, usize) {
+        (self.scopes.len(), self.loop_depth, self.closures.len())
+    }
+
+    fn placeholder(span: &Span) -> TypedExpression {
+        TypedExpression {
+            kind: TypedExpressionKind::None,
+            ty: XeType::Unknown,
+            span: span.clone(),
         }
     }
 
@@ -701,6 +754,28 @@ impl SemanticAnalyzer {
     }
 
     fn analyze_statement(&mut self, stmt: &Statement) -> XeResult<TypedStatement> {
+        if self.recovered.is_none() {
+            return self.analyze_statement_strict(stmt);
+        }
+        let depth = self.depth();
+        match self.analyze_statement_strict(stmt) {
+            Err(error)
+                if !matches!(
+                    stmt.kind,
+                    StatementKind::FunctionDef { .. } | StatementKind::StructDef { .. } | StatementKind::EnumDef { .. }
+                ) =>
+            {
+                self.recover(error, depth);
+                Ok(TypedStatement {
+                    kind: TypedStatementKind::Expression(Self::placeholder(&stmt.span)),
+                    span: stmt.span.clone(),
+                })
+            }
+            other => other,
+        }
+    }
+
+    fn analyze_statement_strict(&mut self, stmt: &Statement) -> XeResult<TypedStatement> {
         let kind = match &stmt.kind {
             StatementKind::Import { .. }
             | StatementKind::FromImport { .. }
@@ -1811,6 +1886,20 @@ impl SemanticAnalyzer {
     // --- Expressions ---
 
     fn analyze_expression(&mut self, expr: &Expression) -> XeResult<TypedExpression> {
+        if self.recovered.is_none() {
+            return self.analyze_expression_strict(expr);
+        }
+        let depth = self.depth();
+        match self.analyze_expression_strict(expr) {
+            Err(error) if recoverable(&error) => {
+                self.recover(error, depth);
+                Ok(Self::placeholder(&expr.span))
+            }
+            other => other,
+        }
+    }
+
+    fn analyze_expression_strict(&mut self, expr: &Expression) -> XeResult<TypedExpression> {
         let span = expr.span.clone();
         let (kind, ty) = match &expr.kind {
             ExpressionKind::Number(n) => {
@@ -1853,7 +1942,7 @@ impl SemanticAnalyzer {
                 }
             }
 
-            ExpressionKind::List(elements) => {
+            ExpressionKind::List(elements) | ExpressionKind::Set(elements) => {
                 let elements = elements
                     .iter()
                     .map(|e| {
@@ -1861,7 +1950,10 @@ impl SemanticAnalyzer {
                         Ok(self.coerce_to_dynamic(typed))
                     })
                     .collect::<XeResult<Vec<_>>>()?;
-                (TypedExpressionKind::List(elements), XeType::List)
+                match &expr.kind {
+                    ExpressionKind::Set(_) => (TypedExpressionKind::Set(elements), XeType::Unknown),
+                    _ => (TypedExpressionKind::List(elements), XeType::List),
+                }
             }
 
             ExpressionKind::Map(entries) => {
@@ -2208,6 +2300,13 @@ impl SemanticAnalyzer {
                 (
                     TypedComprehensionKind::List(Box::new(self.coerce_to_dynamic(element))),
                     XeType::List,
+                )
+            }
+            ComprehensionKind::Set(element) => {
+                let element = self.analyze_expression(element)?;
+                (
+                    TypedComprehensionKind::Set(Box::new(self.coerce_to_dynamic(element))),
+                    XeType::Unknown,
                 )
             }
             ComprehensionKind::Map(key, value) => {

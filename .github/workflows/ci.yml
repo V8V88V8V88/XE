@@ -24,3 +24,26 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: 1
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked --test lsp
+
+      - name: Install and run programs without Visual C++
+        shell: pwsh
+        run: .github/scripts/windows-install.ps1
