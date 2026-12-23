@@ -1262,5 +1262,5 @@ http_serve(8080, {
 })
 ```
 
-Run it, open <http://localhost:8080> and add a note. The first one is then also at
+Run it, open `http://localhost:8080` and add a note. The first one is then also at
 `/notes/1`, as `{"id":1,"note":"buy milk"}`.
