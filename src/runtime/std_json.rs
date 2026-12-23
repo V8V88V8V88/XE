@@ -24,7 +24,7 @@ impl XeJsonContainer {
         match self {
             XeJsonContainer::List(items) => items.borrow().is_empty(),
             XeJsonContainer::Map(map) => map.borrow().len() == 0,
-            XeJsonContainer::Struct(object) => object.borrow().fields.is_empty(),
+            XeJsonContainer::Struct(object) => object.borrow().values.is_empty(),
         }
     }
 
@@ -121,9 +121,9 @@ impl XeJsonWriter {
             }
             XeValue::Text(s) => return self.text(s),
             XeValue::Function(_) => xe_raise("TypeError", "cannot convert a function to JSON"),
-            XeValue::Struct(object) if object.borrow().is_enum => xe_raise("ValueError", &format!(
+            XeValue::Struct(object) if object.borrow().shape.is_enum => xe_raise("ValueError", &format!(
                 "cannot convert the enum value {} to JSON; convert it to text or a map first",
-                object.borrow().name
+                object.borrow().shape.name
             )),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
@@ -192,7 +192,7 @@ impl XeJsonWriter {
             }
             XeJsonContainer::Struct(object) => {
                 let object = object.borrow();
-                if let Some((name, item)) = object.fields.get(index) {
+                if let Some((name, item)) = object.entries().nth(index) {
                     self.key(top, index, name);
                     return self.value(item);
                 }

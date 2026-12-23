@@ -828,16 +828,16 @@ impl XeKey {
                 open.pop();
                 Ok(XeKey::List(keys?))
             }
-            XeValue::Struct(object) if object.borrow().is_enum => {
+            XeValue::Struct(object) if object.borrow().shape.is_enum => {
                 let object = object.borrow();
-                if !object.fields.is_empty() {
+                if !object.values.is_empty() {
                     return Err(format!(
                         "{} has fields, so it cannot be used as a map key or set item",
-                        object.name
+                        object.shape.name
                     ));
                 }
                 Ok(XeKey::Enum(XeEnumKey {
-                    id: object.id,
+                    id: object.shape.id,
                     value: value.clone(),
                 }))
             }
@@ -1119,13 +1119,18 @@ impl<V> XeMap<V> {
     }
 }
 
-#[derive(Clone)]
-struct XeStruct {
+struct XeShape {
     name: &'static str,
     id: &'static str,
-    fields: Vec<(&'static str, XeValue)>,
+    fields: &'static [&'static str],
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
+}
+
+#[derive(Clone)]
+struct XeStruct {
+    shape: &'static XeShape,
+    values: Box<[XeValue]>,
 }
 
 fn xe_no_methods(_: &str) -> Option<XeValue> {
@@ -1133,15 +1138,28 @@ fn xe_no_methods(_: &str) -> Option<XeValue> {
 }
 
 impl XeStruct {
+    fn position(&self, field: &str) -> Option<usize> {
+        self.shape.fields.iter().position(|name| *name == field)
+    }
+
     fn get(&self, field: &str) -> Option<&XeValue> {
-        self.fields.iter().find(|(name, _)| *name == field).map(|(_, v)| v)
+        self.position(field).map(|position| &self.values[position])
     }
 
     fn get_mut(&mut self, field: &str) -> Option<&mut XeValue> {
-        self.fields
-            .iter_mut()
-            .find(|(name, _)| *name == field)
-            .map(|(_, v)| v)
+        self.position(field).map(|position| &mut self.values[position])
+    }
+
+    #[inline(always)]
+    fn at(&self, field: &'static str, position: usize) -> Option<&XeValue> {
+        match self.shape.fields.get(position) {
+            Some(name) if std::ptr::eq(*name, field) || *name == field => self.values.get(position),
+            _ => None,
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&'static str, &XeValue)> {
+        self.shape.fields.iter().copied().zip(self.values.iter())
     }
 }
 
@@ -1228,7 +1246,7 @@ impl XeValue {
             XeValue::Boolean(_) => "boolean",
             XeValue::List(_) => "list",
             XeValue::Map(_) => "map",
-            XeValue::Struct(object) if object.borrow().is_enum => "enum",
+            XeValue::Struct(object) if object.borrow().shape.is_enum => "enum",
             XeValue::Set(_) => "set",
             XeValue::Struct(_) => "struct",
             XeValue::Function(_) => "function",
@@ -1303,37 +1321,10 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
     XeValue::Map(Rc::new(RefCell::new(map)))
 }
 
-fn xe_make_struct(
-    name: &'static str,
-    id: &'static str,
-    field_names: &[&'static str],
-    values: Vec<XeValue>,
-    methods: fn(&str) -> Option<XeValue>,
-) -> XeValue {
-    let fields = field_names.iter().copied().zip(values).collect();
+fn xe_make_object(shape: &'static XeShape, values: Vec<XeValue>) -> XeValue {
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name,
-        id,
-        fields,
-        methods,
-        is_enum: false,
-    })))
-}
-
-fn xe_make_enum(
-    name: &'static str,
-    id: &'static str,
-    field_names: &[&'static str],
-    values: Vec<XeValue>,
-    methods: fn(&str) -> Option<XeValue>,
-) -> XeValue {
-    let fields = field_names.iter().copied().zip(values).collect();
-    XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name,
-        id,
-        fields,
-        methods,
-        is_enum: true,
+        shape,
+        values: values.into_boxed_slice(),
     })))
 }
 
@@ -1524,7 +1515,7 @@ fn xe_call_method(
     field_first: bool,
 ) -> XeValue {
     let method = match &object {
-        XeValue::Struct(value) => (value.borrow().methods)(name),
+        XeValue::Struct(value) => (value.borrow().shape.methods)(name),
         _ => None,
     };
     let field = match &object {
@@ -1647,15 +1638,15 @@ impl fmt::Display for XeValue {
                 }
                 write!(f, "}}")
             }
-            XeValue::Struct(object) if object.borrow().is_enum => {
+            XeValue::Struct(object) if object.borrow().shape.is_enum => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
                     let object = object.borrow();
-                    write!(f, "{}", object.name)?;
-                    if object.fields.is_empty() {
+                    write!(f, "{}", object.shape.name)?;
+                    if object.values.is_empty() {
                         return Ok(());
                     }
                     write!(f, "(")?;
-                    for (i, (name, value)) in object.fields.iter().enumerate() {
+                    for (i, (name, value)) in object.entries().enumerate() {
                         if i > 0 {
                             write!(f, ", ")?;
                         }
@@ -1667,8 +1658,8 @@ impl fmt::Display for XeValue {
             XeValue::Struct(object) => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
                     let object = object.borrow();
-                    write!(f, "{} {{ ", object.name)?;
-                    for (i, (name, value)) in object.fields.iter().enumerate() {
+                    write!(f, "{} {{ ", object.shape.name)?;
+                    for (i, (name, value)) in object.entries().enumerate() {
                         if i > 0 {
                             write!(f, ", ")?;
                         }
@@ -2110,10 +2101,9 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
             }
             xe_eq_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, || {
                 let (a, b) = (a.borrow(), b.borrow());
-                a.id == b.id
-                    && a.fields.len() == b.fields.len()
-                    && a.fields
-                        .iter()
+                a.shape.id == b.shape.id
+                    && a.values.len() == b.values.len()
+                    && a.entries()
                         .all(|(name, value)| b.get(name).is_some_and(|other| xe_eq(value, other)))
             })
         }
@@ -2242,7 +2232,7 @@ fn xe_index(object: &XeValue, index: &XeValue) -> XeValue {
             let field = index.to_string();
             let object = object.borrow();
             object.get(&field).cloned().unwrap_or_else(|| {
-                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.shape.name, field))
             })
         }
         other => xe_raise("TypeError", &format!("cannot index into a {} value", other.type_name())),
@@ -2305,9 +2295,7 @@ fn xe_peek_index<R>(object: &XeValue, index: XeNum, read: impl FnOnce(&XeValue) 
 fn xe_peek_field_at<R>(object: &XeValue, field: &'static str, position: usize, read: impl FnOnce(&XeValue) -> R) -> R {
     if let XeValue::Struct(shared) = object {
         let shared = shared.borrow();
-        if let Some((name, value)) = shared.fields.get(position)
-            && (std::ptr::eq(*name, field) || *name == field)
-        {
+        if let Some(value) = shared.at(field, position) {
             return read(value);
         }
     }
@@ -2324,9 +2312,21 @@ fn xe_set_index_num(object: &XeValue, index: XeNum, value: XeValue) {
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             let position = xe_list_slot(items.len(), index, "list");
-            xe_store(&mut items[position], value);
+            items[position] = value;
         }
         _ => xe_set_index(object, XeValue::Number(index), value),
+    }
+}
+
+#[inline(always)]
+fn xe_set_index_number(object: &XeValue, index: XeNum, value: XeNum) {
+    match object {
+        XeValue::List(items) => {
+            let mut items = items.borrow_mut();
+            let position = xe_list_slot(items.len(), index, "list");
+            xe_store_number(&mut items[position], value);
+        }
+        _ => xe_set_index(object, XeValue::Number(index), XeValue::Number(value)),
     }
 }
 
@@ -2352,8 +2352,7 @@ fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
 #[inline]
 fn xe_get_field_at(object: &XeValue, field: &'static str, position: usize) -> XeValue {
     if let XeValue::Struct(object) = object
-        && let Some((name, value)) = object.borrow().fields.get(position)
-        && (std::ptr::eq(*name, field) || *name == field)
+        && let Some(value) = object.borrow().at(field, position)
     {
         return value.clone();
     }
@@ -2361,23 +2360,37 @@ fn xe_get_field_at(object: &XeValue, field: &'static str, position: usize) -> Xe
 }
 
 #[inline(always)]
-fn xe_store(slot: &mut XeValue, value: XeValue) {
-    match (&mut *slot, &value) {
-        (XeValue::Number(XeNum::Float(old)), XeValue::Number(XeNum::Float(new))) => *old = *new,
-        (XeValue::Number(XeNum::Int(old)), XeValue::Number(XeNum::Int(new))) => *old = *new,
-        _ => *slot = value,
+fn xe_store_number(slot: &mut XeValue, value: XeNum) {
+    match slot {
+        XeValue::Number(old) => *old = value,
+        _ => *slot = XeValue::Number(value),
     }
+}
+
+#[inline(always)]
+fn xe_set_field_number_at(object: &XeValue, field: &'static str, position: usize, value: XeNum) {
+    if let XeValue::Struct(object) = object {
+        let mut object = object.borrow_mut();
+        if !object.shape.is_enum
+            && object.at(field, position).is_some()
+            && let Some(slot) = object.values.get_mut(position)
+        {
+            xe_store_number(slot, value);
+            return;
+        }
+    }
+    xe_set_field(object, field, XeValue::Number(value))
 }
 
 #[inline(always)]
 fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value: XeValue) {
     if let XeValue::Struct(object) = object {
         let mut object = object.borrow_mut();
-        if !object.is_enum
-            && let Some((name, slot)) = object.fields.get_mut(position)
-            && (std::ptr::eq(*name, field) || *name == field)
+        if !object.shape.is_enum
+            && object.at(field, position).is_some()
+            && let Some(slot) = object.values.get_mut(position)
         {
-            xe_store(slot, value);
+            *slot = value;
             return;
         }
     }
@@ -2389,10 +2402,10 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
         XeValue::Struct(object) => {
             let object = object.borrow();
             object.get(field).cloned().unwrap_or_else(|| {
-                if object.is_enum {
-                    xe_raise("AttributeError", &format!("{} has no field '{}'", object.name, field))
+                if object.shape.is_enum {
+                    xe_raise("AttributeError", &format!("{} has no field '{}'", object.shape.name, field))
                 }
-                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.shape.name, field))
             })
         }
         XeValue::Map(map) => map
@@ -2410,16 +2423,16 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
 
 fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
     match object {
-        XeValue::Struct(object) if object.borrow().is_enum => {
+        XeValue::Struct(object) if object.borrow().shape.is_enum => {
             xe_raise("TypeError", &format!(
                 "cannot set field '{}' of {}: enum values cannot be changed",
                 field,
-                object.borrow().name
+                object.borrow().shape.name
             ))
         }
         XeValue::Struct(object) => {
             let mut object = object.borrow_mut();
-            let name = object.name;
+            let name = object.shape.name;
             match object.get_mut(field) {
                 Some(slot) => *slot = value,
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
@@ -2509,7 +2522,7 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
 
 fn xe_match_struct(value: &XeValue, id: &str) -> bool {
     match value {
-        XeValue::Struct(object) => object.borrow().id == id,
+        XeValue::Struct(object) => object.borrow().shape.id == id,
         _ => false,
     }
 }
@@ -2518,9 +2531,10 @@ fn xe_match_field(value: &XeValue, index: usize) -> XeValue {
     match value {
         XeValue::Struct(object) => object
             .borrow()
-            .fields
+            .values
             .get(index)
-            .map_or(XeValue::None, |(_, value)| value.clone()),
+            .cloned()
+            .unwrap_or(XeValue::None),
         _ => XeValue::None,
     }
 }
@@ -2561,9 +2575,10 @@ fn xe_iter(value: &XeValue) -> Vec<XeValue> {
         XeValue::Set(set) => set.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Struct(object) => object
             .borrow()
+            .shape
             .fields
             .iter()
-            .map(|(name, _)| XeValue::from(*name))
+            .map(|name| XeValue::from(*name))
             .collect(),
         other => xe_raise("TypeError", &format!("cannot loop over a {} value", other.type_name())),
     }
@@ -2689,7 +2704,7 @@ fn xe_builtin_length(value: &XeValue) -> XeNum {
         XeValue::List(items) => XeNum::from(items.borrow().len()),
         XeValue::Map(map) => XeNum::from(map.borrow().len()),
         XeValue::Set(set) => XeNum::from(set.borrow().len()),
-        XeValue::Struct(object) => XeNum::from(object.borrow().fields.len()),
+        XeValue::Struct(object) => XeNum::from(object.borrow().values.len()),
         other => xe_raise("TypeError", &format!(
             "length() expected text, list, map, or struct, got {}",
             other.type_name()
@@ -2783,7 +2798,7 @@ fn xe_builtin_values(value: &XeValue) -> XeValue {
     match value {
         XeValue::Map(map) => xe_list(map.borrow().iter().map(|(_, v)| v.clone()).collect()),
         XeValue::Struct(object) => {
-            xe_list(object.borrow().fields.iter().map(|(_, v)| v.clone()).collect())
+            xe_list(object.borrow().values.iter().cloned().collect())
         }
         other => xe_raise("TypeError", &format!("values() expected a map or struct, got {}", other.type_name())),
     }
@@ -3424,9 +3439,8 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
         XeValue::Struct(object) => xe_list(
             object
                 .borrow()
-                .fields
-                .iter()
-                .map(|(name, v)| pair(XeValue::from(*name), v.clone()))
+                .entries()
+                .map(|(name, v)| pair(XeValue::from(name), v.clone()))
                 .collect(),
         ),
         other => xe_raise("TypeError", &format!("items() expected a map or struct, got {}", other.type_name())),

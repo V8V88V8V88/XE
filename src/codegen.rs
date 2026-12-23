@@ -362,7 +362,7 @@ impl CodeGenerator {
             match fields {
                 None => self.line(&cached_function_value(
                     &symbol,
-                    &format!("xe_make_enum({display:?}, {symbol:?}, &[], vec![], {methods_function})"),
+                    &make_object(&display, &symbol, "", &methods_function, true, ""),
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -378,9 +378,8 @@ impl CodeGenerator {
                         .map(|i| format!("a{i}"))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    self.line(&format!(
-                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, {symbol:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
-                    ));
+                    let object = make_object(&display, &symbol, &field_literals, &methods_function, true, &values);
+                    self.line(&format!("fn {symbol}({params}) -> XeValue {object}"));
                     let args = (0..fields.len())
                         .map(|i| format!("__xe_args[{i}].clone()"))
                         .collect::<Vec<_>>()
@@ -420,16 +419,8 @@ impl CodeGenerator {
             .map(|i| format!("a{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        self.line(&format!("fn {name}({params}) -> XeValue {{"));
-        self.line(&format!(
-            "    xe_make_struct({:?}, {:?}, &[{}], vec![{}], {})",
-            display_name(name),
-            name,
-            field_literals,
-            field_values,
-            methods_function
-        ));
-        self.line("}");
+        let object = make_object(&display_name(name), name, &field_literals, &methods_function, false, &field_values);
+        self.line(&format!("fn {name}({params}) -> XeValue {object}"));
         let args = (0..fields.len())
             .map(|i| format!("__xe_args[{i}].clone()"))
             .collect::<Vec<_>>()
@@ -673,22 +664,33 @@ impl CodeGenerator {
                             .map(|_| local_name(name)),
                         _ => None,
                     };
-                    let value = self.expr_as(value, &XeType::Unknown);
                     let (bind_object, object) = match place {
                         Some(place) => (String::new(), place),
                         None => (format!("let __xe_o = {}; ", self.expr_as(object, &XeType::Unknown)), "__xe_o".to_string()),
                     };
                     let index = self.expr_as(index, &XeType::Number);
-                    let update = match op {
-                        Some(op) => format!(
-                            "let __xe_v = xe_binary({:?}, xe_index_num(&{object}, __xe_k), __xe_v); ",
-                            op.symbol()
+                    let any = match op {
+                        Some(op) => updated(
+                            *op,
+                            &format!("xe_index_num(&{object}, __xe_k)"),
+                            &format!("xe_set_index_number(&{object}, __xe_k, __xe_n);"),
+                            &format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                         ),
-                        None => String::new(),
+                        None => format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                     };
-                    self.line(&format!(
-                        "{{ let __xe_v = {value}; {bind_object}let __xe_k: XeNum = {index}; {update}xe_set_index_num(&{object}, __xe_k, __xe_v); }}"
-                    ));
+                    let place = format!("{bind_object}let __xe_k: XeNum = {index}; ");
+                    let code = match op {
+                        Some(_) => {
+                            let value = self.expr_as(value, &XeType::Unknown);
+                            format!("let __xe_v = {value}; {place}{any}")
+                        }
+                        None => self.store(
+                            value,
+                            &format!("{place}xe_set_index_number(&{object}, __xe_k, __xe_n);"),
+                            &format!("{place}{any}"),
+                        ),
+                    };
+                    self.line(&format!("{{ {code} }}"));
                     return;
                 }
                 let value = self.expr_as(value, &XeType::Unknown);
@@ -711,24 +713,33 @@ impl CodeGenerator {
                 value,
                 op,
             } => {
-                let value = self.expr_as(value, &XeType::Unknown);
                 let position = self.field_position(object, field);
-                let update = match op {
-                    Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, {}, __xe_v); ",
-                        op.symbol(),
-                        field_read("__xe_o", field, position)
-                    ),
-                    None => String::new(),
-                };
                 let write = match position {
-                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v)"),
-                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v)"),
+                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v);"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v);"),
                 };
-                let store = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
-                    format!("{{ let __xe_o = &{}; {update}{write} }}", r[0])
-                });
-                self.line(&format!("{{ let __xe_v = {value}; {store}; }}"));
+                let number = match position {
+                    Some(position) => format!("xe_set_field_number_at(__xe_o, {field:?}, {position}, __xe_n);"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, XeValue::Number(__xe_n));"),
+                };
+                let write = match op {
+                    Some(op) => updated(*op, &field_read("__xe_o", field, position), &number, &write),
+                    None => write,
+                };
+                let mut place = |body: &str| {
+                    self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                        format!("{{ let __xe_o = &{}; {body} }}", r[0])
+                    })
+                };
+                let (number, write) = (place(&number), place(&write));
+                let code = match op {
+                    Some(_) => {
+                        let value = self.expr_as(value, &XeType::Unknown);
+                        format!("let __xe_v = {value}; {write}")
+                    }
+                    None => self.store(value, &number, &write),
+                };
+                self.line(&format!("{{ {code} }}"));
             }
             TypedStatementKind::Try {
                 body,
@@ -996,6 +1007,30 @@ impl CodeGenerator {
     }
 
     fn numbers_first(&mut self, expr: &TypedExpression) -> Option<String> {
+        let (numbers, general) = self.number_and_general(expr)?;
+        let found = if expr.ty == XeType::Unknown { "XeValue::Number(__xe_n)" } else { "__xe_n" };
+        Some(format!("(match {numbers} {{ Some(__xe_n) => {found}, None => {general} }})"))
+    }
+
+    fn store(&mut self, value: &TypedExpression, number: &str, any: &str) -> String {
+        let inner = match &value.kind {
+            TypedExpressionKind::Wrap(inner) => inner,
+            _ => value,
+        };
+        if inner.ty.is_number() {
+            let code = self.expr_as(inner, &XeType::Number);
+            return format!("let __xe_n: XeNum = {code}; {number}");
+        }
+        if let Some((numbers, general)) = self.number_and_general(value) {
+            return format!(
+                "match {numbers} {{ Some(__xe_n) => {{ {number} }} None => {{ let __xe_v = {general}; {any} }} }}"
+            );
+        }
+        let code = self.expr_as(value, &XeType::Unknown);
+        format!("let __xe_v = {code}; {any}")
+    }
+
+    fn number_and_general(&mut self, expr: &TypedExpression) -> Option<(String, String)> {
         let wanted = match &expr.kind {
             TypedExpressionKind::BinaryOp { left, right, .. } => match expr.ty {
                 XeType::Unknown => true,
@@ -1014,12 +1049,7 @@ impl CodeGenerator {
         let numbers = self.as_numbers(expr);
         let general = numbers.is_some().then(|| self.expr(expr));
         self.in_fallback = false;
-        let found = if expr.ty == XeType::Unknown { "XeValue::Number(__xe_n)" } else { "__xe_n" };
-        Some(format!(
-            "match (|| -> Option<XeNum> {{ Some({}) }})() {{ Some(__xe_n) => {found}, None => {} }}",
-            numbers?, general?
-        ))
-        .map(|code| format!("({code})"))
+        Some((format!("(|| -> Option<XeNum> {{ Some({}) }})()", numbers?), general?))
     }
 
     fn as_numbers(&mut self, expr: &TypedExpression) -> Option<String> {
@@ -2148,6 +2178,25 @@ impl CodeGenerator {
 struct Local {
     ty: XeType,
     cell: bool,
+}
+
+fn updated(op: BinaryOperator, read: &str, number: &str, any: &str) -> String {
+    let symbol = op.symbol();
+    let general = format!("let __xe_v = xe_binary({symbol:?}, __xe_old, __xe_v); {any}");
+    let math = match op {
+        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => format!("__xe_a {symbol} __xe_b"),
+        BinaryOperator::Divide => "xe_div(__xe_a, __xe_b)".to_string(),
+        _ => return format!("let __xe_old = {read}; {general}"),
+    };
+    format!(
+        "let __xe_old = {read}; if let (XeValue::Number(__xe_a), XeValue::Number(__xe_b)) = (&__xe_old, &__xe_v) {{ let (__xe_a, __xe_b) = (*__xe_a, *__xe_b); let __xe_n = {math}; {number} }} else {{ {general} }}"
+    )
+}
+
+fn make_object(display: &str, id: &str, fields: &str, methods: &str, is_enum: bool, values: &str) -> String {
+    format!(
+        "{{ static SHAPE: XeShape = XeShape {{ name: {display:?}, id: {id:?}, fields: &[{fields}], methods: {methods}, is_enum: {is_enum} }}; xe_make_object(&SHAPE, vec![{values}]) }}"
+    )
 }
 
 fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
