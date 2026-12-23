@@ -55,6 +55,10 @@ name = "lsp"
 path = "tests/unit/lsp_test.rs"
 
 [[test]]
+name = "debugger"
+path = "tests/unit/debugger_test.rs"
+
+[[test]]
 name = "std_csv"
 path = "tests/unit/std_csv_test.rs"
 

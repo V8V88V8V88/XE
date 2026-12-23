@@ -72,6 +72,8 @@ shape 2: 20 (too big)
 - **Exact integers.** Whole numbers are 64-bit, and `2 ** 53 + 1` stays exact. Numbers with a decimal point are 64-bit floats.
 - **Standard library included.** Text, lists, maps, sets, math, files, JSON, CSV, HTTP, regex, hashing, logging, command-line flags and subprocesses, all without imports.
 - **Modules.** `import geometry` or `from helpers import format_name`, linked into one binary.
+- **Tasks and channels.** `parallel(f, items)` uses every core, and tasks never share data by accident.
+- **A debugger.** Breakpoints, stepping and variables, in VS Code or with `xe debug`.
 - **Tests next to the code.** Write `test "name":` blocks in any file and run them with `xe test`.
 
 ## Install
@@ -114,6 +116,7 @@ xe test
 | `xe run <file>` | Compile and run a program. Builds are cached. |
 | `xe compile <file> -o <out>` | Build an optimized native executable. |
 | `xe compile <file>` | Print the generated Rust code. |
+| `xe debug <file>` | Run a program step by step and look at its variables. |
 | `xe test [path]` | Run the test blocks and `*_test.xe` files under a path. |
 | `xe fmt [path]` | Fix indentation, trailing spaces and blank lines in `.xe` files. `--check` only lists them. |
 | `xe update` | Install the latest release. |

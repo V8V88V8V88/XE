@@ -5,6 +5,8 @@ Editor support for the [XE programming language](https://xe-lang.vercel.app): an
 ## Features
 
 - With XE 0.3.7 or newer, through `xe lsp`: errors and warnings while you type, quick fixes, hover with types, type hints, completion with auto-import, parameter hints, go to definition, find references, rename, outline, formatting and a button to run tests
+- With XE 0.3.8 or newer: a debugger with breakpoints, stepping, variables and values on hover. Press <kbd>F5</kbd> in an `.xe` file
+- A ▶ button that runs the file
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, function and struct definitions
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`

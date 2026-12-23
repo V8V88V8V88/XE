@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use crate::ast::*;
 use crate::builtins::{Builtin, StdModule};
@@ -63,6 +64,10 @@ pub struct CodeGenerator {
     /// Optional runtime modules the program needs.
     std_modules: Vec<StdModule>,
     uses_tasks: bool,
+    pub debug: bool,
+    pub stops: Vec<Option<(PathBuf, usize)>>,
+    quiet: bool,
+    global_files: HashMap<String, String>,
     rebuilt: String,
     rebuilt_count: usize,
     temp_counter: usize,
@@ -92,6 +97,10 @@ impl CodeGenerator {
             builtin_values: Vec::new(),
             std_modules: Vec::new(),
             uses_tasks: false,
+            debug: false,
+            stops: Vec::new(),
+            quiet: false,
+            global_files: HashMap::new(),
             rebuilt: String::new(),
             rebuilt_count: 0,
             temp_counter: 0,
@@ -110,7 +119,7 @@ impl CodeGenerator {
         self.emit("// Program\n");
         self.emit("// ---------------------------------------------------------------------------\n\n");
 
-        let promoted = promoted_globals(program);
+        let promoted = if self.debug { HashSet::new() } else { promoted_globals(program) };
         let main_locals: Vec<(String, XeType)> = program
             .globals
             .iter()
@@ -211,6 +220,9 @@ impl CodeGenerator {
 
         self.line("fn xe_main() {");
         self.indent_level += 1;
+        if self.debug {
+            self.line("let __xe_frame = xe_debug_enter(\"main program\");");
+        }
         for (name, ty) in &main_locals {
             self.line(&format!(
                 "let mut {}: {} = {};",
@@ -238,14 +250,19 @@ impl CodeGenerator {
             self.generate_builtin_value(builtin);
         }
 
+        if self.debug {
+            self.generate_debug_support(&globals);
+        }
         self.emit("static XE_LOCATIONS: &[(&str, usize, &str)] = &[\n");
         let locations = std::mem::take(&mut self.locations);
         for (file, line, text) in &locations {
             self.emit(&format!("    ({file:?}, {line}, {text:?}),\n"));
         }
         self.emit("];\n\n");
-        if self.uses_tasks {
-            self.emit("fn xe_main_and_tasks() {\n    xe_main();\n    xe_finish_tasks();\n}\n\n");
+        if self.uses_tasks || self.debug {
+            let begin = if self.debug { "    xe_debug_begin();\n" } else { "" };
+            let finish = if self.uses_tasks { "    xe_finish_tasks();\n" } else { "" };
+            self.emit(&format!("fn xe_main_and_tasks() {{\n{begin}    xe_main();\n{finish}}}\n\n"));
             self.emit("fn main() {\n    xe_start(xe_main_and_tasks);\n}\n");
             let rebuilt = std::mem::take(&mut self.rebuilt);
             self.emit(&rebuilt);
@@ -323,7 +340,7 @@ impl CodeGenerator {
         // that might not have been assigned.
         let mut scope: HashMap<String, Local> = HashMap::new();
         for (param, ty) in params {
-            if self.cells.contains(param) {
+            if self.is_cell(param) {
                 let code = self.binding(param, ty, &local_name(param));
                 self.line(&code);
             }
@@ -340,6 +357,11 @@ impl CodeGenerator {
         let saved_try_depth = std::mem::replace(&mut self.try_depth, 0);
         let saved_loops = std::mem::take(&mut self.loop_try_depths);
 
+        if self.debug {
+            let names = params.iter().chain(locals).map(|(name, _)| name.clone()).collect::<Vec<_>>();
+            let code = self.debug_frame(&display_name(name), &names);
+            self.line(&code);
+        }
         for s in body {
             self.generate_statement(s);
         }
@@ -655,6 +677,13 @@ impl CodeGenerator {
         if !matches!(stmt.kind, TypedStatementKind::While { .. }) && self.current_location != 0 {
             self.line(&format!("xe_loc({});", self.current_location));
         }
+        let main_check = matches!(&stmt.kind, TypedStatementKind::If { condition, .. } if reads_main_flag(condition));
+        let quiet = self.quiet;
+        self.quiet |= main_check;
+        let stop = self.debug_stop(stmt);
+        if !stop.is_empty() && !matches!(stmt.kind, TypedStatementKind::While { .. }) {
+            self.line(&stop);
+        }
 
         match &stmt.kind {
             TypedStatementKind::Assignment { name, value } => {
@@ -678,7 +707,7 @@ impl CodeGenerator {
             TypedStatementKind::While { condition, body } => {
                 let location = self.current_location;
                 let cond = self.expr_as(condition, &XeType::Boolean);
-                self.line(&format!("while {{ xe_loc({location}); {cond} }} {{"));
+                self.line(&format!("while {{ xe_loc({location}); {stop}{cond} }} {{"));
                 self.generate_loop_body(body, &[], "");
                 self.line("}");
             }
@@ -856,6 +885,7 @@ impl CodeGenerator {
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::EnumDef { .. } => {}
         }
+        self.quiet = quiet;
     }
 
     fn generate_match(&mut self, subject: &TypedExpression, cases: &[TypedMatchCase]) {
@@ -1347,6 +1377,11 @@ impl CodeGenerator {
             self.line(bindings.trim_end());
             let scope = self.scope_for(variables);
             self.scopes.push(scope);
+            if self.debug {
+                let names = variables.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+                let code = self.debug_scope(&names);
+                self.line(&code);
+            }
         }
         for s in body {
             self.generate_statement(s);
@@ -1383,6 +1418,9 @@ impl CodeGenerator {
             "let {flow}: XeFlow<{result_type}> = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> XeFlow<{result_type}> {{"
         ));
         self.try_depth += 1;
+        if self.debug {
+            self.line("    let __xe_try = xe_debug_try();");
+        }
         self.generate_block(body);
         self.try_depth -= 1;
         self.line("    XeFlow::Normal");
@@ -1877,6 +1915,11 @@ impl CodeGenerator {
         }
 
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+        if self.debug {
+            let names = captures.iter().filter(|name| !params.contains(name)).chain(params).cloned().collect::<Vec<_>>();
+            binds.push_str(&self.debug_frame("<lambda>", &names));
+            binds.push_str(&format!(" xe_debug_lambda({}); ", self.current_location));
+        }
         let body = self.expr_as(body, &XeType::Unknown);
         self.scopes = saved_scopes;
         self.cells = saved_cells;
@@ -2260,6 +2303,13 @@ impl CodeGenerator {
         let saved_loops = std::mem::take(&mut self.loop_try_depths);
         let saved_output = std::mem::take(&mut self.output);
         let saved_indent = std::mem::replace(&mut self.indent_level, 1);
+        if self.debug {
+            let mut names = outer_captures.clone();
+            names.extend(params.iter().cloned());
+            names.extend(locals.iter().map(|(name, _)| name.clone()));
+            let code = self.debug_frame(name, &names);
+            self.line(&code);
+        }
         for statement in body {
             self.generate_statement(statement);
         }
@@ -2382,7 +2432,7 @@ impl CodeGenerator {
     fn local_for(&self, name: &str, ty: &XeType) -> Local {
         Local {
             ty: ty.clone(),
-            cell: self.cells.contains(name),
+            cell: self.is_cell(name),
         }
     }
 
@@ -2394,7 +2444,7 @@ impl CodeGenerator {
     }
 
     fn binding(&self, name: &str, ty: &XeType, value: &str) -> String {
-        if self.cells.contains(name) {
+        if self.is_cell(name) {
             format!(
                 "let {}: XeCell<{}> = xe_cell_of({});",
                 local_name(name),
@@ -2407,7 +2457,7 @@ impl CodeGenerator {
     }
 
     fn declaration(&self, name: &str, ty: &XeType) -> String {
-        if self.cells.contains(name) {
+        if self.is_cell(name) {
             format!("let {}: XeCell<{}> = xe_cell();", local_name(name), ty.to_rust_type())
         } else {
             format!(
@@ -2417,6 +2467,88 @@ impl CodeGenerator {
                 default_value(ty)
             )
         }
+    }
+
+    fn is_cell(&self, name: &str) -> bool {
+        self.debug || self.cells.contains(name)
+    }
+
+    fn debug_scope(&self, names: &[String]) -> String {
+        let mut copies = String::new();
+        let mut items = Vec::new();
+        for name in names {
+            let Some(local) = self.local(name).filter(|local| local.cell) else {
+                continue;
+            };
+            let shown = display_name(name);
+            if shown.contains("__xe") || !shown.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                continue;
+            }
+            let variable = local_name(name);
+            copies.push_str(&format!("let {variable} = {variable}.clone(); "));
+            let value = convert("value", &local.ty, &XeType::Unknown);
+            items.push(format!("({shown:?}, xe_debug_read(&{variable}, |value| {value}))"));
+        }
+        format!(
+            "let __xe_scope = {{ {copies}xe_debug_scope(Rc::new(move || vec![{}])) }};",
+            items.join(", ")
+        )
+    }
+
+    fn debug_frame(&self, name: &str, names: &[String]) -> String {
+        format!("let __xe_frame = xe_debug_enter({name:?}); {}", self.debug_scope(names))
+    }
+
+    fn debug_stop(&mut self, stmt: &TypedStatement) -> String {
+        if !self.debug || self.quiet || self.current_location == 0 {
+            return String::new();
+        }
+        if let TypedStatementKind::Assignment { name, .. } = &stmt.kind {
+            if name == crate::compiler::MAIN_RAN {
+                return String::new();
+            }
+            if let Some(file) = &stmt.span.source_name
+                && self.local(name).is_none()
+            {
+                self.global_files.entry(name.clone()).or_insert_with(|| file.to_string());
+            }
+        }
+        if !self.unpack_stack.is_empty() {
+            return String::new();
+        }
+        let id = self.current_location;
+        self.stops.resize(self.stops.len().max(id + 1), None);
+        self.stops[id] = stmt.span.source_name.as_ref().map(|file| (PathBuf::from(file.to_string()), stmt.span.line));
+        format!("xe_debug({id}); ")
+    }
+
+    fn generate_debug_support(&mut self, globals: &[(String, XeType)]) {
+        self.std_modules.push(StdModule::Debug);
+        let mut items = String::new();
+        for (name, ty) in globals {
+            let shown = display_name(name);
+            if !shown.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                continue;
+            }
+            let key = global_key(name);
+            let read = if ty.is_scalar_copy() {
+                format!("{key}.get()")
+            } else {
+                format!("{key}.with(|cell| xe_debug_peek(cell).clone())")
+            };
+            let file = self.global_files.get(name).cloned().unwrap_or_default();
+            items.push_str(&format!(
+                "        ({file:?}, {shown:?}, {read}.map(|value| {})),\n",
+                convert("value", ty, &XeType::Unknown)
+            ));
+        }
+        self.emit(&format!(
+            "static XE_DEBUG_BREAKS: [std::sync::atomic::AtomicBool; {count}] = [const {{ std::sync::atomic::AtomicBool::new(false) }}; {count}];\n\n",
+            count = self.locations.len()
+        ));
+        self.emit(&format!(
+            "fn xe_debug_globals() -> Vec<(&'static str, &'static str, Option<XeValue>)> {{\n    vec![\n{items}    ]\n}}\n\n"
+        ));
     }
 
     fn line(&mut self, s: &str) {
@@ -2429,6 +2561,14 @@ impl CodeGenerator {
 
     fn emit(&mut self, s: &str) {
         self.output.push_str(s);
+    }
+}
+
+fn reads_main_flag(condition: &TypedExpression) -> bool {
+    match &condition.kind {
+        TypedExpressionKind::Identifier(name) => name == crate::compiler::MAIN_RAN,
+        TypedExpressionKind::UnaryOp { operand, .. } => reads_main_flag(operand),
+        _ => false,
     }
 }
 

@@ -61,17 +61,19 @@ struct ImportScope {
 pub enum CompileMode {
     Program,
     Tests,
+    Debug,
 }
 
 pub struct CompiledProgram {
     pub code: String,
     pub tests: Vec<String>,
+    pub stops: Vec<Option<(PathBuf, usize)>>,
 }
 
 pub const TEST_BLOCK_VARIABLE: &str = "XE_TEST_BLOCK";
 pub const TEST_DONE_EXIT_CODE: i32 = 86;
 pub const TEST_DONE_VARIABLE: &str = "XE_TEST_DONE";
-const MAIN_RAN: &str = "0main_ran";
+pub const MAIN_RAN: &str = "0main_ran";
 
 pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
     let mut compiler = ModuleCompiler::new(mode == CompileMode::Tests);
@@ -90,9 +92,11 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
     })?;
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
+    codegen.debug = mode == CompileMode::Debug;
     Ok(CompiledProgram {
         code: codegen.generate(&typed_program),
         tests,
+        stops: codegen.stops,
     })
 }
 
@@ -468,7 +472,7 @@ impl ModuleCompiler {
             span: end.clone(),
         };
         match mode {
-            CompileMode::Program => {
+            CompileMode::Program | CompileMode::Debug => {
                 if let Some(main) = entry_main(&entry.program)? {
                     let symbol = &entry.exports[main];
                     let statement = |kind: StatementKind| Statement { kind, span: end.clone() };
