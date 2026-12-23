@@ -1222,3 +1222,45 @@ from 2026-12-18T10:01:00Z to 2026-12-18T10:02:00Z
 WARN   1
 ERROR  1
 ```
+
+### Notes Server
+
+Source: `examples/notes_server.xe`
+
+A web page with a form that adds notes, and a JSON address for each note.
+
+```xe
+notes = {}
+next_id = 1
+
+fun home(request):
+    items = join([f"<li>{html_escape(note)}</li>" for note in values(notes)], "")
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": f"<h1>Notes</h1><ul>{items}</ul><form method=post action=/add><input name=note></form>",
+    }
+
+fun add(request):
+    global next_id
+    notes[next_id] = trim(get(request["form"], "note", ""))
+    next_id += 1
+    return {"status": 303, "headers": {"Location": "/"}}
+
+fun show(request):
+    id = request["params"]["id"]
+    for key, note in items(notes):
+        if convert(key, "text") == id:
+            return {"id": key, "note": note}
+    return {"status": 404, "body": {"error": "no such note"}}
+
+print("Open http://localhost:8080 and press Ctrl+C to stop")
+http_serve(8080, {
+    "GET /": home,
+    "POST /add": add,
+    "GET /notes/{id}": show,
+})
+```
+
+Run it, open <http://localhost:8080> and add a note. The first one is then also at
+`/notes/1`, as `{"id":1,"note":"buy milk"}`.

@@ -57,6 +57,21 @@ fn xe_builtin_url_decode(text: &str) -> String {
     }
 }
 
+fn xe_builtin_html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 enum XeNetHandle {
     Listener(std::net::TcpListener),
     Connection(XeNetConnection),
@@ -192,7 +207,7 @@ fn xe_builtin_tcp_connect(host: &str, port: XeNum) -> XeNum {
     xe_net_add(XeNetHandle::Connection(XeNetConnection::new(stream)))
 }
 
-fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
+fn xe_net_listen(port: XeNum, host: Option<&str>) -> std::net::TcpListener {
     let port = port.f();
     let port = xe_net_port(port);
     let host = host.unwrap_or("127.0.0.1");
@@ -201,9 +216,13 @@ fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
     match std::net::TcpListener::bind((bare, port)) {
-        Ok(listener) => xe_net_add(XeNetHandle::Listener(listener)),
+        Ok(listener) => listener,
         Err(e) => xe_raise("IOError", &format!("cannot listen on {}:{}: {}", host, port, e)),
     }
+}
+
+fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
+    xe_net_add(XeNetHandle::Listener(xe_net_listen(port, host)))
 }
 
 fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {

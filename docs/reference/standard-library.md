@@ -330,6 +330,7 @@ token = base64_encode(random_bytes(24))             # for session ids, reset lin
 | `http_post(url, body, headers)` | Send a POST request with a text body |
 | `http_request(method, url, headers, body)` | Send any request |
 | `url_encode(text)`, `url_decode(text)` | Percent-encoding for URLs |
+| `html_escape(text)` | Text that is safe to put into an HTML page |
 
 `headers` is an optional map. Every request returns `{"status": ..., "headers": ..., "body": ...}`
 with header names in lower case. A status such as 404 is not an error; failing to get a
@@ -346,6 +347,75 @@ if response["status"] == 200:
     for user in from_json(response["body"]):
         print(user["name"])
 ```
+
+## HTTP server
+
+`http_serve(port, routes, host)` answers HTTP requests until the program is stopped. `routes`
+is a map from a method and path to the function that handles it. `host` defaults to
+`"127.0.0.1"`, which accepts requests from this computer only; pass `"0.0.0.0"` to accept
+them from the network.
+
+```xe
+fun home(request):
+    return "Welcome!"
+
+fun greet(request):
+    return {"hello": request["params"]["name"]}
+
+print("Open http://localhost:8080")
+http_serve(8080, {
+    "GET /": home,
+    "GET /hello/{name}": greet,
+})
+```
+
+A route such as `"/about"` without a method matches every method. `{name}` matches one part
+of the path, and `{path...}` at the end matches everything that is left. When several routes
+match, the one with the fewest placeholders at the start wins. Instead of a map you can pass one
+function, which then gets every request.
+
+The function gets the request as a map:
+
+| Key | Value |
+| --- | --- |
+| `"method"`, `"path"` | `"GET"`, `"/hello/Ada"` (decoded, without the query) |
+| `"params"` | The parts of the path matched by `{name}` |
+| `"query"` | The values after `?` in the URL |
+| `"headers"` | The headers, with names in lower case |
+| `"form"` | The fields of a submitted HTML form |
+| `"body"` | The body as text; use `from_json(request["body"])` for JSON |
+| `"client"` | The address of the client |
+
+What it returns becomes the response:
+
+| Returned value | Response |
+| --- | --- |
+| text | The text, as `text/plain` |
+| a list, struct or other map | The value as JSON |
+| `none` | An empty response with status 204 |
+| `{"status": 200, "headers": ..., "body": ...}` | Exactly that; `headers` and `body` can be left out |
+| `{"status": 200, "file": "logo.png"}` | The contents of a file, or 404 if it does not exist |
+
+To send HTML, set the content type, or return a `file` that ends in `.html`. Pass anything
+that came from a visitor through `html_escape()` first, so it cannot add its own tags:
+
+```xe
+fun page(title):
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": f"<h1>{html_escape(title)}</h1>",
+    }
+```
+
+Unknown paths get a 404 and wrong methods a 405. If a function fails, the client gets a plain
+500, the error is printed to standard error, and the server goes on.
+
+Requests are handled one at a time, so functions can safely change top-level variables. Slow
+clients do not hold up the others, but a slow function does: use [tasks](/guide/concurrency) for
+long work. A request can have a body of up to 10 MB and has to arrive within 30 seconds, and up to
+256 clients can be connected at once. Paths containing `..` are rejected. For HTTPS, put the
+server behind a reverse proxy such as Caddy or nginx.
 
 ## TCP sockets
 

@@ -1990,15 +1990,18 @@ fn xe_start(program: fn()) {
         .unwrap_or_else(|_| xe_guarded(program));
     let _ = io::stdout().flush();
     if let Err((payload, location)) = outcome {
-        let message = xe_panic_message(payload);
-        match XE_LOCATIONS.get(location) {
-            Some((file, line, text)) if *line > 0 => {
-                eprintln!("Runtime error in {} at line {}: {}", file, line, message);
-                eprintln!("    {}", text.trim());
-            }
-            _ => eprintln!("Runtime error: {}", message),
-        }
+        xe_report(&xe_panic_message(payload), location);
         std::process::exit(1);
+    }
+}
+
+fn xe_report(message: &str, location: usize) {
+    match XE_LOCATIONS.get(location) {
+        Some((file, line, text)) if *line > 0 => {
+            eprintln!("Runtime error in {} at line {}: {}", file, line, message);
+            eprintln!("    {}", text.trim());
+        }
+        _ => eprintln!("Runtime error: {}", message),
     }
 }
 

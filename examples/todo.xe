@@ -20,7 +20,8 @@ while running:
     print("2. Clear all")
     print("3. Exit")
 
-    choice = input("Choose an option: ")
+    write("Choose an option: ")
+    choice = read_line()
 
     if choice == "1":
         new_task = input("What needs to be done? ")
@@ -29,7 +30,7 @@ while running:
     elif choice == "2":
         tasks = []
         print("List cleared.")
-    elif choice == "3":
+    elif choice == "3" or choice == none:
         running = false
     else:
         print("Invalid choice, try again.")

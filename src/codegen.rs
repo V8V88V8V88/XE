@@ -2174,10 +2174,14 @@ impl CodeGenerator {
     }
 
     fn use_module(&mut self, builtin: Builtin) {
-        if let Some(module) = builtin.module()
-            && !self.std_modules.contains(&module) {
-                self.std_modules.push(module);
+        let Some(module) = builtin.module() else {
+            return;
+        };
+        for module in module.needs().iter().chain([&module]) {
+            if !self.std_modules.contains(module) {
+                self.std_modules.push(*module);
             }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

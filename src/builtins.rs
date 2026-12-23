@@ -123,6 +123,7 @@ pub enum Builtin {
     HttpRequest,
     UrlEncode,
     UrlDecode,
+    HtmlEscape,
     TcpConnect,
     TcpListen,
     TcpAccept,
@@ -130,6 +131,7 @@ pub enum Builtin {
     TcpReceive,
     TcpReceiveLine,
     TcpClose,
+    HttpServe,
     Spawn,
     Wait,
     Parallel,
@@ -193,6 +195,7 @@ pub enum StdModule {
     Json,
     Csv,
     Net,
+    Server,
     Task,
     Regex,
     Crypto,
@@ -200,6 +203,13 @@ pub enum StdModule {
 }
 
 impl StdModule {
+    pub fn needs(self) -> &'static [StdModule] {
+        match self {
+            StdModule::Server => &[StdModule::Net, StdModule::Json],
+            _ => &[],
+        }
+    }
+
     pub fn source(self) -> &'static str {
         match self {
             StdModule::Io => include_str!("runtime/std_io.rs"),
@@ -209,6 +219,7 @@ impl StdModule {
             StdModule::Json => include_str!("runtime/std_json.rs"),
             StdModule::Csv => include_str!("runtime/std_csv.rs"),
             StdModule::Net => include_str!("runtime/std_net.rs"),
+            StdModule::Server => include_str!("runtime/std_server.rs"),
             StdModule::Task => include_str!("runtime/std_task.rs"),
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
             StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
@@ -372,6 +383,7 @@ impl Builtin {
         Builtin::HttpRequest,
         Builtin::UrlEncode,
         Builtin::UrlDecode,
+        Builtin::HtmlEscape,
         Builtin::TcpConnect,
         Builtin::TcpListen,
         Builtin::TcpAccept,
@@ -379,6 +391,7 @@ impl Builtin {
         Builtin::TcpReceive,
         Builtin::TcpReceiveLine,
         Builtin::TcpClose,
+        Builtin::HttpServe,
         Builtin::Spawn,
         Builtin::Wait,
         Builtin::Parallel,
@@ -561,6 +574,7 @@ impl Builtin {
             Builtin::HttpRequest => "http_request",
             Builtin::UrlEncode => "url_encode",
             Builtin::UrlDecode => "url_decode",
+            Builtin::HtmlEscape => "html_escape",
             Builtin::TcpConnect => "tcp_connect",
             Builtin::TcpListen => "tcp_listen",
             Builtin::TcpAccept => "tcp_accept",
@@ -568,6 +582,7 @@ impl Builtin {
             Builtin::TcpReceive => "tcp_receive",
             Builtin::TcpReceiveLine => "tcp_receive_line",
             Builtin::TcpClose => "tcp_close",
+            Builtin::HttpServe => "http_serve",
             Builtin::Spawn => "spawn",
             Builtin::Wait => "wait",
             Builtin::Parallel => "parallel",
@@ -689,6 +704,7 @@ impl Builtin {
             | Builtin::HttpRequest
             | Builtin::UrlEncode
             | Builtin::UrlDecode
+            | Builtin::HtmlEscape
             | Builtin::TcpConnect
             | Builtin::TcpListen
             | Builtin::TcpAccept
@@ -696,6 +712,7 @@ impl Builtin {
             | Builtin::TcpReceive
             | Builtin::TcpReceiveLine
             | Builtin::TcpClose => Some(StdModule::Net),
+            Builtin::HttpServe => Some(StdModule::Server),
             Builtin::Spawn
             | Builtin::Wait
             | Builtin::Parallel
@@ -856,6 +873,7 @@ impl Builtin {
             Builtin::HttpRequest => sig(2, Some(4), vec![Text, Text, Map, Text], Map),
             Builtin::UrlEncode => sig(1, Some(1), vec![Text], Text),
             Builtin::UrlDecode => sig(1, Some(1), vec![Text], Text),
+            Builtin::HtmlEscape => sig(1, Some(1), vec![Text], Text),
             Builtin::TcpConnect => sig(2, Some(2), vec![Text, Number], Number),
             Builtin::TcpListen => sig(1, Some(2), vec![Number, Text], Number),
             Builtin::TcpAccept => sig(1, Some(1), vec![Number], Number),
@@ -863,6 +881,7 @@ impl Builtin {
             Builtin::TcpReceive => sig(1, Some(2), vec![Number, Number], Unknown),
             Builtin::TcpReceiveLine => sig(1, Some(1), vec![Number], Unknown),
             Builtin::TcpClose => sig(1, Some(1), vec![Number], Void),
+            Builtin::HttpServe => sig(2, Some(3), vec![Number, Unknown, Text], Void),
             Builtin::Spawn => sig(1, None, vec![Unknown], Number),
             Builtin::Wait => sig(1, Some(1), vec![Unknown], Unknown),
             Builtin::Parallel => sig(2, Some(3), vec![Unknown, Unknown, Number], List),

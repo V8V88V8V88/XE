@@ -1620,8 +1620,14 @@ fn main() {
                     std::os::unix::process::CommandExt::arg0(&mut command, file);
                 }
             }
+            command.args(&args[3..]);
+            #[cfg(unix)]
+            if matches!(program, ProgramBinary::Cached(_)) {
+                let problem = std::os::unix::process::CommandExt::exec(&mut command);
+                eprintln!("Failed to run program: {problem}");
+                std::process::exit(1);
+            }
             let run_result = command
-                .args(&args[3..])
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())
