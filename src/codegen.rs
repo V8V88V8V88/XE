@@ -1662,6 +1662,12 @@ impl CodeGenerator {
                 let args = self.dynamic_args(args);
                 let keywords = self.keyword_args(keywords);
                 let fallback = match fallback {
+                    Some(function)
+                        if !self.uses_tasks
+                            && matches!(&function.kind, TypedExpressionKind::BuiltinRef(builtin) if builtin.module() == Some(StdModule::Task)) =>
+                    {
+                        "None".to_string()
+                    }
                     Some(function) => format!("Some({})", self.expr_as(function, &XeType::Unknown)),
                     None => "None".to_string(),
                 };

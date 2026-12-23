@@ -3274,7 +3274,14 @@ impl SemanticAnalyzer {
             self.report.function_values.insert(function_name.to_string());
             Some(TypedExpressionKind::FunctionRef(function_name.to_string()))
         } else {
-            Builtin::from_name(function_name).map(TypedExpressionKind::BuiltinRef)
+            let builtin = Builtin::from_name(function_name);
+            if matches!(builtin, Some(Builtin::Spawn | Builtin::Parallel | Builtin::Channel))
+                && !self.method_names.contains_key(method)
+                && !self.structs.values().any(|fields| fields.iter().any(|field| field == method))
+            {
+                self.uses_tasks = true;
+            }
+            builtin.map(TypedExpressionKind::BuiltinRef)
         };
         let fallback = fallback.map(|kind| {
             Box::new(TypedExpression {

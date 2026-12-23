@@ -1,5 +1,3 @@
-# A small web server that keeps notes in memory.
-
 notes = {}
 next_id = 1
 

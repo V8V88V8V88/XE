@@ -420,7 +420,8 @@ Unknown paths get a 404 and wrong methods a 405. If a function fails, the client
 Requests are handled one at a time, so functions can safely change top-level variables. Slow
 clients do not hold up the others, but a slow function does: use [tasks](/guide/concurrency) for
 long work. A request can have a body of up to 10 MB and has to arrive within 30 seconds, and up to
-256 clients can be connected at once. Paths containing `..` are rejected. For HTTPS, put the
+256 clients can be connected at once. Paths that try to leave their folder, with `..`, `//` or an encoded slash (`%2F`), are
+rejected, so it is safe to pass `{path...}` to `path_join`. For HTTPS, put the
 server behind a reverse proxy such as Caddy or nginx.
 
 ## TCP sockets

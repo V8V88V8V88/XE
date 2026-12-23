@@ -15,7 +15,10 @@ fun count_primes(limit):
     return found
 
 print(parallel(count_primes, [1000, 2000, 3000, 4000]))
-# [168, 303, 430, 550]
+```
+
+```text
+[168, 303, 430, 550]
 ```
 
 It uses as many tasks as the computer has cores. A third argument sets the number yourself, which is useful when the work is mostly waiting: `parallel(http_get, urls, 20)`.
@@ -32,7 +35,12 @@ fun area(width, height):
 
 task = spawn(area, 3, 4)
 print("the task is running")
-print(wait(task)) # 12
+print(wait(task))
+```
+
+```text
+the task is running
+12
 ```
 
 `wait` also takes a list of tasks and returns the list of their results. Each task can be waited for once.
@@ -55,8 +63,13 @@ fun change(items):
     append(items, 4)
     return items
 
-print(wait(spawn(change, scores))) # [1, 2, 3, 4]
-print(total, scores)               # 0 [1, 2, 3]
+print(wait(spawn(change, scores)))
+print(total, scores)
+```
+
+```text
+[1, 2, 3, 4]
+0 [1, 2, 3]
 ```
 
 Use the result of the task, or a channel, to get information out of it. In `parallel`, one task handles several items, so do not count on what a top-level variable holds from one item to the next.
@@ -84,7 +97,11 @@ for n in range(1, 6):
 close(jobs)
 wait(workers)
 
-print(sorted([receive(results) for _ in range(5)])) # [1, 4, 9, 16, 25]
+print(sorted([receive(results) for _ in range(5)]))
+```
+
+```text
+[1, 4, 9, 16, 25]
 ```
 
 `channel(10)` makes a channel that holds at most 10 values. `send` waits while it is full, which keeps a fast sender from filling the memory.
@@ -99,16 +116,22 @@ Connections and listeners can be used from any task, so a server can handle each
 server = tcp_listen(8080)
 
 fun answer(client):
-    line = tcp_receive_line(client)
-    tcp_send(client, f"you said: {line}\n")
-    tcp_close(client)
+    try:
+        line = tcp_receive_line(client)
+        tcp_send(client, f"you said: {line}\n")
+    catch problem:
+        log_warn(problem)
+    finally:
+        tcp_close(client)
 
 while true:
     spawn(answer, tcp_accept(server))
 ```
 
+This server never waits for its tasks, so `answer` handles its own errors.
+
 ## Good to know
 
 - Each task is an operating system thread. Hundreds are fine; for thousands of small jobs, use `parallel`.
-- Functions, lambdas and functions that remember variables can all be sent to a task.
+- Functions, lambdas, structs and functions that remember variables can all be sent to a task. To call a method in one, use a lambda: `parallel(lambda n: point.moved(n), steps)`.
 - Lines printed by different tasks never mix within a line, but their order can change from run to run.

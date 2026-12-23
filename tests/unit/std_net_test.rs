@@ -602,7 +602,7 @@ while true:
 base = f"http://127.0.0.1:{port}"
 fun show(response):
     print(response["status"], get(response["headers"], "content-type", ""), trim(response["body"]))
-for path in ["/", "/", "/hello/A%20B?x=1&y=a+b", "/hello/me", "/hello/", "/page?q=%3Cb%3E", "/site/index.html", "/site/none.css", "/site/%2e%2e/secret.txt", "/site/..%5csecret.txt", "/fails", "/splits?v=a%0d%0ab", "/none", "/health", "/any", "/make", "/zz", "/%zz"]:
+for path in ["/", "/", "/hello/A%20B?x=1&y=a+b", "/hello/me", "/hello/", "/page?q=%3Cb%3E", "/site/index.html", "/site/none.css", "/site/%2e%2e/secret.txt", "/site/..%5csecret.txt", "/site//site/index.html", "/site/%2fsite/index.html", "/site/a%5cb", "/fails", "/splits?v=a%0d%0ab", "/none", "/health", "/any", "/make", "/zz", "/%zz"]:
     write(path, "")
     show(http_get(base + path))
 made = http_post(base + "/make", "[1, 2]")
@@ -638,6 +638,9 @@ exit(0)
 /site/none.css 404 text/plain; charset=utf-8 404 Not Found
 /site/%2e%2e/secret.txt 400 text/plain; charset=utf-8 400 Bad Request
 /site/..%5csecret.txt 400 text/plain; charset=utf-8 400 Bad Request
+/site//site/index.html 404 text/plain; charset=utf-8 404 Not Found
+/site/%2fsite/index.html 400 text/plain; charset=utf-8 400 Bad Request
+/site/a%5cb 400 text/plain; charset=utf-8 400 Bad Request
 /fails 500 text/plain; charset=utf-8 500 Internal Server Error
 /splits?v=a%0d%0ab 500 text/plain; charset=utf-8 500 Internal Server Error
 /none 204  

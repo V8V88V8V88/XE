@@ -262,8 +262,12 @@ fn xe_server_target(target: &str) -> Option<(String, Vec<String>, String)> {
     let parts: Option<Vec<String>> =
         path.strip_prefix('/')?.split('/').map(|part| xe_server_decode(part, false)).collect();
     let parts = parts?;
+    let drive = |part: &String| cfg!(windows) && part.as_bytes().get(1) == Some(&b':');
+    if parts.iter().any(|part| part.contains(['/', '\\']) || drive(part)) {
+        return None;
+    }
     let path = format!("/{}", parts.join("/"));
-    if path.split(['/', '\\']).any(|part| part == ".." || part == ".") {
+    if parts.iter().any(|part| part == ".." || part == ".") {
         return None;
     }
     Some((path, parts, query.to_string()))
@@ -478,7 +482,7 @@ impl XeServerRoute {
                     rank.push(1);
                     found.push((XeValue::from(name.as_str()), XeValue::from(given.as_str())));
                 }
-                XeServerPart::Rest(name) => {
+                XeServerPart::Rest(name) if !given.is_empty() || index + 1 == parts.len() => {
                     rank.push(2);
                     found.push((XeValue::from(name.as_str()), XeValue::from(parts[index..].join("/"))));
                     return Some((rank, found));
