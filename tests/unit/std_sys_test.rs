@@ -882,3 +882,73 @@ fn flag_messages_use_the_program_name_from_xe_run() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dates_with_a_fixed_offset() {
+    let source = r#"moment = timestamp(2026, 12, 25, 0, 0, 0, "+05:30")
+print(moment == timestamp(2026, 12, 24, 18, 30))
+print(format_date(moment, "%F %T %z"))
+print(format_date(moment, "%F %T %z %A %s", "+05:30"))
+print(format_date(moment, "%F %T %z", "-03:45"))
+print(date(moment, "+05:30")["day"], date(moment)["day"], date(moment, "UTC")["hour"])
+print(timestamp(2026, 12, 25, 1, 2, 3.5, "-01:00"))
+for zone in ["Paris", "", "+5:30", "+05:60", "+24:00", "05:30", "+0530", "+é:00"]:
+    try:
+        date(0, zone)
+    catch ValueError as e:
+        print(e)
+"#;
+    assert_eq!(
+        output_of(source),
+        r#"true
+2026-12-24 18:30:00 +0000
+2026-12-25 00:00:00 +0530 Friday 1798137000
+2026-12-24 14:45:00 -0345
+25 24 18
+1798164123.5
+unknown time zone "Paris"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone ""; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "+5:30"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "+05:60"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "+24:00"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "05:30"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "+0530"; use "UTC", "local" or an offset like "+05:30"
+unknown time zone "+é:00"; use "UTC", "local" or an offset like "+05:30"
+"#
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn dates_in_the_local_time_zone() {
+    let source = r#"fun show(moment):
+    return format_date(moment, "%F %T %z", "local")
+print(show(timestamp(2026, 1, 15, 12)))
+print(show(timestamp(2026, 7, 15, 12)))
+print(date(timestamp(2026, 1, 1, 2), "local")["year"])
+for parts in [[1, 15, 8], [7, 15, 8], [3, 8, 1], [3, 8, 2], [3, 8, 3], [11, 1, 0], [11, 1, 1], [11, 1, 2]]:
+    month, day, hour = parts
+    moment = timestamp(2026, month, day, hour, 30, 0, "local")
+    print(month, day, hour, "->", show(moment), moment)
+"#;
+    let new_york = support::run_with_env(source, "", &[], &[("TZ", "EST5EDT,M3.2.0,M11.1.0")]);
+    assert_eq!(
+        new_york.stdout,
+        "2026-01-15 07:00:00 -0500
+2026-07-15 08:00:00 -0400
+2025
+1 15 8 -> 2026-01-15 08:30:00 -0500 1768483800
+7 15 8 -> 2026-07-15 08:30:00 -0400 1784118600
+3 8 1 -> 2026-03-08 01:30:00 -0500 1772951400
+3 8 2 -> 2026-03-08 03:30:00 -0400 1772955000
+3 8 3 -> 2026-03-08 03:30:00 -0400 1772955000
+11 1 0 -> 2026-11-01 00:30:00 -0400 1793507400
+11 1 1 -> 2026-11-01 01:30:00 -0400 1793511000
+11 1 2 -> 2026-11-01 02:30:00 -0500 1793518200
+",
+        "{}",
+        new_york.stderr
+    );
+    let india = support::run_with_env(source, "", &[], &[("TZ", "IST-5:30")]);
+    assert!(india.stdout.starts_with("2026-01-15 17:30:00 +0530\n2026-07-15 17:30:00 +0530\n2026\n"), "{}", india.stdout);
+}

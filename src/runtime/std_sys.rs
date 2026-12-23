@@ -33,6 +33,7 @@ struct XeSysDate {
     weekday: i64,
     yearday: i64,
     epoch: i64,
+    offset: i64,
 }
 
 fn xe_builtin_env(name: Option<&str>, default: Option<&XeValue>) -> XeValue {
@@ -195,7 +196,103 @@ fn xe_sys_days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
-fn xe_sys_date(timestamp: f64) -> XeSysDate {
+#[cfg(unix)]
+fn xe_sys_local_offset(epoch: i64) -> i64 {
+    #[repr(C)]
+    struct Parts {
+        numbers: [std::ffi::c_int; 9],
+        rest: [usize; 8],
+    }
+    unsafe extern "C" {
+        fn tzset();
+        fn localtime_r(time: *const i64, parts: *mut Parts) -> *mut Parts;
+    }
+    let mut parts = Parts {
+        numbers: [0; 9],
+        rest: [0; 8],
+    };
+    let known = unsafe {
+        tzset();
+        !localtime_r(&epoch, &mut parts).is_null()
+    };
+    if !known {
+        return 0;
+    }
+    let [second, minute, hour, day, month, year, ..] = parts.numbers.map(i64::from);
+    let local = xe_sys_days_from_civil(year + 1900, month + 1, day) * 86400 + hour * 3600 + minute * 60 + second;
+    local - epoch
+}
+
+#[cfg(windows)]
+fn xe_sys_local_offset(epoch: i64) -> i64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SystemTimeToTzSpecificLocalTime(zone: *const u8, time: *const [u16; 8], local: *mut [u16; 8]) -> i32;
+    }
+    let (year, month, day) = xe_sys_civil_from_days(epoch.div_euclid(86400));
+    let near = if (1602..9999).contains(&year) { year } else { 2000 + year.rem_euclid(400) };
+    let rest = epoch.rem_euclid(86400);
+    let day_number = xe_sys_days_from_civil(near, month, day);
+    let weekday = (day_number + 4).rem_euclid(7);
+    let time = [near, month, weekday, day, rest / 3600, rest % 3600 / 60, rest % 60, 0].map(|part| part as u16);
+    let mut local = [0u16; 8];
+    if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &time, &mut local) } == 0 {
+        return 0;
+    }
+    let [year, month, _, day, hour, minute, second, _] = local.map(i64::from);
+    let local = xe_sys_days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+    local - (day_number * 86400 + rest)
+}
+
+enum XeSysZone {
+    Fixed(i64),
+    Local,
+}
+
+impl XeSysZone {
+    fn new(name: Option<&str>) -> XeSysZone {
+        let name = name.unwrap_or("UTC");
+        if name == "UTC" {
+            return XeSysZone::Fixed(0);
+        }
+        if name == "local" {
+            return XeSysZone::Local;
+        }
+        let sign = match name.as_bytes().first() {
+            Some(b'+') => 1,
+            Some(b'-') => -1,
+            _ => 0,
+        };
+        if sign != 0
+            && let Some((hours, minutes)) = name[1..].split_once(':')
+            && [hours, minutes].iter().all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()))
+            && let (Ok(hours), Ok(minutes)) = (hours.parse::<i64>(), minutes.parse::<i64>())
+            && hours < 24
+            && minutes < 60
+        {
+            return XeSysZone::Fixed(sign * (hours * 3600 + minutes * 60));
+        }
+        xe_raise("ValueError", &format!(
+            "unknown time zone {name:?}; use \"UTC\", \"local\" or an offset like \"+05:30\""
+        ))
+    }
+
+    fn offset(&self, epoch: i64) -> i64 {
+        match self {
+            XeSysZone::Fixed(offset) => *offset,
+            XeSysZone::Local => xe_sys_local_offset(epoch),
+        }
+    }
+
+    fn offset_of_clock(&self, clock: i64) -> i64 {
+        let before = self.offset(clock - 86400);
+        let after = self.offset(clock + 86400);
+        [before, after].into_iter().find(|offset| self.offset(clock - offset) == *offset).unwrap_or(before)
+    }
+}
+
+fn xe_sys_date(timestamp: f64, zone: Option<&str>) -> XeSysDate {
+    let zone = XeSysZone::new(zone);
     if !timestamp.is_finite() || timestamp.abs() > XE_SYS_MAX_TIMESTAMP {
         xe_raise("ValueError", &format!(
             "timestamp is out of range, got {}",
@@ -203,8 +300,9 @@ fn xe_sys_date(timestamp: f64) -> XeSysDate {
         ));
     }
     let epoch = timestamp.floor() as i64;
-    let days = epoch.div_euclid(86400);
-    let rest = epoch.rem_euclid(86400);
+    let offset = zone.offset(epoch);
+    let days = (epoch + offset).div_euclid(86400);
+    let rest = (epoch + offset).rem_euclid(86400);
     let (year, month, day) = xe_sys_civil_from_days(days);
     XeSysDate {
         year,
@@ -216,11 +314,12 @@ fn xe_sys_date(timestamp: f64) -> XeSysDate {
         weekday: (days + 3).rem_euclid(7),
         yearday: days - xe_sys_days_from_civil(year, 1, 1) + 1,
         epoch,
+        offset,
     }
 }
 
-fn xe_builtin_date(timestamp: Option<XeNum>) -> XeValue {
-    let date = xe_sys_date(timestamp.map_or_else(xe_sys_now, XeNum::f));
+fn xe_builtin_date(timestamp: Option<XeNum>, zone: Option<&str>) -> XeValue {
+    let date = xe_sys_date(timestamp.map_or_else(xe_sys_now, XeNum::f), zone);
     let field = |name: &str, value: i64| (XeValue::from(name), XeValue::from(value));
     xe_make_map(vec![
         field("year", date.year),
@@ -238,8 +337,8 @@ fn xe_sys_year_text(year: i64) -> String {
     if year < 0 { format!("-{:04}", -year) } else { format!("{:04}", year) }
 }
 
-fn xe_builtin_format_date(timestamp: XeNum, format: &str) -> String {
-    let date = xe_sys_date(timestamp.f());
+fn xe_builtin_format_date(timestamp: XeNum, format: &str, zone: Option<&str>) -> String {
+    let date = xe_sys_date(timestamp.f(), zone);
     let weekday = XE_SYS_WEEKDAYS[date.weekday as usize];
     let month = XE_SYS_MONTHS[(date.month - 1) as usize];
     let mut out = String::new();
@@ -273,6 +372,11 @@ fn xe_builtin_format_date(timestamp: XeNum, format: &str) -> String {
                 out.push_str(&format!("{:02}:{:02}:{:02}", date.hour, date.minute, date.second))
             }
             Some('s') => out.push_str(&date.epoch.to_string()),
+            Some('z') => {
+                let minutes = date.offset.abs() / 60;
+                let sign = if date.offset < 0 { '-' } else { '+' };
+                out.push_str(&format!("{sign}{:02}{:02}", minutes / 60, minutes % 60));
+            }
             Some('%') => out.push('%'),
             Some(other) => {
                 xe_raise("ValueError", &format!("unknown date format directive '%{}'", other))
@@ -301,7 +405,9 @@ fn xe_builtin_timestamp(
     hour: Option<XeNum>,
     minute: Option<XeNum>,
     second: Option<XeNum>,
+    zone: Option<&str>,
 ) -> XeNum {
+    let zone = XeSysZone::new(zone);
     let max_year = XE_SYS_MAX_YEAR as i64;
     let year = xe_sys_date_part(year, "year", -max_year, max_year, "");
     let month = xe_sys_date_part(month, "month", 1, 12, "");
@@ -317,7 +423,8 @@ fn xe_builtin_timestamp(
         ));
     }
     let whole = xe_sys_days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60;
-    XeNum::Int(whole) + second
+    let offset = zone.offset_of_clock(whole + second.f() as i64);
+    XeNum::Int(whole - offset) + second
 }
 
 fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
@@ -538,7 +645,7 @@ fn xe_sys_log(level: usize, args: Vec<XeValue>) {
         return;
     }
     let message = args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
-    let date = xe_sys_date(xe_sys_now());
+    let date = xe_sys_date(xe_sys_now(), None);
     let line = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z {:<5} {}\n",
         date.year,

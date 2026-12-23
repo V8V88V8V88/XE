@@ -165,4 +165,4 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 The following areas are currently under development or not yet implemented:
 
 *   **Nested Definitions**: Enums must be defined at the top level of a module, and a struct defined inside a function cannot use that function's variables.
-*   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.
+*   **Standard Library**: Dates can be in UTC, the local time zone or a fixed offset, but not in named zones such as `Europe/Paris`. `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.

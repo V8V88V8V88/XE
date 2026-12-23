@@ -25,11 +25,16 @@ pub fn scratch_dir() -> PathBuf {
 
 /// Runs an XE program with the given standard input and program arguments.
 pub fn run_full(source: &str, input: &str, args: &[&str]) -> Outcome {
+    run_with_env(source, input, args, &[])
+}
+
+pub fn run_with_env(source: &str, input: &str, args: &[&str], variables: &[(&str, &str)]) -> Outcome {
     let dir = scratch_dir();
     let file = dir.join("input.xe");
     fs::write(&file, source).expect("write source");
     let mut child = Command::new(env!("CARGO_BIN_EXE_xe"))
         .env("XE_CACHE_DIR", std::env::temp_dir().join("xe_test_cache"))
+        .envs(variables.iter().copied())
         .arg("run")
         .arg(&file)
         .args(args)

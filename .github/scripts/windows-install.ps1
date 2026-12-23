@@ -61,6 +61,28 @@ try {
     $output = & $xe run "$work\hello.xe" | Out-String
     Check 'xe run works' ($output.Trim() -eq 'hello from windows')
 
+    $zone = (Get-TimeZone).Id
+    Set-TimeZone -Id 'Eastern Standard Time'
+    Set-Content "$work\system.xe" @'
+print(format_date(timestamp(2026, 1, 15, 12), "%F %T %z", "local"))
+print(format_date(timestamp(2026, 7, 15, 12), "%F %T %z", "local"))
+print(timestamp(2026, 11, 1, 1, 30, 0, "local"), date(-20000000000, "local")["year"])
+print(parallel(lambda n: n * n, [1, 2, 3]))
+spawn(lambda: http_serve(8799, {"GET /": lambda request: "served"}))
+while true:
+    try:
+        print(http_get("http://127.0.0.1:8799/")["body"])
+        break
+    catch IOError as e:
+        sleep(0.1)
+exit(0)
+'@
+    $output = & $xe run "$work\system.xe" | Out-String
+    Set-TimeZone -Id $zone
+    Write-Host $output
+    $expected = '2026-01-15 07:00:00 -0500', '2026-07-15 08:00:00 -0400', '1793511000 1336', '[1, 4, 9]', 'served'
+    Check 'local time, tasks and the HTTP server work' (($output.Trim() -split '\r?\n') -join '|' -eq ($expected -join '|'))
+
     Forget
     $window = Start-Process "$work\xe.exe" -PassThru
     $deadline = (Get-Date).AddSeconds(90)

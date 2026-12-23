@@ -9,7 +9,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [x] Faster structs: field names are stored once per struct, not in every value
 - [x] Faster list keys in maps and sets
 - [x] An HTTP server module with request parsing and routing
-- [ ] Local time zones
+- [x] Local time zones
 - [ ] A debugger: pause a program on a line of your `.xe` file, step through it and look at the variables
 - [x] Concurrency
 - [x] Golden-file tests: one `.xe` file per test with its expected output or error next to it, and a command that updates the expected files when the output changes on purpose

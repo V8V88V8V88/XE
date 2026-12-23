@@ -162,22 +162,28 @@ it does not exist, and failing to open or write it raises an `IOError`.
 | `time()` | Seconds since 1970-01-01 UTC, with fractions |
 | `clock()` | Seconds from a clock that never goes backwards, for measuring durations |
 | `sleep(seconds)` | Pause the program |
-| `date()`, `date(timestamp)` | Parts of a moment as a map |
-| `format_date(timestamp, format)` | Format a moment as text |
-| `timestamp(year, month, day, hour, minute, second)` | Seconds since 1970 for a date (the time parts are optional) |
+| `date()`, `date(timestamp, zone)` | Parts of a moment as a map |
+| `format_date(timestamp, format, zone)` | Format a moment as text |
+| `timestamp(year, month, day, hour, minute, second, zone)` | Seconds since 1970 for a date (the time parts are optional) |
 
-Dates are in **UTC**; local time zones are not supported yet. `date` returns
+`zone` is `"local"` for the time zone of the computer, `"UTC"`, or an offset such as
+`"+05:30"`. Without it, dates are in **UTC**. `date` returns
 `{"year", "month", "day", "hour", "minute", "second", "weekday", "yearday"}`, where
 `weekday` is `0` for Monday through `6` for Sunday.
 
-`format_date` understands `%Y %y %m %d %e %H %M %S %j %a %A %b %B %F %T %s %%`:
+`format_date` understands `%Y %y %m %d %e %H %M %S %j %a %A %b %B %F %T %z %s %%`:
 
 ```xe
 start = clock()
-print(format_date(time(), "%A %d %B %Y, %H:%M UTC"))
+print(format_date(time(), "%A %d %B %Y, %H:%M", "local"))
+print(format_date(time(), "%F %T %z", "+05:30"))
 print(format_date(timestamp(2000, 2, 29), "%F"))   # 2000-02-29
 print(f"took {clock() - start:.3f} s")
 ```
+
+`"local"` follows daylight saving time. When clocks go back, an hour happens twice and
+`timestamp` picks the first one; when they go forward, a time that is skipped moves ahead by
+the same amount.
 
 ## Files and directories
 
