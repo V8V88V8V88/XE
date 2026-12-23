@@ -786,16 +786,22 @@ impl CodeGenerator {
                 }
                 let value = self.expr_as(value, &XeType::Unknown);
                 let object = self.expr_as(object, &XeType::Unknown);
+                let short = short_list(index);
                 let index = self.expr_as(index, &XeType::Unknown);
+                let (index, suffix) = match short_items(short, &index) {
+                    Some(items) => (format!("&[{items}]"), "_list"),
+                    None => (index, ""),
+                };
                 let update = match op {
                     Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, xe_index(&__xe_o, &__xe_k), __xe_v); ",
-                        op.symbol()
+                        "let __xe_v = xe_binary({:?}, xe_index{suffix}(&__xe_o, {}__xe_k), __xe_v); ",
+                        op.symbol(),
+                        if suffix.is_empty() { "&" } else { "" }
                     ),
                     None => String::new(),
                 };
                 self.line(&format!(
-                    "{{ let __xe_v = {value}; let __xe_o = {object}; let __xe_k = {index}; {update}xe_set_index(&__xe_o, __xe_k, __xe_v); }}"
+                    "{{ let __xe_v = {value}; let __xe_o = {object}; let __xe_k = {index}; {update}xe_set_index{suffix}(&__xe_o, __xe_k, __xe_v); }}"
                 ));
             }
             TypedStatementKind::FieldAssignment {
@@ -1679,7 +1685,10 @@ impl CodeGenerator {
                 };
                 let code = self.with_operands(
                     &[(object, target, Pass::Ref), (index, XeType::Unknown, Pass::Ref)],
-                    |_, r| format!("{}(&{}, &{})", function, r[0], r[1]),
+                    |_, r| match short_items(short_list(index), &r[1]) {
+                        Some(items) if function == "xe_index" => format!("xe_index_list(&{}, &[{items}])", r[0]),
+                        _ => format!("{}(&{}, &{})", function, r[0], r[1]),
+                    },
                 );
                 convert(&code, &XeType::Unknown, &expr.ty)
             }
@@ -1970,9 +1979,13 @@ impl CodeGenerator {
             }
             BinaryOperator::In | BinaryOperator::NotIn => {
                 let negate = if op == BinaryOperator::NotIn { "!" } else { "" };
+                let short = short_list(left);
                 self.with_operands(
                     &[(left, left.ty.clone(), Pass::Ref), (right, right.ty.clone(), Pass::Ref)],
-                    |_, r| format!("({}xe_in(&{}, &{}))", negate, r[0], r[1]),
+                    |_, r| match short_items(short, &r[0]) {
+                        Some(items) => format!("({negate}xe_in_list(&[{items}], &{}))", r[1]),
+                        None => format!("({negate}xe_in(&{}, &{}))", r[0], r[1]),
+                    },
                 )
             }
             _ => {
@@ -2042,7 +2055,9 @@ impl CodeGenerator {
             })
             .collect();
         let returns_text = builtin_result_type(builtin, &signature.return_type) == XeType::Text;
+        let short = args.get(1).is_some_and(short_list);
         self.with_operands(&operands, |_, a| {
+            let items = a.get(1).and_then(|code| short_items(short, code));
             let optional = |i: usize| match a.get(i) {
                 Some(code) => format!("Some({code})"),
                 None => "None".to_string(),
@@ -2054,6 +2069,11 @@ impl CodeGenerator {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
+                Builtin::Add if items.is_some() => format!("xe_add_list(&{}, &[{}])", a[0], items.unwrap_or("")),
+                Builtin::Get if items.is_some() => {
+                    let default = a.get(2).map_or("None".to_string(), |default| format!("Some(&{default})"));
+                    format!("xe_get_list(&{}, &[{}], {default})", a[0], items.unwrap_or(""))
+                }
                 Builtin::Get => match a.get(2) {
                     Some(default) => format!("xe_builtin_get(&{}, &{}, Some(&{default}))", a[0], a[1]),
                     None => format!("xe_builtin_get(&{}, &{}, None)", a[0], a[1]),
@@ -2410,6 +2430,15 @@ impl CodeGenerator {
     fn emit(&mut self, s: &str) {
         self.output.push_str(s);
     }
+}
+
+fn short_list(expr: &TypedExpression) -> bool {
+    matches!(&expr.kind, TypedExpressionKind::List(items) if (1..=8).contains(&items.len()))
+}
+
+fn short_items(short: bool, code: &str) -> Option<&str> {
+    let code = code.strip_prefix('(').and_then(|code| code.strip_suffix(')')).unwrap_or(code);
+    code.strip_prefix("xe_list(vec![")?.strip_suffix("])").filter(|_| short)
 }
 
 #[derive(Clone)]

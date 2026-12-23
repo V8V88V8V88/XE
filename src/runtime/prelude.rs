@@ -771,7 +771,9 @@ enum XeKey {
     Frac(i64, u32),
     Text(String),
     Boolean(bool),
-    List(Vec<XeKey>),
+    Pair(i64, i64),
+    Whole(Box<[i64]>),
+    List(Box<[XeKey]>),
     Enum(XeEnumKey),
 }
 
@@ -847,11 +849,16 @@ impl XeKey {
                     return Err("a list that contains itself cannot be used as a map key or set item".to_string());
                 }
                 open.push(address);
-                let keys = items
-                    .borrow()
-                    .iter()
-                    .map(|item| XeKey::build(&item, open))
-                    .collect::<Result<Vec<_>, _>>();
+                let items = items.borrow();
+                let whole = match &*items {
+                    XeItems::Ints(numbers) => XeKey::whole(numbers.len(), numbers.iter().map(|n| Some(*n))),
+                    items => XeKey::whole(items.len(), items.iter().map(|item| xe_as_whole(&item))),
+                };
+                if let Some(key) = whole {
+                    open.pop();
+                    return Ok(key);
+                }
+                let keys = items.iter().map(|item| XeKey::build(&item, open)).collect::<Result<_, _>>();
                 open.pop();
                 Ok(XeKey::List(keys?))
             }
@@ -875,8 +882,21 @@ impl XeKey {
         }
     }
 
+    fn whole(count: usize, mut numbers: impl Iterator<Item = Option<i64>>) -> Option<XeKey> {
+        if count == 2 {
+            return Some(XeKey::Pair(numbers.next()??, numbers.next()??));
+        }
+        numbers.collect::<Option<_>>().map(XeKey::Whole)
+    }
+
+    fn of_items(items: &[XeValue]) -> Option<XeKey> {
+        XeKey::whole(items.len(), items.iter().map(xe_as_whole))
+    }
+
     fn to_value(&self) -> XeValue {
         match self {
+            XeKey::Pair(a, b) => xe_list_of(XeItems::Ints([*a, *b].into())),
+            XeKey::Whole(numbers) => xe_list_of(XeItems::Ints(numbers.iter().copied().collect())),
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
             XeKey::Float(key) => XeValue::Number(key.number),
             XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
@@ -885,6 +905,13 @@ impl XeKey {
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
             XeKey::Enum(key) => key.value.clone(),
         }
+    }
+}
+
+fn xe_as_whole(value: &XeValue) -> Option<i64> {
+    match value {
+        XeValue::Number(number) => number.as_whole(),
+        _ => None,
     }
 }
 
@@ -1008,6 +1035,14 @@ impl<V> Default for XeMap<V> {
             operations: 0,
             probes: 0,
         }
+    }
+}
+
+impl XeMap<()> {
+    fn add(&mut self, key: XeKey) -> bool {
+        let before = self.live;
+        self.insert(key, ());
+        self.live > before
     }
 }
 
@@ -2440,6 +2475,55 @@ fn xe_truthy(value: &XeValue) -> bool {
     }
 }
 
+fn xe_in_list(items: &[XeValue], container: &XeValue) -> bool {
+    let key = match container {
+        XeValue::Set(_) | XeValue::Map(_) => XeKey::of_items(items),
+        _ => None,
+    };
+    match (key, container) {
+        (Some(key), XeValue::Set(set)) => set.borrow().get(&key).is_some(),
+        (Some(key), XeValue::Map(map)) => map.borrow().get(&key).is_some(),
+        _ => xe_in(&xe_list(items.to_vec()), container),
+    }
+}
+
+fn xe_index_list(object: &XeValue, items: &[XeValue]) -> XeValue {
+    if let XeValue::Map(map) = object
+        && let Some(key) = XeKey::of_items(items)
+        && let Some(value) = map.borrow().get(&key)
+    {
+        return value.clone();
+    }
+    xe_index(object, &xe_list(items.to_vec()))
+}
+
+fn xe_set_index_list(object: &XeValue, items: &[XeValue], value: XeValue) {
+    if let XeValue::Map(map) = object
+        && let Some(key) = XeKey::of_items(items)
+    {
+        map.borrow_mut().insert(key, value);
+        return;
+    }
+    xe_set_index(object, xe_list(items.to_vec()), value)
+}
+
+fn xe_get_list(target: &XeValue, items: &[XeValue], default: Option<&XeValue>) -> XeValue {
+    if let XeValue::Map(map) = target
+        && let Some(key) = XeKey::of_items(items)
+    {
+        let found = map.borrow().get(&key).cloned();
+        return found.unwrap_or_else(|| default.cloned().unwrap_or(XeValue::None));
+    }
+    xe_builtin_get(target, &xe_list(items.to_vec()), default)
+}
+
+fn xe_add_list(set: &XeValue, items: &[XeValue]) -> bool {
+    match (set, XeKey::of_items(items)) {
+        (XeValue::Set(set), Some(key)) => set.borrow_mut().add(key),
+        _ => xe_builtin_add(set, &xe_list(items.to_vec())),
+    }
+}
+
 fn xe_in(item: &XeValue, container: &XeValue) -> bool {
     xe_builtin_contains(container, item)
 }
@@ -3703,12 +3787,7 @@ fn xe_builtin_add(set: &XeValue, item: &XeValue) -> bool {
         xe_raise("TypeError", &format!("add() expected a set, got {}{}", set.type_name(), hint));
     };
     let item = XeKey::from_value(item);
-    let mut set = set.borrow_mut();
-    if set.get(&item).is_some() {
-        return false;
-    }
-    set.insert(item, ());
-    true
+    set.borrow_mut().add(item)
 }
 
 fn xe_builtin_union(a: &XeValue, b: &XeValue) -> XeValue {

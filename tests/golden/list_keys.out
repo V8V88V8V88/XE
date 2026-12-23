@@ -1,0 +1,22 @@
+{[1, 2]: "b", [2, 1]: "c", [1, 2, 3]: "d", []: "empty", [7]: "one", [1.5, 2]: "half", [[1, 2], 3]: "nested", ["x", 1]: "text", [true, 1]: "bool", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]: "long"}
+10
+b b b b b b
+true true false false true true
+b none none here text
+b! text!
+key [5, 5] not found in map
+key ["y", 5] not found in map
+true false true true false
+{[3, 4], [3, 4.5], ["a"]} 3 true true false
+false false
+[[1, 2], [1.5, 2], [2, 1]]
+true false
+true false true
+list index must be a number, got list
+list index must be a number, got list
+add() expected a set, got list; use append() for lists
+get() expected a map, got list
+a map cannot be used as a map key or set item; use a number, text, boolean or list
+contains() expected a list, text, map, set or struct, got number
+{[1, 1]: 2, [2, 2]: 1}
+{["a", 1]: 2}
