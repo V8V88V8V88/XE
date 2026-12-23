@@ -707,6 +707,7 @@ pub struct TypedProgram {
     /// Module-level variables and their storage types.
     pub globals: Vec<(String, XeType)>,
     pub cells: Vec<String>,
+    pub uses_tasks: bool,
 }
 
 #[derive(Debug, Clone)]

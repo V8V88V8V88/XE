@@ -370,6 +370,21 @@ while true:
     tcp_close(client)
 ```
 
+## Tasks and channels
+
+| Function | Purpose |
+| --- | --- |
+| `parallel(f, items, tasks)` | Call `f` on every item, several at a time, and return the results in order; `tasks` defaults to the number of processor cores |
+| `spawn(f, ...)` | Start `f` with the other arguments in a new task; returns the task |
+| `wait(task)` | Wait for a task, or a list of tasks, and return the result; raises the task's error if it failed |
+| `channel(limit)` | A new channel, holding at most `limit` values if given |
+| `send(channel, value)` | Put a copy of a value into a channel, waiting while it is full |
+| `receive(channel)` | Take the oldest value, waiting for one; `none` once the channel is closed and empty |
+| `close(channel)` | Say that no more values will be sent |
+
+A task works on copies of its arguments and of the top-level variables. See
+[Concurrency](/guide/concurrency) for examples.
+
 ## Regular expressions
 
 | Function | Purpose |

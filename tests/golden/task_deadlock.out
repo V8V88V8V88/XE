@@ -1,0 +1,10 @@
+the program is stuck: every task is waiting for another one
+the program is stuck: every task is waiting for another one
+none
+the program is stuck: every task is waiting for another one
+1 none
+channel 2 is closed
+--- errors
+Runtime error in task_deadlock.xe at line 27: the program is stuck: every task is waiting for another one
+    spawn(stuck, c)
+--- exit code 1

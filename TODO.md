@@ -11,7 +11,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 - [ ] An HTTP server module with request parsing and routing
 - [ ] Local time zones
 - [ ] A debugger: pause a program on a line of your `.xe` file, step through it and look at the variables
-- [ ] Concurrency
+- [x] Concurrency
 - [x] Golden-file tests: one `.xe` file per test with its expected output or error next to it, and a command that updates the expected files when the output changes on purpose
 - [x] Differential tests that run the same program in XE and Python and compare the output
 

@@ -1,0 +1,98 @@
+struct Point:
+    x: int
+    y = 0
+    fun sum(self):
+        return self.x + self.y
+
+enum Color:
+    Red
+    Mix(a, b)
+
+BASE = 100
+settings = {"k": [1, 2], "big": range(20), [1, 2]: "listkey"}
+hits = 0
+
+fun work(n, extra = 5):
+    global hits
+    hits += 1
+    settings["k"].append(n)
+    return [n * BASE + extra, hits, settings["k"]]
+
+fun fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+t = spawn(work, 3)
+u = spawn(work, 4, 6)
+print(wait(t), wait([u]))
+print(hits, settings)
+
+print(parallel(fib, range(20)))
+print(parallel(lambda n: n * BASE, [1, 2, 3], 2))
+print(parallel(upper, ["a", "b"]))
+
+fun make(prefix):
+    total = 0
+    fun add(n, sep = prefix + "-"):
+        nonlocal total
+        total += n
+        return prefix + sep + convert(total, "text")
+    return add
+
+adder = make("p")
+print(adder(5))
+print(wait(spawn(adder, 10)), wait(spawn(adder, 1, ":")))
+print(adder(1))
+
+fun outer():
+    fun fact(n):
+        if n <= 1:
+            return 1
+        return n * fact(n - 1)
+    return parallel(fact, [5, 6, 7])
+print(outer())
+
+p = Point(1, 2)
+q = wait(spawn(lambda v: [v, v.sum(), Point(v.x + 1)], p))
+print(q, q[0] == p)
+print(wait(spawn(lambda c: [c == Color.Red, Color.Red, Color.Mix(c, 2)], Color.Red)))
+
+loop = [1]
+loop.append(loop)
+back = wait(spawn(lambda v: [v, length(v), v[1][1][0]], loop))
+print(back)
+shared = [0]
+pair = [shared, shared]
+got = wait(spawn(lambda v: v, pair))
+got[0].append(9)
+print(got, pair)
+print(wait(spawn(lambda s, m, n, f, t, b: [s, m, n, f, t, b], {3, 1}, {1: none}, fraction(1, 3), 2.5, "long text that is not inline at all", true)))
+
+ch = channel()
+fun producer(ch, n):
+    for i in range(n):
+        send(ch, {"i": i})
+    close(ch)
+spawn(producer, ch, 4)
+while true:
+    item = receive(ch)
+    if item == none:
+        break
+    print(item)
+print(receive(ch))
+
+jobs = channel(2)
+results = channel()
+fun worker(id):
+    while true:
+        job = receive(jobs)
+        if job == none:
+            return id
+        send(results, job * job)
+workers = [spawn(worker, i) for i in range(3)]
+for n in range(10):
+    send(jobs, n)
+close(jobs)
+print(wait(workers))
+print(sorted([receive(results) for _ in range(10)]))

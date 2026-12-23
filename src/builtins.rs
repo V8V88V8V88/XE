@@ -130,6 +130,13 @@ pub enum Builtin {
     TcpReceive,
     TcpReceiveLine,
     TcpClose,
+    Spawn,
+    Wait,
+    Parallel,
+    Channel,
+    Send,
+    Receive,
+    Close,
     RegexTest,
     RegexFind,
     RegexFindAll,
@@ -186,6 +193,7 @@ pub enum StdModule {
     Json,
     Csv,
     Net,
+    Task,
     Regex,
     Crypto,
     Math,
@@ -201,6 +209,7 @@ impl StdModule {
             StdModule::Json => include_str!("runtime/std_json.rs"),
             StdModule::Csv => include_str!("runtime/std_csv.rs"),
             StdModule::Net => include_str!("runtime/std_net.rs"),
+            StdModule::Task => include_str!("runtime/std_task.rs"),
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
             StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
             StdModule::Math => include_str!("runtime/std_math.rs"),
@@ -370,6 +379,13 @@ impl Builtin {
         Builtin::TcpReceive,
         Builtin::TcpReceiveLine,
         Builtin::TcpClose,
+        Builtin::Spawn,
+        Builtin::Wait,
+        Builtin::Parallel,
+        Builtin::Channel,
+        Builtin::Send,
+        Builtin::Receive,
+        Builtin::Close,
         Builtin::RegexTest,
         Builtin::RegexFind,
         Builtin::RegexFindAll,
@@ -552,6 +568,13 @@ impl Builtin {
             Builtin::TcpReceive => "tcp_receive",
             Builtin::TcpReceiveLine => "tcp_receive_line",
             Builtin::TcpClose => "tcp_close",
+            Builtin::Spawn => "spawn",
+            Builtin::Wait => "wait",
+            Builtin::Parallel => "parallel",
+            Builtin::Channel => "channel",
+            Builtin::Send => "send",
+            Builtin::Receive => "receive",
+            Builtin::Close => "close",
             Builtin::RegexTest => "regex_test",
             Builtin::RegexFind => "regex_find",
             Builtin::RegexFindAll => "regex_find_all",
@@ -673,6 +696,13 @@ impl Builtin {
             | Builtin::TcpReceive
             | Builtin::TcpReceiveLine
             | Builtin::TcpClose => Some(StdModule::Net),
+            Builtin::Spawn
+            | Builtin::Wait
+            | Builtin::Parallel
+            | Builtin::Channel
+            | Builtin::Send
+            | Builtin::Receive
+            | Builtin::Close => Some(StdModule::Task),
             Builtin::RegexTest
             | Builtin::RegexFind
             | Builtin::RegexFindAll
@@ -833,6 +863,13 @@ impl Builtin {
             Builtin::TcpReceive => sig(1, Some(2), vec![Number, Number], Unknown),
             Builtin::TcpReceiveLine => sig(1, Some(1), vec![Number], Unknown),
             Builtin::TcpClose => sig(1, Some(1), vec![Number], Void),
+            Builtin::Spawn => sig(1, None, vec![Unknown], Number),
+            Builtin::Wait => sig(1, Some(1), vec![Unknown], Unknown),
+            Builtin::Parallel => sig(2, Some(3), vec![Unknown, Unknown, Number], List),
+            Builtin::Channel => sig(0, Some(1), vec![Number], Number),
+            Builtin::Send => sig(2, Some(2), vec![Number, Unknown], Void),
+            Builtin::Receive => sig(1, Some(1), vec![Number], Unknown),
+            Builtin::Close => sig(1, Some(1), vec![Number], Void),
             Builtin::RegexTest => sig(2, Some(2), vec![Text, Text], Boolean),
             Builtin::RegexFind => sig(2, Some(2), vec![Text, Text], Unknown),
             Builtin::RegexFindAll => sig(2, Some(2), vec![Text, Text], List),

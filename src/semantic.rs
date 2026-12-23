@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::ast::*;
-use crate::builtins::Builtin;
+use crate::builtins::{Builtin, StdModule};
 use crate::error::{Span, XeError, XeErrorKind, XeResult};
 
 /// Analyzes a linked program, then tries to give function parameters and return
@@ -386,6 +386,7 @@ pub struct SemanticAnalyzer {
     seeds: Seeds,
     report: Report,
     recovered: Option<Vec<XeError>>,
+    uses_tasks: bool,
 }
 
 impl SemanticAnalyzer {
@@ -410,6 +411,7 @@ impl SemanticAnalyzer {
             seeds,
             report: Report::default(),
             recovered: None,
+            uses_tasks: false,
         }
     }
 
@@ -653,6 +655,7 @@ impl SemanticAnalyzer {
             statements: typed_statements,
             globals,
             cells: sorted(std::mem::take(&mut self.unit_cells)),
+            uses_tasks: self.uses_tasks,
         })
     }
 
@@ -2201,6 +2204,7 @@ impl SemanticAnalyzer {
                     self.report.function_values.insert(name.clone());
                     (TypedExpressionKind::FunctionRef(name.clone()), XeType::Function)
                 } else if let Some(builtin) = Builtin::from_name(name) {
+                    self.uses_tasks |= builtin.module() == Some(StdModule::Task);
                     (TypedExpressionKind::BuiltinRef(builtin), XeType::Function)
                 } else if name == "pi" {
                     (
@@ -3124,6 +3128,7 @@ impl SemanticAnalyzer {
         args: &[Expression],
         span: &Span,
     ) -> XeResult<(TypedExpressionKind, XeType)> {
+        self.uses_tasks |= builtin.module() == Some(StdModule::Task);
         let (positional, mut keywords) = split_arguments(args);
         let sort_key = match keywords.first() {
             Some((keyword, value, _)) if builtin.takes_key() && keyword.as_str() == "key" => {

@@ -64,27 +64,52 @@ enum XeNetHandle {
 
 struct XeNetConnection {
     stream: std::net::TcpStream,
+    received: std::sync::Mutex<XeNetReceived>,
+}
+
+#[derive(Default)]
+struct XeNetReceived {
     buffer: Vec<u8>,
     closed: bool,
 }
 
 struct XeNetTable {
     next: u64,
-    handles: HashMap<u64, XeNetHandle>,
+    handles: std::collections::BTreeMap<u64, std::sync::Arc<XeNetHandle>>,
 }
 
-thread_local! {
-    static XE_NET_TABLE: RefCell<XeNetTable> = RefCell::new(XeNetTable { next: 1, handles: HashMap::new() });
+static XE_NET_TABLE: std::sync::Mutex<XeNetTable> = std::sync::Mutex::new(XeNetTable {
+    next: 1,
+    handles: std::collections::BTreeMap::new(),
+});
+
+impl XeNetConnection {
+    fn new(stream: std::net::TcpStream) -> XeNetConnection {
+        XeNetConnection {
+            stream,
+            received: std::sync::Mutex::default(),
+        }
+    }
+
+    fn received(&self) -> std::sync::MutexGuard<'_, XeNetReceived> {
+        self.received.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+}
+
+fn xe_net_table() -> std::sync::MutexGuard<'static, XeNetTable> {
+    XE_NET_TABLE.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
 fn xe_net_add(handle: XeNetHandle) -> XeNum {
-    XE_NET_TABLE.with(|table| {
-        let mut table = table.borrow_mut();
-        let id = table.next;
-        table.next += 1;
-        table.handles.insert(id, handle);
-        XeNum::Int(id as i64)
-    })
+    let mut table = xe_net_table();
+    let id = table.next;
+    table.next += 1;
+    table.handles.insert(id, std::sync::Arc::new(handle));
+    XeNum::Int(id as i64)
+}
+
+fn xe_net_handle(id: u64) -> Option<std::sync::Arc<XeNetHandle>> {
+    xe_net_table().handles.get(&id).cloned()
 }
 
 fn xe_net_id(handle: f64, what: &str) -> u64 {
@@ -98,33 +123,14 @@ fn xe_net_id(handle: f64, what: &str) -> u64 {
     handle as u64
 }
 
-fn xe_net_with_connection<R>(handle: f64, body: impl FnOnce(&mut XeNetConnection) -> R) -> R {
+fn xe_net_with_connection<R>(handle: f64, body: impl FnOnce(&XeNetConnection) -> R) -> R {
     let id = xe_net_id(handle, "connection");
-    let taken = XE_NET_TABLE.with(|table| table.borrow_mut().handles.remove(&id));
-    match taken {
-        Some(XeNetHandle::Connection(mut connection)) => {
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&mut connection)));
-            XE_NET_TABLE.with(|table| {
-                table
-                    .borrow_mut()
-                    .handles
-                    .insert(id, XeNetHandle::Connection(connection))
-            });
-            match result {
-                Ok(value) => value,
-                Err(payload) => std::panic::resume_unwind(payload),
-            }
-        }
-        other => {
-            if let Some(other) = other {
-                XE_NET_TABLE.with(|table| table.borrow_mut().handles.insert(id, other));
-            }
-            xe_raise("IOError", &format!(
-                "{} is not an open connection",
-                xe_format_number(handle)
-            ))
-        }
+    match xe_net_handle(id).as_deref() {
+        Some(XeNetHandle::Connection(connection)) => body(connection),
+        _ => xe_raise("IOError", &format!(
+            "{} is not an open connection",
+            xe_format_number(handle)
+        )),
     }
 }
 
@@ -183,11 +189,7 @@ fn xe_builtin_tcp_connect(host: &str, port: XeNum) -> XeNum {
     let port = port.f();
     let port = xe_net_port(port);
     let stream = xe_net_connect(host, port, None);
-    xe_net_add(XeNetHandle::Connection(XeNetConnection {
-        stream,
-        buffer: Vec::new(),
-        closed: false,
-    }))
+    xe_net_add(XeNetHandle::Connection(XeNetConnection::new(stream)))
 }
 
 fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
@@ -207,16 +209,12 @@ fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
 fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {
     let listener = listener.f();
     let id = xe_net_id(listener, "listener");
-    let accepted = XE_NET_TABLE.with(|table| match table.borrow().handles.get(&id) {
+    let accepted = match xe_net_handle(id).as_deref() {
         Some(XeNetHandle::Listener(socket)) => Some(socket.accept()),
         _ => None,
-    });
+    };
     match accepted {
-        Some(Ok((stream, _))) => xe_net_add(XeNetHandle::Connection(XeNetConnection {
-            stream,
-            buffer: Vec::new(),
-            closed: false,
-        })),
+        Some(Ok((stream, _))) => xe_net_add(XeNetHandle::Connection(XeNetConnection::new(stream))),
         Some(Err(e)) => xe_raise("IOError", &format!("cannot accept a connection: {}", e)),
         None => xe_raise("IOError", &format!(
             "{} is not an open listener",
@@ -228,8 +226,8 @@ fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {
 fn xe_builtin_tcp_send(connection: XeNum, text: &str) {
     let connection = connection.f();
     xe_net_with_connection(connection, |conn| {
-        if let Err(e) = io::Write::write_all(&mut conn.stream, text.as_bytes())
-            .and_then(|_| io::Write::flush(&mut conn.stream))
+        if let Err(e) = io::Write::write_all(&mut &conn.stream, text.as_bytes())
+            .and_then(|_| io::Write::flush(&mut &conn.stream))
         {
             xe_raise("IOError", &format!(
                 "cannot send on connection {}: {}",
@@ -240,13 +238,13 @@ fn xe_builtin_tcp_send(connection: XeNum, text: &str) {
     })
 }
 
-fn xe_net_fill(conn: &mut XeNetConnection, handle: f64) -> bool {
+fn xe_net_fill(stream: &std::net::TcpStream, conn: &mut XeNetReceived, handle: f64) -> bool {
     if conn.closed {
         return false;
     }
     let mut chunk = [0u8; 65536];
     loop {
-        match io::Read::read(&mut conn.stream, &mut chunk) {
+        match io::Read::read(&mut &*stream, &mut chunk) {
             Ok(0) => {
                 conn.closed = true;
                 return false;
@@ -274,7 +272,7 @@ fn xe_net_utf8_width(first: u8) -> usize {
 }
 
 /// Decodes and removes up to `limit` bytes from the front of the buffer, keeping an incomplete UTF-8 tail until more data or the end of the stream arrives.
-fn xe_net_take_text(conn: &mut XeNetConnection, limit: usize) -> Option<String> {
+fn xe_net_take_text(conn: &mut XeNetReceived, limit: usize) -> Option<String> {
     let available = conn.buffer.len();
     let end = limit.min(available);
     let take = match std::str::from_utf8(&conn.buffer[..end]) {
@@ -314,14 +312,15 @@ fn xe_builtin_tcp_receive(connection: XeNum, max_bytes: Option<XeNum>) -> XeValu
         }
         None => 65536,
     };
-    xe_net_with_connection(connection, |conn| {
+    xe_net_with_connection(connection, |open| {
+        let conn = &mut *open.received();
         loop {
             if !conn.buffer.is_empty() {
                 if let Some(text) = xe_net_take_text(conn, limit) {
                     return XeValue::from(text);
                 }
             }
-            if !xe_net_fill(conn, connection) && conn.buffer.is_empty() {
+            if !xe_net_fill(&open.stream, conn, connection) && conn.buffer.is_empty() {
                 return XeValue::None;
             }
         }
@@ -330,7 +329,8 @@ fn xe_builtin_tcp_receive(connection: XeNum, max_bytes: Option<XeNum>) -> XeValu
 
 fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
     let connection = connection.f();
-    xe_net_with_connection(connection, |conn| {
+    xe_net_with_connection(connection, |open| {
+        let conn = &mut *open.received();
         let mut searched = 0;
         loop {
             if let Some(pos) = conn.buffer[searched..].iter().position(|&b| b == b'\n') {
@@ -342,7 +342,7 @@ fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
                 return XeValue::from(String::from_utf8_lossy(line).into_owned());
             }
             searched = conn.buffer.len();
-            if !xe_net_fill(conn, connection) {
+            if !xe_net_fill(&open.stream, conn, connection) {
                 if conn.buffer.is_empty() {
                     return XeValue::None;
                 }
@@ -356,8 +356,8 @@ fn xe_builtin_tcp_receive_line(connection: XeNum) -> XeValue {
 fn xe_builtin_tcp_close(handle: XeNum) {
     let handle = handle.f();
     let id = xe_net_id(handle, "connection or listener");
-    let removed = XE_NET_TABLE.with(|table| table.borrow_mut().handles.remove(&id));
-    match removed {
+    let removed = xe_net_table().handles.remove(&id);
+    match removed.as_deref() {
         Some(XeNetHandle::Connection(conn)) => {
             let _ = conn.stream.shutdown(std::net::Shutdown::Both);
         }

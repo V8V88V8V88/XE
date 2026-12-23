@@ -5,6 +5,36 @@ use crate::builtins::{Builtin, StdModule};
 use crate::error::Span;
 
 /// The XE runtime, emitted at the top of every generated program.
+const LOCATION: &str = r"
+static XE_LOCATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[inline(always)]
+fn xe_loc(id: usize) {
+    XE_LOCATION.store(id, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn xe_current_location() -> usize {
+    XE_LOCATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+";
+
+const LOCATION_PER_TASK: &str = r"
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+thread_local! {
+    static XE_LOCATION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline(always)]
+fn xe_loc(id: usize) {
+    XE_LOCATION.set(id);
+}
+
+fn xe_current_location() -> usize {
+    XE_LOCATION.get()
+}
+";
+
 const PRELUDE: &str = include_str!("runtime/prelude.rs");
 
 pub struct CodeGenerator {
@@ -32,6 +62,9 @@ pub struct CodeGenerator {
     builtin_values: Vec<Builtin>,
     /// Optional runtime modules the program needs.
     std_modules: Vec<StdModule>,
+    uses_tasks: bool,
+    rebuilt: String,
+    rebuilt_count: usize,
     temp_counter: usize,
     in_fallback: bool,
     unpack_stack: Vec<String>,
@@ -58,6 +91,9 @@ impl CodeGenerator {
             loop_try_depths: Vec::new(),
             builtin_values: Vec::new(),
             std_modules: Vec::new(),
+            uses_tasks: false,
+            rebuilt: String::new(),
+            rebuilt_count: 0,
             temp_counter: 0,
             in_fallback: false,
             unpack_stack: Vec::new(),
@@ -67,7 +103,9 @@ impl CodeGenerator {
     }
 
     pub fn generate(&mut self, program: &TypedProgram) -> String {
+        self.uses_tasks = program.uses_tasks;
         self.emit(PRELUDE);
+        self.emit(if self.uses_tasks { LOCATION_PER_TASK } else { LOCATION });
         self.emit("\n// ---------------------------------------------------------------------------\n");
         self.emit("// Program\n");
         self.emit("// ---------------------------------------------------------------------------\n\n");
@@ -134,6 +172,9 @@ impl CodeGenerator {
                 ));
             }
             self.emit("}\n\n");
+        }
+        if self.uses_tasks {
+            self.generate_task_globals(&globals);
         }
 
         let mut main_statements = Vec::new();
@@ -203,7 +244,14 @@ impl CodeGenerator {
             self.emit(&format!("    ({file:?}, {line}, {text:?}),\n"));
         }
         self.emit("];\n\n");
-        self.emit("fn main() {\n    xe_start(xe_main);\n}\n");
+        if self.uses_tasks {
+            self.emit("fn xe_main_and_tasks() {\n    xe_main();\n    xe_finish_tasks();\n}\n\n");
+            self.emit("fn main() {\n    xe_start(xe_main_and_tasks);\n}\n");
+            let rebuilt = std::mem::take(&mut self.rebuilt);
+            self.emit(&rebuilt);
+        } else {
+            self.emit("fn main() {\n    xe_start(xe_main);\n}\n");
+        }
 
         for module in std::mem::take(&mut self.std_modules) {
             self.emit("\n");
@@ -341,6 +389,7 @@ impl CodeGenerator {
                 call,
                 if variadic { ")" } else { "" },
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -375,6 +424,7 @@ impl CodeGenerator {
                 None => self.line(&cached_function_value(
                     &symbol,
                     &make_object(&display, &symbol, "", &methods_function, true, "None", ""),
+                    self.uses_tasks,
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -410,6 +460,7 @@ impl CodeGenerator {
                             "xe_user_function({display:?}, vec![{field_literals}], {}, vec![], Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {symbol}({args}) }}))",
                             fields.len()
                         ),
+                        self.uses_tasks,
                     ));
                 }
             }
@@ -465,6 +516,7 @@ impl CodeGenerator {
                 name,
                 args,
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -553,6 +605,7 @@ impl CodeGenerator {
                 max,
                 body
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -1805,6 +1858,7 @@ impl CodeGenerator {
         cells: &[String],
         body: &TypedExpression,
     ) -> String {
+        let captured = self.captured_locals(params, captures);
         let (copies, mut binds, mut scope) = self.capture_environment(params, captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         for (i, param) in params.iter().enumerate() {
@@ -1818,14 +1872,15 @@ impl CodeGenerator {
         self.scopes = saved_scopes;
         self.cells = saved_cells;
 
-        format!(
+        let function = format!(
             "{{ {}xe_function(\"<lambda>\", {n}, Some({n}), Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ xe_loc({}); {}{} }})) }}",
             copies,
             self.current_location,
             binds,
             body,
             n = params.len()
-        )
+        );
+        self.rebuildable(function, &captured, Vec::new())
     }
 
     fn binary_op(
@@ -2138,10 +2193,12 @@ impl CodeGenerator {
         cells: &[String],
         body: &[TypedStatement],
     ) -> String {
-        let default_values = defaults
+        let thunks: Vec<String> = defaults.iter().map(|default| self.expr_as(default, &XeType::Unknown)).collect();
+        let default_values = thunks
             .iter()
-            .map(|default| {
-                let thunk = self.expr_as(default, &XeType::Unknown);
+            .enumerate()
+            .map(|(index, thunk)| {
+                let thunk = if self.uses_tasks { format!("__xe_t{index}.clone()") } else { thunk.clone() };
                 format!(
                     "{{ let __xe_d = {thunk}; Rc::new(move || xe_call(&__xe_d, Vec::new())) as Rc<dyn Fn() -> XeValue> }}"
                 )
@@ -2153,6 +2210,7 @@ impl CodeGenerator {
             .filter(|captured| Some(captured.as_str()) != self_name)
             .cloned()
             .collect::<Vec<_>>();
+        let captured = self.captured_locals(params, &outer_captures);
         let (copies, mut header, mut scope) = self.capture_environment(params, &outer_captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         if let Some(own) = self_name
@@ -2201,11 +2259,96 @@ impl CodeGenerator {
         );
         let function = if variadic { format!("xe_variadic({function})") } else { function };
         let defaults = format!("let __xe_defaults: Vec<Rc<dyn Fn() -> XeValue>> = vec![{default_values}]; ");
-        if self_name.is_some() {
+        let function = if self_name.is_some() {
             format!("{{ {copies}{defaults}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
         } else {
             format!("{{ {copies}{defaults}{function} }}")
+        };
+        self.rebuildable(function, &captured, thunks)
+    }
+
+    fn captured_locals(&self, params: &[String], captures: &[String]) -> Vec<(String, Local)> {
+        captures
+            .iter()
+            .filter(|name| !params.contains(name))
+            .map(|name| {
+                let local = self.local(name).unwrap_or(Local {
+                    ty: XeType::Unknown,
+                    cell: false,
+                });
+                (name.clone(), local)
+            })
+            .collect()
+    }
+
+    fn rebuildable(&mut self, function: String, captured: &[(String, Local)], thunks: Vec<String>) -> String {
+        if !self.uses_tasks {
+            return function;
         }
+        let id = self.rebuilt_count;
+        self.rebuilt_count += 1;
+        let mut params = Vec::new();
+        let mut arguments = Vec::new();
+        let mut saved = Vec::new();
+        let mut restored = Vec::new();
+        for (index, thunk) in thunks.iter().enumerate() {
+            params.push(format!("__xe_t{index}: XeValue"));
+            arguments.push(thunk.clone());
+            saved.push(format!("XeSaved::Value(__xe_t{index}.clone())"));
+            restored.push("saved.value()".to_string());
+        }
+        for (name, Local { ty, cell }) in captured {
+            let local = local_name(name);
+            let rust_type = ty.to_rust_type();
+            arguments.push(format!("{local}.clone()"));
+            let back = convert("value", &XeType::Unknown, ty);
+            if *cell {
+                params.push(format!("{local}: XeCell<{rust_type}>"));
+                let value = convert("value", ty, &XeType::Unknown);
+                saved.push(format!(
+                    "XeSaved::Variable(Rc::as_ptr(&{local}) as usize, {local}.borrow().clone().map(|value| {value}))"
+                ));
+                restored.push(format!("saved.variable(|value| {back})"));
+            } else {
+                params.push(format!("{local}: {rust_type}"));
+                let value = convert(&format!("{local}.clone()"), ty, &XeType::Unknown);
+                saved.push(format!("XeSaved::Value({value})"));
+                restored.push(format!("{{ let value = saved.value(); {back} }}"));
+            }
+        }
+        self.rebuilt.push_str(&format!(
+            "\nfn xe_make_{id}({}) -> XeValue {{\n    let function = {function};\n    xe_with_origin(function, XeOrigin::Closure(xe_rebuild_{id}, Box::new(move || vec![{}])))\n}}\n\nfn xe_rebuild_{id}(saved: &mut XeRebuilder) -> XeValue {{\n    xe_make_{id}({})\n}}\n",
+            params.join(", "),
+            saved.join(", "),
+            restored.join(", ")
+        ));
+        format!("xe_make_{id}({})", arguments.join(", "))
+    }
+
+    fn generate_task_globals(&mut self, globals: &[(String, XeType)]) {
+        let mut save = String::new();
+        let mut load = String::new();
+        for (name, ty) in globals {
+            let key = global_key(name);
+            let read = if ty.is_scalar_copy() {
+                format!("{key}.get()")
+            } else {
+                format!("{key}.with(|cell| cell.borrow().clone())")
+            };
+            save.push_str(&format!(
+                "        {read}.map(|value| {}),\n",
+                convert("value", ty, &XeType::Unknown)
+            ));
+            let write = if ty.is_scalar_copy() { "xe_gcset" } else { "xe_gset" };
+            load.push_str(&format!(
+                "    if let Some(value) = values.next().flatten() {{ {write}(&{key}, {}); }}\n",
+                convert("value", &XeType::Unknown, ty)
+            ));
+        }
+        self.emit(&format!("fn xe_task_globals() -> Vec<Option<XeValue>> {{\n    vec![\n{save}    ]\n}}\n\n"));
+        self.emit(&format!(
+            "fn xe_set_task_globals(values: Vec<Option<XeValue>>) {{\n    let mut values = values.into_iter();\n{load}    drop(values);\n}}\n\n"
+        ));
     }
 
     fn local(&self, name: &str) -> Option<Local> {
@@ -2531,7 +2674,9 @@ fn convert(code: &str, from: &XeType, to: &XeType) -> String {
 }
 
 /// A function returning the same function value every time, so `f == f` holds.
-fn cached_function_value(name: &str, value: &str) -> String {
+fn cached_function_value(name: &str, value: &str, uses_tasks: bool) -> String {
+    let named = format!("xe_with_origin({value}, XeOrigin::Named({name}))");
+    let value = if uses_tasks { &named } else { value };
     format!(
         "fn {name}() -> XeValue {{ thread_local! {{ static VALUE: XeValue = {value}; }} VALUE.with(|v| v.clone()) }}"
     )

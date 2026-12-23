@@ -22,7 +22,6 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -1200,6 +1199,7 @@ struct XeFunction {
     defaults: Vec<Rc<dyn Fn() -> XeValue>>,
     variadic: bool,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
+    origin: std::cell::OnceCell<Box<dyn std::any::Any>>,
 }
 
 /// A dynamic XE value. Lists, maps, structs and functions are shared references:
@@ -1580,6 +1580,7 @@ fn xe_function(
         defaults: Vec::new(),
         variadic: false,
         call,
+        origin: std::cell::OnceCell::new(),
     }))
 }
 
@@ -1598,6 +1599,7 @@ fn xe_user_function(
         defaults,
         variadic: false,
         call,
+        origin: std::cell::OnceCell::new(),
     }))
 }
 
@@ -1971,16 +1973,10 @@ enum XeFlow<R> {
     Return(R),
 }
 
-/// Index into `XE_LOCATIONS` of the statement currently executing.
-static XE_LOCATION: AtomicUsize = AtomicUsize::new(0);
+type XePanic = Box<dyn std::any::Any + Send>;
 
-#[inline(always)]
-fn xe_loc(id: usize) {
-    XE_LOCATION.store(id, Ordering::Relaxed);
-}
-
-fn xe_current_location() -> usize {
-    XE_LOCATION.load(Ordering::Relaxed)
+fn xe_guarded(program: fn()) -> Result<(), (XePanic, usize)> {
+    std::panic::catch_unwind(program).map_err(|payload| (payload, xe_current_location()))
 }
 
 fn xe_start(program: fn()) {
@@ -1989,13 +1985,13 @@ fn xe_start(program: fn()) {
     // A large stack so deeply recursive XE programs work.
     let outcome = std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
-        .spawn(move || std::panic::catch_unwind(program))
-        .map(|handle| handle.join().unwrap_or_else(Err))
-        .unwrap_or_else(|_| std::panic::catch_unwind(program));
+        .spawn(move || xe_guarded(program))
+        .map(|handle| handle.join().unwrap_or_else(|payload| Err((payload, 0))))
+        .unwrap_or_else(|_| xe_guarded(program));
     let _ = io::stdout().flush();
-    if let Err(payload) = outcome {
+    if let Err((payload, location)) = outcome {
         let message = xe_panic_message(payload);
-        match XE_LOCATIONS.get(XE_LOCATION.load(Ordering::Relaxed)) {
+        match XE_LOCATIONS.get(location) {
             Some((file, line, text)) if *line > 0 => {
                 eprintln!("Runtime error in {} at line {}: {}", file, line, message);
                 eprintln!("    {}", text.trim());

@@ -193,8 +193,8 @@ print(convert([1, 2], "number"))
 
 ## Current limitations worth knowing
 
-- no threads or async (networking calls block until they finish)
-- structs must be defined at the top level of a module
+- no `async` functions; networking calls block the [task](/guide/concurrency) that makes them until they finish
+- enums must be defined at the top level of a module
 
 Knowing these limits makes it easier to write correct XE programs and to explain the language honestly.
 

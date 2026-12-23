@@ -524,3 +524,38 @@ fn https_without_a_server_fails_cleanly() {
         );
     }
 }
+
+#[test]
+fn a_server_answers_several_clients_at_once() {
+    let port = free_port();
+    let source = r#"port = convert(args()[0], "number")
+server = tcp_listen(port)
+gate = channel()
+fun answer(connection):
+    line = tcp_receive_line(connection)
+    send(gate, line)
+    tcp_receive_line(connection)
+    tcp_send(connection, f"bye {line}\n")
+    tcp_close(connection)
+fun serve(clients):
+    for _ in range(clients):
+        spawn(answer, tcp_accept(server))
+fun ask(name):
+    connection = tcp_connect("127.0.0.1", port)
+    tcp_send(connection, name + "\n")
+    receive(open)
+    tcp_send(connection, "now\n")
+    reply = tcp_receive_line(connection)
+    tcp_close(connection)
+    return reply
+open = channel()
+spawn(serve, 3)
+asking = [spawn(ask, name) for name in ["a", "b", "c"]]
+print(sorted([receive(gate) for _ in range(3)]))
+for _ in range(3):
+    send(open, true)
+print(wait(asking))
+"#;
+    let outcome = run_full(source, "", &[&port.to_string()]);
+    assert_eq!(outcome.stdout, "[\"a\", \"b\", \"c\"]\n[\"bye a\", \"bye b\", \"bye c\"]\n");
+}

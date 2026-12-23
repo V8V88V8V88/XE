@@ -526,13 +526,15 @@ fn xe_sys_print_flag_help(flags: &[(String, XeValue)]) -> ! {
 
 const XE_SYS_LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
-thread_local! {
-    static XE_SYS_LOG_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
-    static XE_SYS_LOG_FILE: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
+static XE_SYS_LOG_LEVEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+static XE_SYS_LOG_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+fn xe_sys_log_file() -> std::sync::MutexGuard<'static, Option<std::fs::File>> {
+    XE_SYS_LOG_FILE.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
 fn xe_sys_log(level: usize, args: Vec<XeValue>) {
-    if level < XE_SYS_LOG_LEVEL.with(|current| current.get()) {
+    if level < XE_SYS_LOG_LEVEL.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let message = args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
@@ -548,9 +550,7 @@ fn xe_sys_log(level: usize, args: Vec<XeValue>) {
         XE_SYS_LOG_LEVELS[level].to_uppercase(),
         message
     );
-    let written = XE_SYS_LOG_FILE.with(|file| {
-        file.borrow_mut().as_mut().map(|file| file.write_all(line.as_bytes()))
-    });
+    let written = xe_sys_log_file().as_mut().map(|file| file.write_all(line.as_bytes()));
     match written {
         Some(Ok(())) => {}
         Some(Err(e)) => xe_raise("IOError", &format!("cannot write to the log file: {}", e)),
@@ -585,7 +585,7 @@ fn xe_builtin_log_level(name: &str) {
             &format!("unknown log level '{}'; use \"debug\", \"info\", \"warn\" or \"error\"", name),
         );
     };
-    XE_SYS_LOG_LEVEL.with(|current| current.set(level));
+    XE_SYS_LOG_LEVEL.store(level, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn xe_builtin_log_to(path: &XeValue) {
@@ -603,5 +603,5 @@ fn xe_builtin_log_to(path: &XeValue) {
             &format!("log_to() needs a file path or none, not {}", other.type_name()),
         ),
     };
-    XE_SYS_LOG_FILE.with(|current| *current.borrow_mut() = file);
+    *xe_sys_log_file() = file;
 }

@@ -1,0 +1,5 @@
+fun bad(n):
+    x = [1]
+    return x[n]
+spawn(bad, 5)
+print("main is done")
