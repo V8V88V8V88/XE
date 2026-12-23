@@ -83,7 +83,10 @@ A value that cannot fit is a compile error:
 
 ```xe
 print(area("3", 4))
-# Error in main.xe at line 9, column 12: parameter 'width' of 'area' must be int, got text
+```
+
+```text
+Error in main.xe at line 9, column 12: parameter 'width' of 'area' must be int, got text
 ```
 
 When XE cannot know the type before the program runs, for example for an item of a list, it checks the value at that point and raises a `TypeError` with the same message. A whole number that came out of a calculation, such as `sqrt(16)`, counts as an `int`.

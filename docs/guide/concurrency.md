@@ -51,7 +51,7 @@ The program ends when every task is done. Call `exit()` to stop sooner.
 
 ## Tasks work on copies
 
-A task gets its own copy of its arguments and of the variables at the top of the file. Changing them inside a task does not change them anywhere else, so two tasks can never spoil each other's data:
+A task gets its own copy of its arguments and of the variables at the top of the file. Changing them inside a task does not change them anywhere else, so two tasks cannot damage each other's data:
 
 ```xe
 total = 0
