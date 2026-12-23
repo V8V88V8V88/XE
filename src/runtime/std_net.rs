@@ -73,8 +73,47 @@ fn xe_builtin_html_escape(text: &str) -> String {
 }
 
 enum XeNetHandle {
-    Listener(std::net::TcpListener),
+    Listener(XeNetListener),
     Connection(XeNetConnection),
+}
+
+struct XeNetListener {
+    socket: std::net::TcpListener,
+    waiting: std::sync::atomic::AtomicUsize,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl XeNetListener {
+    fn accept(&self) -> io::Result<std::net::TcpStream> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.waiting.fetch_add(1, SeqCst);
+        let accepted = match self.closed.load(SeqCst) {
+            true => None,
+            false => Some(self.socket.accept()),
+        };
+        self.waiting.fetch_sub(1, SeqCst);
+        match accepted {
+            Some(accepted) if !self.closed.load(SeqCst) => Ok(accepted?.0),
+            _ => Err(io::Error::other("the listener was closed")),
+        }
+    }
+
+    fn close(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.closed.store(true, SeqCst);
+        let Ok(mut address) = self.socket.local_addr() else {
+            return;
+        };
+        if address.ip().is_unspecified() {
+            address.set_ip(match address.is_ipv4() {
+                true => std::net::Ipv4Addr::LOCALHOST.into(),
+                false => std::net::Ipv6Addr::LOCALHOST.into(),
+            });
+        }
+        for _ in 0..self.waiting.load(SeqCst) {
+            let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+        }
+    }
 }
 
 struct XeNetConnection {
@@ -222,18 +261,22 @@ fn xe_net_listen(port: XeNum, host: Option<&str>) -> std::net::TcpListener {
 }
 
 fn xe_builtin_tcp_listen(port: XeNum, host: Option<&str>) -> XeNum {
-    xe_net_add(XeNetHandle::Listener(xe_net_listen(port, host)))
+    xe_net_add(XeNetHandle::Listener(XeNetListener {
+        socket: xe_net_listen(port, host),
+        waiting: std::sync::atomic::AtomicUsize::new(0),
+        closed: std::sync::atomic::AtomicBool::new(false),
+    }))
 }
 
 fn xe_builtin_tcp_accept(listener: XeNum) -> XeNum {
     let listener = listener.f();
     let id = xe_net_id(listener, "listener");
     let accepted = match xe_net_handle(id).as_deref() {
-        Some(XeNetHandle::Listener(socket)) => Some(socket.accept()),
+        Some(XeNetHandle::Listener(listener)) => Some(listener.accept()),
         _ => None,
     };
     match accepted {
-        Some(Ok((stream, _))) => xe_net_add(XeNetHandle::Connection(XeNetConnection::new(stream))),
+        Some(Ok(stream)) => xe_net_add(XeNetHandle::Connection(XeNetConnection::new(stream))),
         Some(Err(e)) => xe_raise("IOError", &format!("cannot accept a connection: {}", e)),
         None => xe_raise("IOError", &format!(
             "{} is not an open listener",
@@ -380,7 +423,7 @@ fn xe_builtin_tcp_close(handle: XeNum) {
         Some(XeNetHandle::Connection(conn)) => {
             let _ = conn.stream.shutdown(std::net::Shutdown::Both);
         }
-        Some(XeNetHandle::Listener(_)) => {}
+        Some(XeNetHandle::Listener(listener)) => listener.close(),
         None => xe_raise("IOError", &format!(
             "{} is not an open connection or listener",
             xe_format_number(handle)

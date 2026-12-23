@@ -45,7 +45,9 @@ fun pair():
         return "odd" if n == 0 else a(n - 1)
     return a
 print(wait(spawn(pair(), 3)))
-for attempt in [lambda: spawn(5), lambda: parallel(maker, [1], 0), lambda: channel(0), lambda: receive(77), lambda: parallel(maker, [1])]:
+loop = []
+append(loop, loop)
+for attempt in [lambda: wait(loop), lambda: wait([1, "a"]), lambda: spawn(5), lambda: parallel(maker, [1], 0), lambda: channel(0), lambda: receive(77), lambda: parallel(maker, [1])]:
     try:
         attempt()
     catch e:

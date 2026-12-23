@@ -41,7 +41,7 @@ To pass arguments to the program, add a `launch.json` file with the **Run and De
 
 ## In the terminal
 
-`xe debug` pauses on the first line and waits for a command:
+`xe debug` pauses on the first line that runs and waits for a command:
 
 ```text
 $ xe debug shop.xe

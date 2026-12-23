@@ -670,6 +670,16 @@ impl CodeGenerator {
                     type_check(&r[0], &check.wanted, &check.what)
                 });
                 self.line(&code);
+                if check.wanted.stores_integers()
+                    && let TypedExpressionKind::Identifier(name) = &check.value.kind
+                    && let Some(local) = self.local(name)
+                {
+                    let (cell, name) = (local.cell, local_name(name));
+                    self.line(&match cell {
+                        true => format!("{{ let __xe_whole = xe_as_integer(xe_cget(&{name}, \"\")); xe_cset(&{name}, __xe_whole); }}"),
+                        false => format!("{name} = xe_as_integer({name});"),
+                    });
+                }
             }
             return;
         }
@@ -2654,9 +2664,10 @@ fn checked_value(code: &str, from: &XeType, wanted: &CheckedType, what: &str) ->
         XeType::Text => format!("xe_typed_text(&{code}, {what:?})"),
         XeType::Boolean => format!("xe_typed_boolean(&{code}, {what:?})"),
         _ => format!(
-            "{{ let __xe_typed = {}; {} __xe_typed }}",
+            "{{ let __xe_typed = {}; {} {} }}",
             convert(code, from, &XeType::Unknown),
-            type_check("__xe_typed", wanted, what)
+            type_check("__xe_typed", wanted, what),
+            if wanted.stores_integers() { "xe_as_integer(__xe_typed)" } else { "__xe_typed" }
         ),
     }
 }
@@ -2669,14 +2680,18 @@ fn field_checks(display: &str, fields: &[String], types: &FieldTypes) -> String 
         .filter_map(|(index, (field, wanted))| {
             let wanted = wanted.as_ref().filter(|wanted| !wanted.has(PlainType::Any))?;
             let what = format!("field '{field}' of '{display}'");
-            Some(format!("{index} => {}", type_check("*__xe_value", wanted, &what)))
+            let check = type_check("*__xe_value", wanted, &what);
+            Some(match wanted.stores_integers() {
+                true => format!("{index} => {{ {check} *__xe_value = xe_as_integer(std::mem::replace(__xe_value, XeValue::None)); }}"),
+                false => format!("{index} => {check}"),
+            })
         })
         .collect();
     if arms.is_empty() {
         return "None".to_string();
     }
     format!(
-        "Some(|__xe_index: usize, __xe_value: &XeValue| match __xe_index {{ {}, _ => {{}} }})",
+        "Some(|__xe_index: usize, __xe_value: &mut XeValue| match __xe_index {{ {}, _ => {{}} }})",
         arms.join(", ")
     )
 }

@@ -565,9 +565,10 @@ fn http_serve_routes_requests_and_builds_responses() {
     let port = free_port();
     let source = r#"port = convert(args()[0], "number")
 visits = 0
-make_dir("site")
-write_file("site/index.html", "<p>file</p>")
-write_file("secret.txt", "secret")
+site = path_join(args()[1], "site")
+make_dir(site)
+write_file(path_join(site, "index.html"), "<p>file</p>")
+write_file(path_join(args()[1], "secret.txt"), "secret")
 fun home(request):
     global visits
     visits += 1
@@ -584,7 +585,7 @@ routes = {
     "GET /hello/me": lambda request: "me",
     "POST /make": make,
     "GET /page": page,
-    "GET /site/{path...}": lambda request: {"status": 200, "file": "site/" + request["params"]["path"]},
+    "GET /site/{path...}": lambda request: {"status": 200, "file": path_join(site, request["params"]["path"])},
     "GET /fails": lambda request: [][3],
     "GET /splits": lambda request: {"status": 200, "headers": {"X": request["query"]["v"]}},
     "GET /none": lambda request: none,
@@ -624,7 +625,8 @@ tcp_send(stuck, "GET / HT")
 show(http_get(base + "/"))
 exit(0)
 "#;
-    let outcome = run_full(source, "", &[&port.to_string()]);
+    let folder = support::scratch_dir();
+    let outcome = run_full(source, "", &[&port.to_string(), folder.to_str().unwrap()]);
     assert_eq!(outcome.code, 0, "{}", outcome.stderr);
     assert_eq!(
         outcome.stdout,
@@ -670,9 +672,31 @@ HTTP/1.1 431 Request Header Fields Too Large
 }
 
 #[test]
+fn closing_a_listener_stops_the_tasks_that_wait_for_it() {
+    let port = free_port();
+    let source = r#"server = tcp_listen(convert(args()[0], "number"))
+fun accept():
+    try:
+        tcp_accept(server)
+        return "accepted"
+    catch IOError as e:
+        return e
+waiting = [spawn(accept) for _ in range(3)]
+sleep(0.3)
+tcp_close(server)
+print(wait(waiting))
+tcp_close(tcp_listen(convert(args()[0], "number")))
+"#;
+    let outcome = run_full(source, "", &[&port.to_string()]);
+    let closed = "\"cannot accept a connection: the listener was closed\"";
+    assert_eq!(outcome.stdout, format!("[{closed}, {closed}, {closed}]\n"), "{}", outcome.stderr);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+}
+
+#[test]
 fn http_serve_rejects_bad_routes() {
     let source = r#"home = lambda request: "hi"
-for wrong in [{"get /": home}, {"GET users": home}, {"/a/{x...}/b": home}, {"/{a}/{a}": home}, {5: home}, {"/": 5}, 7]:
+for wrong in [{"get /": home}, {"GET users": home}, {"/a/{x...}/b": home}, {"/{a}/{a}": home}, {"/{a}/{a...}": home}, {5: home}, {"/": 5}, 7]:
     try:
         http_serve(1, wrong)
     catch e:
@@ -684,6 +708,7 @@ for wrong in [{"get /": home}, {"GET users": home}, {"/a/{x...}/b": home}, {"/{a
 "GET users" is not a route; write it like "GET /users/{id}"
 "/a/{x...}/b" is not a route; write it like "GET /users/{id}"
 "/{a}/{a}" is not a route; write it like "GET /users/{id}"
+"/{a}/{a...}" is not a route; write it like "GET /users/{id}"
 5 is not a route; write it like "GET /users/{id}"
 the route "/" needs a function, got number
 http_serve() expected a map of routes or a function, got number

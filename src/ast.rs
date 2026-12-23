@@ -195,6 +195,11 @@ impl CheckedType {
         self.options.contains(&CheckedOption::Plain(plain))
     }
 
+    pub fn stores_integers(&self) -> bool {
+        self.has(PlainType::Int)
+            && ![PlainType::Number, PlainType::Float, PlainType::Any].into_iter().any(|plain| self.has(plain))
+    }
+
     pub fn accepts_none(&self) -> bool {
         self.has(PlainType::None) || self.has(PlainType::Any)
     }

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -35,6 +35,7 @@ struct Adapter {
     entry: PathBuf,
     stop_on_entry: bool,
     entered: bool,
+    closed: bool,
 }
 
 struct Session {
@@ -69,6 +70,7 @@ pub fn run() -> i32 {
         entry: PathBuf::new(),
         stop_on_entry: false,
         entered: false,
+        closed: false,
     };
     adapter.serve();
     adapter.finish();
@@ -147,6 +149,9 @@ impl Adapter {
                 Ok(Event::Output(category, text)) => self.event("output", json!({"category": category, "output": text})),
                 Ok(Event::Closed) | Err(_) => return,
             }
+            if self.closed && self.waiting.is_empty() {
+                return;
+            }
         }
     }
 
@@ -187,7 +192,7 @@ impl Adapter {
                 Event::Output(category, text) => self.event("output", json!({"category": category, "output": text})),
                 Event::Client(message) => self.waiting.push(message),
                 Event::Program(_) => {}
-                Event::Closed => return,
+                Event::Closed => self.closed = true,
             }
         }
         if let Some(code) = code {
@@ -362,7 +367,10 @@ impl Adapter {
                     };
                 }
                 Event::Client(message) => self.waiting.push(message),
-                Event::Closed => break,
+                Event::Closed => {
+                    self.closed = true;
+                    break;
+                }
                 _ => {}
             }
         }
@@ -481,12 +489,18 @@ impl Adapter {
 
 fn forward(category: &'static str, output: Box<dyn Read + Send>, sender: Sender<Event>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(output);
-        let mut line = Vec::new();
-        while matches!(reader.read_until(b'\n', &mut line), Ok(size) if size > 0) {
-            let text = String::from_utf8_lossy(&line).into_owned();
-            line.clear();
-            if sender.send(Event::Output(category, text)).is_err() {
+        let mut output = output;
+        let mut chunk = [0; 8192];
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            let size = output.read(&mut chunk).unwrap_or(0);
+            pending.extend_from_slice(&chunk[..size]);
+            let cut = pending.utf8_chunks().last().map_or(0, |last| last.invalid().len());
+            let tail = &pending[pending.len() - cut..];
+            let unfinished = size > 0 && std::str::from_utf8(tail).is_err_and(|error| error.error_len().is_none());
+            let rest = pending.split_off(pending.len() - if unfinished { cut } else { 0 });
+            let text = String::from_utf8_lossy(&std::mem::replace(&mut pending, rest)).into_owned();
+            if !text.is_empty() && sender.send(Event::Output(category, text)).is_err() || size == 0 {
                 return;
             }
         }

@@ -35,7 +35,7 @@ xe help
 ## `debug`
 
 - Runs the program step by step and shows its variables. [Debugging](/guide/debugging) lists the commands
-- Pauses on the first line of the file, or runs until the first breakpoint when there is a `-b <line>` or `-b <file.xe>:<line>`
+- Pauses on the first line of the file that runs, or runs on until the first breakpoint when there is a `-b <line>` or `-b <file.xe>:<line>`
 - Pauses at the line that failed when an error is not caught
 - The debugger writes to standard error, so the program's own output stays separate
 

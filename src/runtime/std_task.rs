@@ -443,6 +443,9 @@ fn xe_task_id(value: &XeValue, what: &str, next: impl FnOnce(&XeHub) -> i64) -> 
 fn xe_builtin_wait(task: &XeValue) -> XeValue {
     if let XeValue::List(tasks) = task {
         let tasks = tasks.borrow().to_vec();
+        for task in &tasks {
+            xe_task_id(task, "task", |hub| hub.next);
+        }
         return xe_list(tasks.iter().map(xe_builtin_wait).collect());
     }
     let id = xe_task_id(task, "task", |hub| hub.next);

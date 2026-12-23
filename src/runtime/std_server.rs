@@ -449,7 +449,8 @@ impl XeServerRoute {
             let bad = match &part {
                 XeServerPart::Exact(text) => text.contains(['{', '}', '?', ' ']),
                 XeServerPart::Name(name) | XeServerPart::Rest(name) => {
-                    name.is_empty() || name.contains(['{', '}', '.', ' ']) || parts.contains(&part)
+                    let used = |part: &XeServerPart| matches!(part, XeServerPart::Name(known) if known == name);
+                    name.is_empty() || name.contains(['{', '}', '.', ' ']) || parts.iter().any(used)
                 }
             };
             if bad {

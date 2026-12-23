@@ -237,8 +237,10 @@ fn parse_path(expression: &str) -> Option<Vec<String>> {
             if index.is_empty() || index.contains(['\n', '\r']) {
                 return None;
             }
-            let index = index.strip_prefix('\'').and_then(|index| index.strip_suffix('\''));
-            path.push(format!("[{}", index.unwrap_or(inside[..end].trim())));
+            path.push(match index.strip_prefix('\'').and_then(|index| index.strip_suffix('\'')) {
+                Some(text) => format!("[\"{}\"", text.replace('"', "\\\"")),
+                None => format!("[{index}"),
+            });
             rest = &inside[end + 1..];
         }
     }
@@ -276,6 +278,7 @@ mod tests {
         assert_eq!(path(" user.name ").as_deref(), Some("user|name"));
         assert_eq!(path("a[0][-1].b").as_deref(), Some("a|[0|[-1|b"));
         assert_eq!(path("m[\"a]b\"].c").as_deref(), Some("m|[\"a]b\"|c"));
+        assert_eq!(path("m['1']").as_deref(), Some("m|[\"1\""));
         assert_eq!(path("m[[1, 2]]").as_deref(), Some("m|[[1, 2]"));
         assert_eq!(path("m[items[0]]").as_deref(), Some("m|[items[0]"));
         for bad in ["", "1", "a.", "a[", "a[]", "a b", "a + 1", "f()"] {

@@ -21,7 +21,7 @@ fn run(program: &Path, dir: &Path) -> String {
         .stdin(Stdio::null())
         .output()
         .expect("start xe");
-    let folder = format!("{}/", dir.display());
+    let folder = format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR);
     let mut result = String::from_utf8_lossy(&output.stdout).replace(&folder, "");
     let errors = String::from_utf8_lossy(&output.stderr).replace(&folder, "");
     if !errors.is_empty() {

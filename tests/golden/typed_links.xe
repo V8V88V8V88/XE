@@ -1,0 +1,14 @@
+struct Node:
+    value: int
+    next: Node or none = none
+
+node = Node(1)
+node.next = node
+print(node.next.next.value)
+node["next"] = Node(2, node)
+print(node.next.next.value)
+try:
+    node.next = [5][0]
+catch e:
+    print(e)
+print(node.next.value)

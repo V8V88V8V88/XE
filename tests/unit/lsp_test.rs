@@ -355,6 +355,27 @@ fn completes_names_snippets_and_imports_even_while_the_line_does_not_parse() {
     assert_eq!(triple["detail"], "from extra import triple");
     assert_eq!(triple["additionalTextEdits"][0]["newText"], "from extra import triple\n");
     assert_eq!(triple["additionalTextEdits"][0]["range"]["start"]["line"], 2);
+
+    let places = [
+        ("q: trip", true),
+        ("q : trip", true),
+        ("q: int or trip", true),
+        ("fun g(a, b: trip", true),
+        ("fun g(a) -> int or trip", true),
+        ("    Circle(radius: trip", true),
+        ("q = {q: trip", false),
+        ("q = sorted([1], lambda a, b: trip", false),
+        ("q = a or trip", false),
+    ];
+    for (number, (line, in_type)) in places.into_iter().enumerate() {
+        let typing = format!("{MAIN}{line}\n");
+        client.change(&main, &typing);
+        let items = client.request(20 + number as u64, "textDocument/completion", at(&main, &typing, 14, line, line.len()));
+        let items = items.as_array().unwrap();
+        let triple = items.iter().find(|i| i["label"] == "triple").unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(triple["insertText"].is_null(), in_type, "{line}");
+        assert_eq!(items.iter().any(|i| i["detail"] == "type"), in_type, "{line}");
+    }
     finish(dir, client);
 }
 
@@ -709,6 +730,11 @@ fn rename_follows_the_scopes_of_the_language() {
             "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
             (4, "c: Box", "copy"),
             "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    copy: Box = b\n    g: function = lambda n: n\n    print(text, g(copy))\n    return copy\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "int = 1\nfun f(cb: function = lambda a, b: int, c: int = 2):\n    return cb(1, c)\nprint(f())\n",
+            (0, "int", "count"),
+            "count = 1\nfun f(cb: function = lambda a, b: count, c: int = 2):\n    return cb(1, c)\nprint(f())\n",
         ),
     ];
     for (text, target, expected) in cases {

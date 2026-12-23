@@ -96,7 +96,9 @@ fn compare(seed: u64) {
         }
     }
 
-    let expected = Command::new("python3").arg("-c").arg(&python).output().expect("start python3");
+    let file = support::scratch_dir().join("program.py");
+    std::fs::write(&file, &python).expect("write the Python program");
+    let expected = Command::new("python3").arg("-I").arg(&file).output().expect("start python3");
     assert!(expected.status.success(), "{}", String::from_utf8_lossy(&expected.stderr));
     let expected = String::from_utf8_lossy(&expected.stdout).to_string();
     let got = support::run_xe(&xe).unwrap_or_else(|error| panic!("seed {seed}: {error}"));

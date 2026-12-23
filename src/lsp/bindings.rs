@@ -450,6 +450,12 @@ impl Binder {
                     expected = false;
                 }
                 TokenKind::Colon => index = self.type_words(index + 1, close) - 1,
+                TokenKind::Lambda => {
+                    expected = false;
+                    while index < close && *self.kind(index) != TokenKind::Colon {
+                        index = self.next(index);
+                    }
+                }
                 _ => expected = false,
             }
             index = self.next(index);

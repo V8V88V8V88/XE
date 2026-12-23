@@ -1678,7 +1678,17 @@ impl SemanticAnalyzer {
                 },
                 span: default.span.clone(),
             };
-            typed_defaults.push(self.analyze_expression(&thunk)?);
+            let typed = self.analyze_expression(&thunk)?;
+            let index = params.len() - defaults.len() + typed_defaults.len();
+            if let (Some(wanted), TypedExpressionKind::Lambda { body, .. }) = (&param_types[index], &typed.kind) {
+                let value = match &body.kind {
+                    TypedExpressionKind::Wrap(value) => value,
+                    _ => body,
+                };
+                let outer = self.function.as_ref().map_or("", |outer| outer.display.as_str());
+                reject_wrong_type(value, wanted, &parameter_label(&params[index], &format!("{outer}.{name}"), false), &default.span)?;
+            }
+            typed_defaults.push(typed);
         }
 
         let outer = self.function.take().expect("nested functions are inside functions");

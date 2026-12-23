@@ -310,6 +310,21 @@ fn pausing_and_stopping_from_an_editor() {
     client.event("terminated");
     client.ask("disconnect", json!({})).unwrap();
 
+    std::fs::write(&file, "keys = {\"1\": \"text\", 1: \"number\"}\nwrite(\"no line end é\")\nx = 1\n").unwrap();
+    let mut client = Client::start();
+    client.ask("launch", json!({"program": file})).unwrap();
+    client.ask("setBreakpoints", json!({"source": {"path": file}, "breakpoints": [{"line": 3}]})).unwrap();
+    client.ask("configurationDone", json!({})).unwrap();
+    assert_eq!(client.stopped().0, "breakpoint");
+    assert_eq!(client.event("output")["output"], "no line end é");
+    for (key, value) in [("1", "\"number\""), ("\"1\"", "\"text\""), ("'1'", "\"text\"")] {
+        let shown = client.ask("evaluate", json!({"expression": format!("keys[{key}]"), "frameId": 1})).unwrap();
+        assert_eq!(shown["result"], value, "{key}");
+    }
+    let Client { mut child, input, .. } = client;
+    drop(input);
+    assert!(child.wait().unwrap().success());
+
     std::fs::write(&file, "x = [1\n").unwrap();
     let mut client = Client::start();
     let failure = client.ask("launch", json!({"program": file})).unwrap_err();

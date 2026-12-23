@@ -459,11 +459,8 @@ impl Server {
             .enumerate()
             .map(|(rank, s)| self.completion_item(s, rank))
             .collect();
-        if self.in_type(&position, cursor.start) {
-            for item in &mut items {
-                item.insert_text = None;
-                item.insert_text_format = None;
-            }
+        let in_type = self.in_type(&position, cursor.start);
+        if in_type {
             items.extend(PlainType::ALL.iter().map(|(name, _)| CompletionItem {
                 label: name.to_string(),
                 kind: Some(CompletionItemKind::TYPE_PARAMETER),
@@ -506,6 +503,12 @@ impl Server {
                 }
             }
         }
+        if in_type {
+            for item in &mut items {
+                item.insert_text = None;
+                item.insert_text_format = None;
+            }
+        }
         Some(CompletionResponse::Array(items))
     }
 
@@ -515,18 +518,21 @@ impl Server {
         };
         let line = document.text.lines().nth(position.position.line as usize).unwrap_or("");
         let before: String = line.chars().take(start).collect();
-        let before = before.trim();
+        let mut before = before.trim();
+        while let Some(options) = before.strip_suffix("or").filter(|options| options.ends_with(' ')) {
+            before = options.trim_end().trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.').trim_end();
+        }
         if before.ends_with("->") {
             return true;
         }
-        let Some(before) = before.strip_suffix(':') else {
+        let Some(before) = before.strip_suffix(':').map(str::trim_end) else {
             return false;
         };
         let word_start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |at| at + 1);
         let (context, word) = before.split_at(word_start);
         let context = context.trim();
         !matches!(word, "" | "else" | "try" | "finally")
-            && (context.is_empty() || context == "const" || (context.contains("fun") && context.ends_with(['(', ','])))
+            && (context.is_empty() || context == "const" || (context.ends_with(['(', ',']) && in_parameters(context)))
     }
 
     fn completion_item(&self, suggestion: symbols::Suggestion, rank: usize) -> CompletionItem {
@@ -1320,4 +1326,16 @@ fn percent_decode(text: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+fn in_parameters(before: &str) -> bool {
+    let mut open = Vec::new();
+    for (at, c) in before.char_indices() {
+        match c {
+            '(' | '[' | '{' => open.push((c, at)),
+            ')' | ']' | '}' => drop(open.pop()),
+            _ => {}
+        }
+    }
+    matches!(open.last(), Some(('(', at)) if !before[*at..].contains("lambda"))
 }

@@ -1187,7 +1187,7 @@ struct XeShape {
     fields: &'static [&'static str],
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
-    check: Option<fn(usize, &XeValue)>,
+    check: Option<fn(usize, &mut XeValue)>,
 }
 
 #[derive(Clone)]
@@ -1591,9 +1591,9 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
     XeValue::Map(Rc::new(RefCell::new(map)))
 }
 
-fn xe_make_object(shape: &'static XeShape, values: Vec<XeValue>) -> XeValue {
+fn xe_make_object(shape: &'static XeShape, mut values: Vec<XeValue>) -> XeValue {
     if let Some(check) = shape.check {
-        values.iter().enumerate().for_each(|(index, value)| check(index, value));
+        values.iter_mut().enumerate().for_each(|(index, value)| check(index, value));
     }
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         shape,
@@ -2757,8 +2757,11 @@ fn xe_set_field_number_at(object: &XeValue, field: &'static str, position: usize
         if !object.shape.is_enum
             && object.at(field, position).is_some()
         {
+            let mut value = value;
             if let Some(check) = object.shape.check {
-                check(position, &XeValue::Number(value));
+                let mut checked = XeValue::Number(value);
+                check(position, &mut checked);
+                value = checked.as_num();
             }
             if let Some(slot) = object.values.get_mut(position) {
                 xe_store_number(slot, value);
@@ -2770,14 +2773,16 @@ fn xe_set_field_number_at(object: &XeValue, field: &'static str, position: usize
 }
 
 #[inline(always)]
-fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value: XeValue) {
-    if let XeValue::Struct(object) = object {
-        let mut object = object.borrow_mut();
+fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, mut value: XeValue) {
+    if let XeValue::Struct(target) = object {
+        let mut object = target.borrow_mut();
         if !object.shape.is_enum
             && object.at(field, position).is_some()
         {
             if let Some(check) = object.shape.check {
-                check(position, &value);
+                drop(object);
+                check(position, &mut value);
+                object = target.borrow_mut();
             }
             if let Some(slot) = object.values.get_mut(position) {
                 *slot = value;
@@ -2812,7 +2817,7 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
     }
 }
 
-fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
+fn xe_set_field(object: &XeValue, field: &str, mut value: XeValue) {
     match object {
         XeValue::Struct(object) if object.borrow().shape.is_enum => {
             xe_raise("TypeError", &format!(
@@ -2822,14 +2827,15 @@ fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
             ))
         }
         XeValue::Struct(object) => {
-            let mut object = object.borrow_mut();
-            let name = object.shape.name;
-            if let Some(check) = object.shape.check
-                && let Some(position) = object.position(field)
-            {
-                check(position, &value);
+            let shape = object.borrow().shape;
+            let name = shape.name;
+            if let Some(check) = shape.check {
+                let position = object.borrow().position(field);
+                if let Some(position) = position {
+                    check(position, &mut value);
+                }
             }
-            match object.get_mut(field) {
+            match object.borrow_mut().get_mut(field) {
                 Some(slot) => *slot = value,
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
             }
@@ -2918,6 +2924,13 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
 
 fn xe_is_whole(value: &XeValue) -> bool {
     matches!(value, XeValue::Number(number) if number.as_whole().is_some())
+}
+
+fn xe_as_integer(value: XeValue) -> XeValue {
+    match value {
+        XeValue::Number(number) => XeValue::Number(number.as_whole().map_or(number, XeNum::Int)),
+        value => value,
+    }
 }
 
 #[cold]

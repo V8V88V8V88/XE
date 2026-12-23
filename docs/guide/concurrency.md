@@ -72,7 +72,7 @@ print(total, scores)
 0 [1, 2, 3]
 ```
 
-Use the result of the task, or a channel, to get information out of it. In `parallel`, one task handles several items, so do not count on what a top-level variable holds from one item to the next.
+Use the result of the task, or a channel, to get information out of it. In `parallel`, one task handles several items, so do not count on what a top-level variable holds from one item to the next. Each item is copied on its own, so a list that is both an item and a top-level variable becomes two separate lists.
 
 Copying a very large list takes time. When a task needs only a part of it, pass that part.
 
@@ -124,11 +124,15 @@ fun answer(client):
     finally:
         tcp_close(client)
 
-while true:
-    spawn(answer, tcp_accept(server))
+fun serve():
+    while true:
+        answer(tcp_accept(server))
+
+for _ in range(20):
+    spawn(serve)
 ```
 
-This server never waits for its tasks, so `answer` handles its own errors.
+Twenty tasks take turns accepting clients, so up to 20 are served at once and the rest wait in line. An error would end the task it happens in, so `answer` handles its own.
 
 ## Good to know
 

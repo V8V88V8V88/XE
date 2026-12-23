@@ -950,5 +950,6 @@ for parts in [[1, 15, 8], [7, 15, 8], [3, 8, 1], [3, 8, 2], [3, 8, 3], [11, 1, 0
         new_york.stderr
     );
     let india = support::run_with_env(source, "", &[], &[("TZ", "IST-5:30")]);
+    assert_eq!(india.code, 0, "{}", india.stderr);
     assert!(india.stdout.starts_with("2026-01-15 17:30:00 +0530\n2026-07-15 17:30:00 +0530\n2026\n"), "{}", india.stdout);
 }
