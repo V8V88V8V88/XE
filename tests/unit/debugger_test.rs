@@ -323,7 +323,7 @@ fn programs_print_the_same_in_the_debugger() {
         for name in names {
             scope.spawn(move || {
                 let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.xe"));
-                let expected = std::fs::read_to_string(file.with_extension("out")).unwrap();
+                let expected = std::fs::read_to_string(file.with_extension("out")).unwrap().replace("\r\n", "\n");
                 let (output, session, _) = debug(Path::new("."), &[file.to_str().unwrap()], &["c", "c", "c"]);
                 let expected = expected.split("--- errors").next().unwrap();
                 assert_eq!(output, expected, "{name}: {session}");

@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.3.7). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.8). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -14,6 +14,19 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Standard Control Flow**: `if/elif/else`, `while`, `for` (over lists, text, maps and `range`), `repeat N times`, and `try/catch` error handling.
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
+
+## New in v0.3.8
+
+*   **A debugger**: click next to a line in VS Code and press <kbd>F5</kbd> to pause there, look at the variables and go on one line at a time. `xe debug` does the same in the terminal. When a program fails, the debugger stops at the line that failed with every variable still there. See [debugging](../guide/debugging.md).
+*   **Tasks and channels**: `parallel(f, items)` runs a function on many items at once and uses every processor core. `spawn` and `wait` start a single task and get its result, and channels pass values between tasks. Each task works on its own copy of the data, so tasks cannot spoil each other's variables. A program whose tasks all wait for each other stops with a `DeadlockError` instead of hanging. See [concurrency](../guide/concurrency.md).
+*   **HTTP server**: `http_serve(8080, {"GET /hello/{name}": greet})` answers web requests. Functions get the path, query, headers, form fields and body, and return text, a list or map to send as JSON, or a file. `html_escape` makes text safe to put into a page. See [HTTP server](standard-library.md#http-server).
+*   **Type annotations**: `x: int = 5` and `fun area(w: int, h: int) -> int` say what a variable, parameter, result or struct field must be. They are optional. Mistakes the compiler can see are shown before the program runs, and the rest stop it with a `TypeError`. See [writing types](../guide/types-and-values.md#writing-types).
+*   **Faster lists and structs**: a list of numbers now stores plain numbers. Loops that work on lists run up to 3 times faster than in v0.3.7, and a list of a million numbers takes 10 MB of memory instead of 60 MB. Struct fields are read and changed without copying them, which is also about 3 times faster.
+*   **Faster list keys**: maps and sets with keys such as `[x, y]`, common in grid puzzles, are about 3 times faster.
+*   **Local time**: `date`, `format_date` and `timestamp` take a time zone as their last argument: `"local"`, `"UTC"` or an offset such as `"+05:30"`. `%z` prints the offset. See [time and dates](standard-library.md#time-and-dates).
+*   **Fix: `//` with decimals**: when a division came out just below a whole number, `//` could round it up, so `7 // 0.1` gave 70. It is 69 now, because `0.1` is stored as slightly more than one tenth.
+*   **Fix: stopping `xe run`**: on Linux, macOS and FreeBSD, stopping `xe run` from another program now stops the XE program too. Before, a server could keep running and hold its port.
+*   **New names**: `spawn`, `wait`, `parallel`, `channel`, `send`, `receive`, `close`, `http_serve` and `html_escape` are now built-in functions. A program that defines a function or variable with one of these names keeps working and uses its own.
 
 ## New in v0.3.7
 

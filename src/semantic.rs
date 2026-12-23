@@ -659,6 +659,7 @@ impl SemanticAnalyzer {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_function(
         &mut self,
         name: &str,
@@ -1654,6 +1655,7 @@ impl SemanticAnalyzer {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn analyze_nested_function(
         &mut self,
         name: &str,

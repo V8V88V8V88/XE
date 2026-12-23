@@ -42,7 +42,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --locked --test lsp
+        run: cargo test --locked --test lsp --test debugger
 
       - name: Install and run programs without Visual C++
         shell: pwsh
