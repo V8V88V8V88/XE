@@ -1,0 +1,9 @@
+fun side(l, v):
+    append(l, v)
+    return v
+l = [1]
+print(l[0] + side(l, 7) + l[1])
+m = {"k": [1, 2]}
+print(m["k"][0] + m["k"][1] * m["k"][-1])
+print(m["k"][0] + pop(m["k"]) + length(m["k"]))
+print(m["z"][0] + 1)

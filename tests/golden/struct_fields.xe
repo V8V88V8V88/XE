@@ -1,0 +1,17 @@
+struct V:
+    x = 1
+    y = 2
+    fun add(self, o):
+        self.x += o.x
+        self.y = self.y + o.y
+        return self
+a = V()
+b = V(3, 4.5)
+print(a.add(b).add(a), b)
+for f in a:
+    print(f)
+print(items(a), to_json(b), length(a), "x" in a, a["y"])
+print(a == V(8, 13.0))
+fun miss(o):
+    return o.nope
+print(miss(a))

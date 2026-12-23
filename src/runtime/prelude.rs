@@ -225,7 +225,7 @@ fn xe_frac_arith(a: XeNum, b: XeNum, op: &str) -> XeNum {
             "-" => x - y,
             "*" => x * y,
             "/" => x / y,
-            _ => (x / y).floor(),
+            _ => xe_float_floor_div(x, y),
         })
     })
 }
@@ -2090,6 +2090,16 @@ fn xe_div(left: XeNum, right: XeNum) -> XeNum {
     }
 }
 
+fn xe_float_floor_div(a: f64, b: f64) -> f64 {
+    let remainder = a % b;
+    let mut quotient = (a - remainder) / b;
+    if remainder != 0.0 && ((remainder < 0.0) != (b < 0.0)) {
+        quotient -= 1.0;
+    }
+    let floor = quotient.floor();
+    if quotient - floor > 0.5 { floor + 1.0 } else { floor }
+}
+
 #[inline]
 fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
@@ -2098,7 +2108,7 @@ fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_floor_div(a, b)),
         (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
-            XeNum::Float((a.f() / b.f()).floor())
+            XeNum::Float(xe_float_floor_div(a.f(), b.f()))
         }
         (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "//")),
     }

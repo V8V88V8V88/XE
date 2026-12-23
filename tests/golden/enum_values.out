@@ -1,0 +1,9 @@
+Shape.Circle(r: 2) 12
+Shape.Rect(w: 2, h: 3.5) 7
+Shape.Empty 0
+3 true {Shape.Empty: 1}
+cannot set field 'r' of Shape.Circle: enum values cannot be changed
+--- errors
+Runtime error in enum_values.xe at line 21: cannot set field 'q' of Shape.Circle: enum values cannot be changed
+    l[0].q = 1
+--- exit code 1

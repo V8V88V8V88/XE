@@ -1,0 +1,19 @@
+--- errors
+Error in several_errors.xe at line 2, column 16: undefined variable 'height'
+    return w * height
+               ^
+
+Error in several_errors.xe at line 4, column 9: undefined function 'arae'
+total = arae(2, 3)
+        ^
+
+Error in several_errors.xe at line 5, column 7: undefined variable 'totl'
+print(totl)
+      ^
+
+Error in several_errors.xe at line 6, column 10: type mismatch: expected list, text, or map, got number
+for i in 5:
+         ^
+
+4 errors found
+--- exit code 1

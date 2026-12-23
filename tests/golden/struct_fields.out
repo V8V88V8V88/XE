@@ -1,0 +1,9 @@
+V { x: 8, y: 13 } V { x: 3, y: 4.5 }
+x
+y
+[["x", 8], ["y", 13]] {"x":3,"y":4.5} 2 true 13
+true
+--- errors
+Runtime error in struct_fields.xe at line 16: struct 'V' has no field 'nope'
+    return o.nope
+--- exit code 1

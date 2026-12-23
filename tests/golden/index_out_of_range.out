@@ -1,0 +1,5 @@
+2
+--- errors
+Runtime error in index_out_of_range.xe at line 3: list index 1 out of bounds (length 1)
+    return m[i][j] + m[j][i]
+--- exit code 1

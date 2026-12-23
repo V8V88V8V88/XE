@@ -19,6 +19,14 @@ name = "integration"
 path = "tests/unit/basic_test.rs"
 
 [[test]]
+name = "golden"
+path = "tests/unit/golden_test.rs"
+
+[[test]]
+name = "python"
+path = "tests/unit/python_test.rs"
+
+[[test]]
 name = "type_system"
 path = "tests/unit/type_system_test.rs"
 

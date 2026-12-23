@@ -1,0 +1,21 @@
+log = []
+fun at(l, v):
+    append(log, v)
+    return v
+struct B:
+    v
+b = B([1, 2, 3])
+fun obj(o):
+    append(log, "o")
+    return o
+obj(b).v[at(b.v, 1)] = at(b.v, 5)
+obj(b).v[at(b.v, 0)] += at(b.v, 5) * 2
+obj(b).v = obj(b).v
+obj(b).v = 3 + obj(b).v[2]
+obj(b).v += 1
+print(b, log)
+a = [1, 2]
+a[0] = a
+a[0][0][1] = 7
+a[0] = a[1] * 2
+print(a)

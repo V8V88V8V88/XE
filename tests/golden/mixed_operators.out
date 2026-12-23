@@ -1,0 +1,108 @@
+x x xx
+x x operator '*' is not defined for text and text
+false true true
+x 2 x2
+x 2 xx xx1
+operator '<' is not defined for text and number
+x 2.5 x2.5
+x 2.5 repeat count must be a whole number, got 2.5
+operator '<' is not defined for text and number
+x true xtrue
+x true x x1
+operator '<' is not defined for text and boolean
+x [1] x[1]
+x [1] operator '*' is not defined for text and list
+operator '<' is not defined for text and list
+x none xnone
+x none operator '*' is not defined for text and none
+operator '<' is not defined for text and none
+2 x 2x
+2 x xx xx1
+operator '<' is not defined for number and text
+2 2 4
+2 2 4 5
+false true true
+2 2.5 4.5
+2 2.5 5 6
+true false false
+2 true 3
+2 true 2 3
+operator '<' is not defined for number and boolean
+2 [1] operator '+' is not defined for number and list
+2 [1] operator '+' is not defined for list and number
+operator '<' is not defined for number and list
+2 none operator '+' is not defined for number and none
+2 none operator '*' is not defined for number and none
+operator '<' is not defined for number and none
+2.5 x 2.5x
+2.5 x repeat count must be a whole number, got 2.5
+operator '<' is not defined for number and text
+2.5 2 4.5
+2.5 2 5 6
+false true false
+2.5 2.5 5
+2.5 2.5 6.25 7.25
+false true true
+2.5 true 3.5
+2.5 true 2.5 3.5
+operator '<' is not defined for number and boolean
+2.5 [1] operator '+' is not defined for number and list
+2.5 [1] repeat count must be a whole number, got 2.5
+operator '<' is not defined for number and list
+2.5 none operator '+' is not defined for number and none
+2.5 none operator '*' is not defined for number and none
+operator '<' is not defined for number and none
+true x truex
+true x x x1
+operator '<' is not defined for boolean and text
+true 2 3
+true 2 2 3
+operator '<' is not defined for boolean and number
+true 2.5 3.5
+true 2.5 2.5 3.5
+operator '<' is not defined for boolean and number
+true true 2
+true true 1 2
+operator '<' is not defined for boolean and boolean
+true [1] operator '+' is not defined for boolean and list
+true [1] operator '+' is not defined for list and number
+operator '<' is not defined for boolean and list
+true none operator '+' is not defined for boolean and none
+true none operator '*' is not defined for number and none
+operator '<' is not defined for boolean and none
+[1] x [1]x
+[1] x operator '*' is not defined for list and text
+operator '<' is not defined for list and text
+[1] 2 operator '+' is not defined for list and number
+[1] 2 operator '+' is not defined for list and number
+operator '<' is not defined for list and number
+[1] 2.5 operator '+' is not defined for list and number
+[1] 2.5 repeat count must be a whole number, got 2.5
+operator '<' is not defined for list and number
+[1] true operator '+' is not defined for list and boolean
+[1] true operator '+' is not defined for list and number
+operator '<' is not defined for list and boolean
+[1] [1] [1, 1]
+[1] [1] operator '*' is not defined for list and list
+false true true
+[1] none operator '+' is not defined for list and none
+[1] none operator '*' is not defined for list and none
+operator '<' is not defined for list and none
+none x nonex
+none x operator '*' is not defined for none and text
+operator '<' is not defined for none and text
+none 2 operator '+' is not defined for none and number
+none 2 operator '*' is not defined for none and number
+operator '<' is not defined for none and number
+none 2.5 operator '+' is not defined for none and number
+none 2.5 operator '*' is not defined for none and number
+operator '<' is not defined for none and number
+none true operator '+' is not defined for none and boolean
+none true operator '*' is not defined for none and number
+operator '<' is not defined for none and boolean
+none [1] operator '+' is not defined for none and list
+none [1] operator '*' is not defined for none and list
+operator '<' is not defined for none and list
+none none operator '+' is not defined for none and none
+none none operator '*' is not defined for none and none
+operator '<' is not defined for none and none

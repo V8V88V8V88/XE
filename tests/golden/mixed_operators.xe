@@ -1,0 +1,19 @@
+a = ["x", 2, 2.5, true, [1], none]
+fun add(p, q):
+    return p + q
+fun mul(p, q):
+    return p * q
+for p in a:
+    for q in a:
+        try:
+            print(p, q, add(p, q))
+        catch e:
+            print(p, q, e)
+        try:
+            print(p, q, mul(p, q), p * q + 1)
+        catch e:
+            print(p, q, e)
+        try:
+            print(p < q, p >= q, p == q)
+        catch e:
+            print(e)

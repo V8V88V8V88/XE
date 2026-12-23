@@ -1,0 +1,7 @@
+15
+5
+4
+--- errors
+Runtime error in calls_inside_expressions.xe at line 9: key "z" not found in map
+    print(m["z"][0] + 1)
+--- exit code 1

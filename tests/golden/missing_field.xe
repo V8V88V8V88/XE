@@ -1,0 +1,8 @@
+struct A:
+    v
+struct B:
+    w
+fun g(o):
+    return o.v + 1
+print(g(A(1)))
+print(g(B(1)))

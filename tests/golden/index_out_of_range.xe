@@ -1,0 +1,5 @@
+a = [[1, 2], [3]]
+fun f(m, i, j):
+    return m[i][j] + m[j][i]
+print(f(a, 0, 0))
+print(f(a, 1, 1))

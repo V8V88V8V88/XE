@@ -1,0 +1,53 @@
+struct P:
+    x
+    name
+p = P(1, "n")
+l = [1, 2.5, "s", [1], true, 9223372036854775807]
+m = {"a": 1}
+for i in range(length(l)):
+    try:
+        l[i] += 2
+        print(l)
+    catch e:
+        print(e)
+    try:
+        l[i] *= 2
+        print(l)
+    catch e:
+        print(e)
+    try:
+        l[i] -= 1
+        print(l)
+    catch e:
+        print(e)
+    try:
+        l[i] /= 0
+    catch e:
+        print(e)
+l[-1] = 3
+l[0] //= 2
+l[0] **= 2
+l[1] %= 2
+print(l)
+p.x += 1.5
+p.name += "z"
+p.x /= 3
+print(p)
+m["a"] += 4
+m["b"] = 2
+print(m)
+fun bump(o):
+    o.zz += 1
+try:
+    bump(p)
+catch e:
+    print(e)
+try:
+    m["q"] += 1
+catch e:
+    print(e)
+try:
+    l[99] = 1
+catch e:
+    print(e)
+l[1.5] = 2

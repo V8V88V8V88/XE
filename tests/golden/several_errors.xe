@@ -1,0 +1,7 @@
+fun area(w, h):
+    return w * height
+
+total = arae(2, 3)
+print(totl)
+for i in 5:
+    print(i)
