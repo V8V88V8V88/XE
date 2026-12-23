@@ -1235,9 +1235,17 @@ impl XeValue {
         }
     }
 
+    #[inline(always)]
     fn as_num(&self) -> XeNum {
         match self {
             XeValue::Number(n) => *n,
+            _ => self.other_as_num(),
+        }
+    }
+
+    #[inline(never)]
+    fn other_as_num(&self) -> XeNum {
+        match self {
             XeValue::Boolean(b) => XeNum::Int(*b as i64),
             other => xe_raise("TypeError", &format!("expected a number, got {}", other.type_name())),
         }
@@ -1934,9 +1942,17 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
     ))
 }
 
-fn xe_add(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+#[inline(always)]
+fn xe_add(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
+        _ => xe_join(left, right),
+    }
+}
+
+#[inline(never)]
+fn xe_join(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Boolean(_), XeValue::Number(_) | XeValue::Boolean(_)) | (XeValue::Number(_), XeValue::Boolean(_)) => {
             XeValue::Number(left.as_num() + right.as_num())
         }
@@ -1947,7 +1963,7 @@ fn xe_add(left: XeValue, right: XeValue) -> XeValue {
             items.extend(b.borrow().iter().cloned());
             xe_list_of(items)
         }
-        _ => xe_operator_error("+", &left, &right),
+        _ => xe_operator_error("+", left, right),
     }
 }
 
@@ -1981,36 +1997,36 @@ fn xe_repeat_text(text: &str, times: XeNum) -> String {
     repeated
 }
 
-#[inline]
-fn xe_mul(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+#[inline(always)]
+fn xe_mul(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a * *b),
-        (XeValue::Boolean(_), _) => xe_mul(XeValue::Number(left.as_num()), right),
-        (_, XeValue::Boolean(_)) => xe_mul(left, XeValue::Number(right.as_num())),
         _ => xe_repeat(left, right),
     }
 }
 
 #[inline(never)]
-fn xe_repeat(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+fn xe_repeat(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
+        (XeValue::Boolean(_), _) => xe_mul(&XeValue::Number(left.as_num()), right),
+        (_, XeValue::Boolean(_)) => xe_mul(left, &XeValue::Number(right.as_num())),
         (XeValue::List(items), XeValue::Number(n)) | (XeValue::Number(n), XeValue::List(items)) => {
             xe_repeat_list(items, *n)
         }
         (XeValue::Text(text), XeValue::Number(n)) | (XeValue::Number(n), XeValue::Text(text)) => {
             XeValue::from(xe_repeat_text(text, *n))
         }
-        _ => xe_operator_error("*", &left, &right),
+        _ => xe_operator_error("*", left, right),
     }
 }
 
 /// A binary arithmetic operator on dynamic values, used by `x[i] op= v` and `x.f op= v`.
 fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     if op == "+" {
-        return xe_add(left, right);
+        return xe_add(&left, &right);
     }
     if op == "*" {
-        return xe_mul(left, right);
+        return xe_mul(&left, &right);
     }
     let (a, b) = match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => (*a, *b),
@@ -2130,7 +2146,21 @@ fn xe_ordering(left: &XeValue, right: &XeValue, op: &str) -> Option<std::cmp::Or
     }
 }
 
+#[inline(always)]
 fn xe_compare(left: &XeValue, right: &XeValue, op: &str) -> bool {
+    match (left, right) {
+        (XeValue::Number(a), XeValue::Number(b)) => match op {
+            "<" => a < b,
+            ">" => a > b,
+            "<=" => a <= b,
+            _ => a >= b,
+        },
+        _ => xe_compare_any(left, right, op),
+    }
+}
+
+#[inline(never)]
+fn xe_compare_any(left: &XeValue, right: &XeValue, op: &str) -> bool {
     use std::cmp::Ordering::*;
     match xe_ordering(left, right, op) {
         // NaN compares false with everything.
@@ -2253,13 +2283,48 @@ fn xe_index_num(object: &XeValue, index: XeNum) -> XeValue {
     }
 }
 
-#[inline]
+#[inline(always)]
+fn xe_number(value: &XeValue) -> Option<XeNum> {
+    match value {
+        XeValue::Number(n) => Some(*n),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+fn xe_peek_index<R>(object: &XeValue, index: XeNum, read: impl FnOnce(&XeValue) -> R) -> R {
+    if let XeValue::List(items) = object {
+        let items = items.borrow();
+        let position = xe_list_slot(items.len(), index, "list");
+        return read(&items[position]);
+    }
+    read(&xe_index(object, &XeValue::Number(index)))
+}
+
+#[inline(always)]
+fn xe_peek_field_at<R>(object: &XeValue, field: &'static str, position: usize, read: impl FnOnce(&XeValue) -> R) -> R {
+    if let XeValue::Struct(shared) = object {
+        let shared = shared.borrow();
+        if let Some((name, value)) = shared.fields.get(position)
+            && (std::ptr::eq(*name, field) || *name == field)
+        {
+            return read(value);
+        }
+    }
+    read(&xe_get_field(object, field))
+}
+
+fn xe_peek_field<R>(object: &XeValue, field: &str, read: impl FnOnce(&XeValue) -> R) -> R {
+    read(&xe_get_field(object, field))
+}
+
+#[inline(always)]
 fn xe_set_index_num(object: &XeValue, index: XeNum, value: XeValue) {
     match object {
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             let position = xe_list_slot(items.len(), index, "list");
-            items[position] = value;
+            xe_store(&mut items[position], value);
         }
         _ => xe_set_index(object, XeValue::Number(index), value),
     }
@@ -2295,7 +2360,16 @@ fn xe_get_field_at(object: &XeValue, field: &'static str, position: usize) -> Xe
     xe_get_field(object, field)
 }
 
-#[inline]
+#[inline(always)]
+fn xe_store(slot: &mut XeValue, value: XeValue) {
+    match (&mut *slot, &value) {
+        (XeValue::Number(XeNum::Float(old)), XeValue::Number(XeNum::Float(new))) => *old = *new,
+        (XeValue::Number(XeNum::Int(old)), XeValue::Number(XeNum::Int(new))) => *old = *new,
+        _ => *slot = value,
+    }
+}
+
+#[inline(always)]
 fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value: XeValue) {
     if let XeValue::Struct(object) = object {
         let mut object = object.borrow_mut();
@@ -2303,7 +2377,7 @@ fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value
             && let Some((name, slot)) = object.fields.get_mut(position)
             && (std::ptr::eq(*name, field) || *name == field)
         {
-            *slot = value;
+            xe_store(slot, value);
             return;
         }
     }

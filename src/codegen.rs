@@ -33,6 +33,7 @@ pub struct CodeGenerator {
     /// Optional runtime modules the program needs.
     std_modules: Vec<StdModule>,
     temp_counter: usize,
+    in_fallback: bool,
     unpack_stack: Vec<String>,
     struct_fields: HashMap<String, Vec<String>>,
     field_positions: HashMap<String, usize>,
@@ -58,6 +59,7 @@ impl CodeGenerator {
             builtin_values: Vec::new(),
             std_modules: Vec::new(),
             temp_counter: 0,
+            in_fallback: false,
             unpack_stack: Vec::new(),
             struct_fields: HashMap::new(),
             field_positions: HashMap::new(),
@@ -939,12 +941,19 @@ impl CodeGenerator {
             .enumerate()
             .map(|(i, (expr, target, pass))| {
                 let later_pure = operands[i + 1..].iter().all(|(e, _, _)| !has_user_calls(e));
+                let peeks = matches!(pass, Pass::Peek)
+                    && target.is_dynamic()
+                    && is_place(expr)
+                    && operands[i..].iter().all(|(e, _, _)| only_reads(e));
+                if peeks {
+                    return Some(Borrow::Inside);
+                }
                 self.borrowable(expr, target, *pass, later_pure)
             })
             .collect();
         let last_global = borrows
             .iter()
-            .rposition(|borrow| matches!(borrow, Some(Borrow::Global { .. })));
+            .rposition(|borrow| matches!(borrow, Some(Borrow::Global { .. } | Borrow::Inside)));
 
         let mut prefix = String::new();
         let mut suffix = String::new();
@@ -952,6 +961,12 @@ impl CodeGenerator {
         for (i, ((expr, target, _), borrow)) in operands.iter().zip(borrows).enumerate() {
             match borrow {
                 Some(Borrow::Place(place)) => refs.push(place),
+                Some(Borrow::Inside) => {
+                    let (open, close, place) = self.peek(expr);
+                    prefix.push_str(&open);
+                    suffix.insert_str(0, &close);
+                    refs.push(place);
+                }
                 Some(Borrow::Global { key, name }) => {
                     self.temp_counter += 1;
                     let reference = format!("__xe_ref{}", self.temp_counter);
@@ -978,6 +993,99 @@ impl CodeGenerator {
         } else {
             format!("{{ {prefix}{body}{suffix} }}")
         }
+    }
+
+    fn numbers_first(&mut self, expr: &TypedExpression) -> Option<String> {
+        let wanted = match &expr.kind {
+            TypedExpressionKind::BinaryOp { left, right, .. } => match expr.ty {
+                XeType::Unknown => true,
+                XeType::Number => has_dynamic_math(left) || has_dynamic_math(right),
+                _ => false,
+            },
+            TypedExpressionKind::Unwrap(inner, XeType::Number) => {
+                inner.ty == XeType::Unknown && matches!(inner.kind, TypedExpressionKind::BinaryOp { .. })
+            }
+            _ => false,
+        };
+        if self.in_fallback || !wanted || !only_reads(expr) {
+            return None;
+        }
+        self.in_fallback = true;
+        let numbers = self.as_numbers(expr);
+        let general = numbers.is_some().then(|| self.expr(expr));
+        self.in_fallback = false;
+        let found = if expr.ty == XeType::Unknown { "XeValue::Number(__xe_n)" } else { "__xe_n" };
+        Some(format!(
+            "match (|| -> Option<XeNum> {{ Some({}) }})() {{ Some(__xe_n) => {found}, None => {} }}",
+            numbers?, general?
+        ))
+        .map(|code| format!("({code})"))
+    }
+
+    fn as_numbers(&mut self, expr: &TypedExpression) -> Option<String> {
+        match &expr.kind {
+            TypedExpressionKind::Wrap(inner) if inner.ty.is_number() => self.as_numbers(inner),
+            TypedExpressionKind::Unwrap(inner, XeType::Number) => self.as_numbers(inner),
+            TypedExpressionKind::BinaryOp { left, op, right }
+                if matches!(expr.ty, XeType::Unknown | XeType::Number)
+                    && matches!(op, BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply | BinaryOperator::Divide) =>
+            {
+                let left = self.as_numbers(left)?;
+                let right = self.as_numbers(right)?;
+                Some(match op {
+                    BinaryOperator::Divide => format!("xe_div({left}, {right})"),
+                    _ => format!("({left} {} {right})", op.symbol()),
+                })
+            }
+            _ if expr.ty.is_number() => Some(self.expr_as(expr, &XeType::Number)),
+            TypedExpressionKind::Identifier(_) | TypedExpressionKind::Index { .. } | TypedExpressionKind::FieldAccess { .. }
+                if expr.ty == XeType::Unknown =>
+            {
+                let code = self.with_operands(&[(expr, XeType::Unknown, Pass::Peek)], |_, r| format!("xe_number(&{})", r[0]));
+                Some(format!("({code}?)"))
+            }
+            _ => None,
+        }
+    }
+
+    fn peek(&mut self, expr: &TypedExpression) -> (String, String, String) {
+        let (object, read) = match &expr.kind {
+            TypedExpressionKind::Index { object, index } => {
+                let index = numeric_index(index).expect("a place has a number index");
+                (object, Some(index))
+            }
+            TypedExpressionKind::FieldAccess { object, .. } => (object, None),
+            _ => unreachable!("only list items and fields are places"),
+        };
+        let (mut open, close, object) = if is_place(object) {
+            self.peek(object)
+        } else {
+            match self.borrowable(object, &XeType::Unknown, Pass::Ref, true) {
+                Some(Borrow::Place(place)) => (String::new(), String::new(), place),
+                Some(Borrow::Global { key, name }) => {
+                    self.temp_counter += 1;
+                    let reference = format!("__xe_ref{}", self.temp_counter);
+                    let open = format!("xe_gref(&{key}, {name:?}, |{reference}| {{ ");
+                    (open, " })".to_string(), format!("(*{reference})"))
+                }
+                _ => {
+                    let code = self.expr_as(object, &XeType::Unknown);
+                    (String::new(), String::new(), format!("({code})"))
+                }
+            }
+        };
+        let step = match (read, &expr.kind) {
+            (Some(index), _) => format!("xe_peek_index(&{object}, {}", self.expr_as(index, &XeType::Number)),
+            (None, TypedExpressionKind::FieldAccess { object: owner, field }) => match self.field_position(owner, field) {
+                Some(position) => format!("xe_peek_field_at(&{object}, {field:?}, {position}"),
+                None => format!("xe_peek_field(&{object}, {field:?}"),
+            },
+            _ => unreachable!("only fields have no index"),
+        };
+        self.temp_counter += 1;
+        let reference = format!("__xe_ref{}", self.temp_counter);
+        open.push_str(&format!("{step}, |{reference}| {{ "));
+        (open, format!(" }}){close}"), format!("(*{reference})"))
     }
 
     fn borrowable(
@@ -1220,6 +1328,9 @@ impl CodeGenerator {
 
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
+        if let Some(code) = self.numbers_first(expr) {
+            return code;
+        }
         match &expr.kind {
             TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("{n}i64"),
             TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
@@ -1400,7 +1511,7 @@ impl CodeGenerator {
             {
                 let index = numeric_index(index).expect("checked by the guard");
                 let code = self.with_operands(
-                    &[(object, XeType::Unknown, Pass::Ref), (index, XeType::Number, Pass::Owned)],
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
                     |_, r| format!("xe_index_num(&{}, {})", r[0], r[1]),
                 );
                 convert(&code, &XeType::Unknown, &expr.ty)
@@ -1446,7 +1557,7 @@ impl CodeGenerator {
             }
             TypedExpressionKind::FieldAccess { object, field } => {
                 let position = self.field_position(object, field);
-                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Peek)], |_, r| {
                     field_read(&format!("&{}", r[0]), field, position)
                 });
                 convert(&code, &XeType::Unknown, &expr.ty)
@@ -1466,6 +1577,11 @@ impl CodeGenerator {
                 }
             }
             TypedExpressionKind::Wrap(inner) => self.expr_as(inner, &expr.ty),
+            TypedExpressionKind::Unwrap(inner, ty)
+                if ty.is_scalar_copy() && inner.ty == XeType::Unknown && is_place(inner) && only_reads(inner) =>
+            {
+                self.with_operands(&[(inner, XeType::Unknown, Pass::Peek)], |_, r| convert(&r[0], &XeType::Unknown, ty))
+            }
             TypedExpressionKind::Unwrap(inner, ty) => self.expr_as(inner, ty),
         }
     }
@@ -1628,15 +1744,15 @@ impl CodeGenerator {
             ),
             BinaryOperator::Add if !both(&Number) => {
                 let code = self.with_operands(
-                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
-                    |_, r| format!("xe_add({}, {})", r[0], r[1]),
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
+                    |_, r| format!("xe_add(&{}, &{})", r[0], r[1]),
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
             BinaryOperator::Multiply if !both(&Number) => {
                 let code = self.with_operands(
-                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
-                    |_, r| format!("xe_mul({}, {})", r[0], r[1]),
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
+                    |_, r| format!("xe_mul(&{}, &{})", r[0], r[1]),
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
@@ -1658,7 +1774,7 @@ impl CodeGenerator {
                 if !both(&Number) =>
             {
                 self.with_operands(
-                    &[(left, Unknown, Pass::Ref), (right, Unknown, Pass::Ref)],
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
                     |_, r| format!("xe_compare(&{}, &{}, {:?})", r[0], r[1], symbol),
                 )
             }
@@ -1671,7 +1787,7 @@ impl CodeGenerator {
                     )
                 } else {
                     self.with_operands(
-                        &[(left, Unknown, Pass::Ref), (right, Unknown, Pass::Ref)],
+                        &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
                         |_, r| format!("({}xe_eq(&{}, &{}))", negate, r[0], r[1]),
                     )
                 }
@@ -2045,12 +2161,14 @@ fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
 enum Pass {
     Owned,
     Ref,
+    Peek,
     RefOrStr,
 }
 
 enum Borrow {
     Place(String),
     Global { key: String, name: String },
+    Inside,
 }
 
 fn numeric_index(index: &TypedExpression) -> Option<&TypedExpression> {
@@ -2058,6 +2176,39 @@ fn numeric_index(index: &TypedExpression) -> Option<&TypedExpression> {
         _ if index.ty.is_number() => Some(index),
         TypedExpressionKind::Wrap(inner) if inner.ty.is_number() => Some(inner),
         _ => None,
+    }
+}
+
+fn is_place(expr: &TypedExpression) -> bool {
+    match &expr.kind {
+        TypedExpressionKind::Index { object, index } => object.ty != XeType::Text && numeric_index(index).is_some(),
+        TypedExpressionKind::FieldAccess { .. } => true,
+        _ => false,
+    }
+}
+
+fn has_dynamic_math(expr: &TypedExpression) -> bool {
+    match &expr.kind {
+        TypedExpressionKind::BinaryOp { left, right, .. } => {
+            expr.ty == XeType::Unknown || has_dynamic_math(left) || has_dynamic_math(right)
+        }
+        TypedExpressionKind::Wrap(inner) | TypedExpressionKind::Unwrap(inner, _) => has_dynamic_math(inner),
+        _ => false,
+    }
+}
+
+fn only_reads(expr: &TypedExpression) -> bool {
+    use TypedExpressionKind as K;
+    match &expr.kind {
+        K::Number(_) | K::String(_) | K::Boolean(_) | K::None | K::Identifier(_) => true,
+        K::BinaryOp { left, right, .. } => only_reads(left) && only_reads(right),
+        K::Index { object, index } => only_reads(object) && only_reads(index),
+        K::UnaryOp { operand: inner, .. }
+        | K::FieldAccess { object: inner, .. }
+        | K::Truthy(inner)
+        | K::Wrap(inner)
+        | K::Unwrap(inner, _) => only_reads(inner),
+        _ => false,
     }
 }
 
