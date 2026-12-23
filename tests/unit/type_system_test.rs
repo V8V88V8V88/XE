@@ -114,3 +114,69 @@ print(total)
     );
     assert_eq!(result.unwrap(), "100");
 }
+
+#[test]
+fn wrong_types_are_found_before_the_program_runs() {
+    let point = "struct Point:\n    x: int\n    y: int = 0\n";
+    let area = "fun area(w: int, h: int) -> int:\n    return w * h\n";
+    let cases = [
+        ("x: int = \"five\"\n".to_string(), "'x' must be int, got text", "line 1, column 10"),
+        ("x: int = 2.5\n".to_string(), "'x' must be int, got 2.5", "line 1"),
+        ("x: text = none\n".to_string(), "'x' must be text, got none", "line 1"),
+        ("x: int = 1\nx = \"a\"\n".to_string(), "'x' must be int, got text", "line 2, column 5"),
+        ("x = 1\nx: text = \"a\"\n".to_string(), "'x' must be text, got number", "line 1"),
+        ("x: int = 1\nx: text = \"a\"\n".to_string(), "'x' already has the type int", "line 2"),
+        ("x: int or none = \"a\"\n".to_string(), "'x' must be int or none, got text", "line 1"),
+        ("const X: text = 5\n".to_string(), "'X' must be text, got number", "line 1"),
+        ("x: str = \"a\"\n".to_string(), "unknown type 'str'; use 'text'", "line 1, column 4"),
+        ("x: Thing = 1\n".to_string(), "unknown type 'Thing'", "line 1, column 4"),
+        ("x: int\n".to_string(), "'x' needs a value, like 'x: int = ...'", "line 1"),
+        ("x: list[int] = [1]\n".to_string(), "types of items are not supported yet", "line 1"),
+        ("x: 5 = 1\n".to_string(), "expected a type, like int, text or list", "line 1"),
+        (format!("{area}print(area(\"3\", 4))\n"), "parameter 'w' of 'area' must be int, got text", "line 3, column 12"),
+        (format!("{area}print(area(h = true, w = 4))\n"), "parameter 'h' of 'area' must be int, got boolean", "line 3"),
+        ("fun f(n: int = \"a\"):\n    return n\nf()\n".to_string(), "parameter 'n' of 'f' must be int, got text", "line 1"),
+        ("fun f() -> text:\n    return 5\nf()\n".to_string(), "the result of 'f' must be text, got number", "line 2"),
+        ("fun f() -> text:\n    return\nf()\n".to_string(), "the result of 'f' must be text, got none", "line 2"),
+        ("fun f(n: int):\n    n = \"a\"\nf(1)\n".to_string(), "'n' must be int, got text", "line 2"),
+        ("fun f():\n    fun g() -> int:\n        return \"a\"\n    return g()\nf()\n".to_string(), "the result of 'f.g' must be int, got text", "line 3"),
+        ("n = 0\nfun f():\n    global n\n    n: int = 5\nf()\n".to_string(), "'n' already exists without a type", "line 4"),
+        (format!("{point}Point(\"a\")\n"), "field 'x' of 'Point' must be int, got text", "line 4"),
+        (format!("{point}p = Point(1)\np.y = \"a\"\n"), "field 'y' of 'Point' must be int, got text", "line 5"),
+        ("enum E:\n    A(n: int)\nE.A(\"x\")\n".to_string(), "field 'n' of 'E.A' must be int, got text", "line 3"),
+    ];
+    for (source, message, place) in cases {
+        let error = run_xe(&source).expect_err(&source);
+        assert!(error.contains(message), "{source}\n{error}");
+        assert!(error.contains(place), "{source}\n{error}");
+        assert!(!error.contains("Runtime error"), "{source}\n{error}");
+    }
+}
+
+#[test]
+fn types_can_name_structs_from_anywhere() {
+    let dir = std::env::temp_dir().join(format!("xe_test_types_{}", get_unique_id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("shapes.xe"),
+        "struct Box:\n    side: int\n    struct Lid:\n        size: int\nenum Color:\n    Red\n    Green\nlimit: int = 5\n",
+    )
+    .unwrap();
+    let main = "import shapes\nfrom shapes import Box, Color as Tint\nfun a(b: Box, c: Tint = Tint.Red) -> int:\n    return b.side\nfun b(b: shapes.Box, l: shapes.Box.Lid) -> int:\n    return b.side + l.size\nprint(a(Box(4)), b(shapes.Box(3), Box.Lid(2)))\nfun local():\n    struct Inner:\n        v: int\n        next: Inner or none = none\n        fun add(self, other: Inner) -> Inner:\n            return Inner(self.v + other.v, self)\n    first: Inner = Inner(1)\n    return first.add(Inner(5))\nprint(local())\nshapes.limit = 6\nprint(shapes.limit)\n";
+    let file = dir.join("main.xe");
+    let run = |source: &str| {
+        fs::write(&file, source).unwrap();
+        let output = xe_command().arg("run").arg(&file).output().unwrap();
+        (
+            String::from_utf8_lossy(&output.stdout).to_string(),
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        )
+    };
+    let (output, errors) = run(main);
+    assert_eq!(output, "4 5\nInner { v: 6, next: Inner { v: 1, next: none } }\n6\n", "{errors}");
+    let (_, errors) = run(&format!("{main}shapes.limit = \"a\"\n"));
+    assert!(errors.contains("'shapes.limit' must be int, got text") || errors.contains("'limit' must be int, got text"), "{errors}");
+    let (_, errors) = run(&format!("{main}x: shapes.Nope = 1\n"));
+    assert!(errors.contains("does not export 'Nope'"), "{errors}");
+    fs::remove_dir_all(&dir).unwrap();
+}

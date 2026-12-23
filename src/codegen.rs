@@ -142,24 +142,28 @@ impl CodeGenerator {
                 TypedStatementKind::FunctionDef {
                     name,
                     params,
+                    types,
                     defaults,
                     variadic,
                     locals,
                     cells,
                     body,
                     return_type,
-                } => self.generate_function(name, params, defaults, *variadic, locals, cells, body, return_type),
+                    ..
+                } => self.generate_function(name, params, types, defaults, *variadic, locals, cells, body, return_type),
                 TypedStatementKind::StructDef {
                     name,
                     fields,
+                    types,
                     defaults,
                     methods,
-                } => self.generate_struct(name, fields, defaults, methods),
+                } => self.generate_struct(name, fields, types, defaults, methods),
                 TypedStatementKind::EnumDef {
                     name,
                     variants,
+                    types,
                     methods,
-                } => self.generate_enum(name, variants, methods),
+                } => self.generate_enum(name, variants, types, methods),
                 _ => main_statements.push(stmt),
             }
         }
@@ -243,6 +247,7 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         params: &[(String, XeType)],
+        types: &FieldTypes,
         defaults: &[TypedExpression],
         variadic: bool,
         locals: &[(String, XeType)],
@@ -309,7 +314,13 @@ impl CodeGenerator {
         let args = params
             .iter()
             .enumerate()
-            .map(|(i, (_, ty))| convert(&format!("__xe_args[{i}].clone()"), &XeType::Unknown, ty))
+            .map(|(i, (param, ty))| match types.get(i) {
+                Some(Some(wanted)) if ty.is_scalar() => {
+                    let what = format!("parameter '{param}' of '{}'", display_name(name));
+                    checked_value(&format!("__xe_args[{i}]"), &XeType::Unknown, wanted, &what)
+                }
+                _ => convert(&format!("__xe_args[{i}].clone()"), &XeType::Unknown, ty),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let call = convert(&format!("{name}({args})"), return_type, &XeType::Unknown);
@@ -353,16 +364,17 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         variants: &[(String, Option<Vec<String>>)],
+        types: &[FieldTypes],
         methods: &[(String, String)],
     ) {
         let methods_function = self.methods_function(name, methods);
-        for (variant, fields) in variants {
+        for ((variant, fields), types) in variants.iter().zip(types) {
             let symbol = variant_symbol(name, variant);
             let display = format!("{}.{}", display_name(name), variant);
             match fields {
                 None => self.line(&cached_function_value(
                     &symbol,
-                    &make_object(&display, &symbol, "", &methods_function, true, ""),
+                    &make_object(&display, &symbol, "", &methods_function, true, "None", ""),
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -378,7 +390,15 @@ impl CodeGenerator {
                         .map(|i| format!("a{i}"))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let object = make_object(&display, &symbol, &field_literals, &methods_function, true, &values);
+                    let object = make_object(
+                        &display,
+                        &symbol,
+                        &field_literals,
+                        &methods_function,
+                        true,
+                        &field_checks(&display, fields, types),
+                        &values,
+                    );
                     self.line(&format!("fn {symbol}({params}) -> XeValue {object}"));
                     let args = (0..fields.len())
                         .map(|i| format!("__xe_args[{i}].clone()"))
@@ -401,6 +421,7 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         fields: &[String],
+        types: &FieldTypes,
         defaults: &[TypedExpression],
         methods: &[(String, String)],
     ) {
@@ -419,7 +440,15 @@ impl CodeGenerator {
             .map(|i| format!("a{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let object = make_object(&display_name(name), name, &field_literals, &methods_function, false, &field_values);
+        let object = make_object(
+            &display_name(name),
+            name,
+            &field_literals,
+            &methods_function,
+            false,
+            &field_checks(&display_name(name), fields, types),
+            &field_values,
+        );
         self.line(&format!("fn {name}({params}) -> XeValue {object}"));
         let args = (0..fields.len())
             .map(|i| format!("__xe_args[{i}].clone()"))
@@ -558,6 +587,15 @@ impl CodeGenerator {
 
     fn generate_statement(&mut self, stmt: &TypedStatement) {
         if matches!(stmt.kind, TypedStatementKind::Nop) {
+            return;
+        }
+        if let TypedStatementKind::Checks(checks) = &stmt.kind {
+            for check in checks {
+                let code = self.with_operands(&[(&check.value, XeType::Unknown, Pass::Ref)], |_, r| {
+                    type_check(&r[0], &check.wanted, &check.what)
+                });
+                self.line(&code);
+            }
             return;
         }
         self.current_location = self.location_id(&stmt.span);
@@ -754,6 +792,7 @@ impl CodeGenerator {
             },
             TypedStatementKind::Match { subject, cases } => self.generate_match(subject, cases),
             TypedStatementKind::Nop
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::FunctionDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::EnumDef { .. } => {}
@@ -1661,6 +1700,10 @@ impl CodeGenerator {
                 self.with_operands(&[(inner, XeType::Unknown, Pass::Peek)], |_, r| convert(&r[0], &XeType::Unknown, ty))
             }
             TypedExpressionKind::Unwrap(inner, ty) => self.expr_as(inner, ty),
+            TypedExpressionKind::Check(check) => {
+                let code = self.expr(&check.value);
+                checked_value(&code, &check.value.ty, &check.wanted, &check.what)
+            }
         }
     }
 
@@ -2241,9 +2284,92 @@ fn updated(op: BinaryOperator, read: &str, number: &str, any: &str) -> String {
     )
 }
 
-fn make_object(display: &str, id: &str, fields: &str, methods: &str, is_enum: bool, values: &str) -> String {
+fn type_test(wanted: &CheckedType) -> String {
+    let tests: Vec<String> = wanted
+        .options
+        .iter()
+        .map(|option| match option {
+            CheckedOption::Struct(name) => format!("xe_match_struct(v, {name:?})"),
+            CheckedOption::Enum(_, variants) => {
+                let variants: Vec<String> = variants
+                    .iter()
+                    .map(|variant| format!("xe_match_struct(v, {variant:?})"))
+                    .collect();
+                format!("({})", variants.join(" || "))
+            }
+            CheckedOption::Plain(plain) => match plain {
+                PlainType::Any => "true".to_string(),
+                PlainType::Int => "xe_is_whole(v)".to_string(),
+                PlainType::Float | PlainType::Number => "matches!(v, XeValue::Number(_))".to_string(),
+                PlainType::Text => "matches!(v, XeValue::Text(_))".to_string(),
+                PlainType::Boolean => "matches!(v, XeValue::Boolean(_))".to_string(),
+                PlainType::List => "matches!(v, XeValue::List(_))".to_string(),
+                PlainType::Map => "matches!(v, XeValue::Map(_))".to_string(),
+                PlainType::Set => "matches!(v, XeValue::Set(_))".to_string(),
+                PlainType::Function => "matches!(v, XeValue::Function(_))".to_string(),
+                PlainType::None => "matches!(v, XeValue::None)".to_string(),
+            },
+        })
+        .collect();
+    tests.join(" || ")
+}
+
+fn type_check(place: &str, wanted: &CheckedType, what: &str) -> String {
     format!(
-        "{{ static SHAPE: XeShape = XeShape {{ name: {display:?}, id: {id:?}, fields: &[{fields}], methods: {methods}, is_enum: {is_enum} }}; xe_make_object(&SHAPE, vec![{values}]) }}"
+        "{{ let v: &XeValue = &{place}; if !({}) {{ xe_wrong_type({what:?}, {:?}, v) }} }}",
+        type_test(wanted),
+        wanted.text
+    )
+}
+
+fn checked_value(code: &str, from: &XeType, wanted: &CheckedType, what: &str) -> String {
+    let storage = wanted.storage();
+    let text = &wanted.text;
+    match storage {
+        XeType::Int if from.is_number() => format!("xe_typed_whole({code}, {what:?})"),
+        XeType::Int => format!("xe_typed_int(&{code}, {what:?})"),
+        XeType::Number => format!("xe_typed_number(&{code}, {what:?}, {text:?})"),
+        XeType::Text => format!("xe_typed_text(&{code}, {what:?})"),
+        XeType::Boolean => format!("xe_typed_boolean(&{code}, {what:?})"),
+        _ => format!(
+            "{{ let __xe_typed = {}; {} __xe_typed }}",
+            convert(code, from, &XeType::Unknown),
+            type_check("__xe_typed", wanted, what)
+        ),
+    }
+}
+
+fn field_checks(display: &str, fields: &[String], types: &FieldTypes) -> String {
+    let arms: Vec<String> = fields
+        .iter()
+        .zip(types)
+        .enumerate()
+        .filter_map(|(index, (field, wanted))| {
+            let wanted = wanted.as_ref().filter(|wanted| !wanted.has(PlainType::Any))?;
+            let what = format!("field '{field}' of '{display}'");
+            Some(format!("{index} => {}", type_check("*__xe_value", wanted, &what)))
+        })
+        .collect();
+    if arms.is_empty() {
+        return "None".to_string();
+    }
+    format!(
+        "Some(|__xe_index: usize, __xe_value: &XeValue| match __xe_index {{ {}, _ => {{}} }})",
+        arms.join(", ")
+    )
+}
+
+fn make_object(
+    display: &str,
+    id: &str,
+    fields: &str,
+    methods: &str,
+    is_enum: bool,
+    check: &str,
+    values: &str,
+) -> String {
+    format!(
+        "{{ static SHAPE: XeShape = XeShape {{ name: {display:?}, id: {id:?}, fields: &[{fields}], methods: {methods}, is_enum: {is_enum}, check: {check} }}; xe_make_object(&SHAPE, vec![{values}]) }}"
     )
 }
 
@@ -2361,6 +2487,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         | K::Truthy(inner)
         | K::Wrap(inner)
         | K::Unwrap(inner, _) => has_user_calls(inner),
+        K::Check(check) => has_user_calls(&check.value),
     }
 }
 
@@ -2602,6 +2729,7 @@ impl AssignmentFlow {
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::Nop => {}
         }
     }
@@ -2725,6 +2853,7 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::Nop => {}
         }
     }
@@ -2871,5 +3000,6 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
             }
         }
         K::Truthy(inner) | K::Wrap(inner) | K::Unwrap(inner, _) => visit(inner),
+        K::Check(check) => visit(&check.value),
     }
 }

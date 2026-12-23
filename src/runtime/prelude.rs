@@ -1153,6 +1153,7 @@ struct XeShape {
     fields: &'static [&'static str],
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
+    check: Option<fn(usize, &XeValue)>,
 }
 
 #[derive(Clone)]
@@ -1556,6 +1557,9 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
 }
 
 fn xe_make_object(shape: &'static XeShape, values: Vec<XeValue>) -> XeValue {
+    if let Some(check) = shape.check {
+        values.iter().enumerate().for_each(|(index, value)| check(index, value));
+    }
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
         shape,
         values: values.into_boxed_slice(),
@@ -2669,9 +2673,13 @@ fn xe_set_field_number_at(object: &XeValue, field: &'static str, position: usize
         let mut object = object.borrow_mut();
         if !object.shape.is_enum
             && object.at(field, position).is_some()
-            && let Some(slot) = object.values.get_mut(position)
         {
-            xe_store_number(slot, value);
+            if let Some(check) = object.shape.check {
+                check(position, &XeValue::Number(value));
+            }
+            if let Some(slot) = object.values.get_mut(position) {
+                xe_store_number(slot, value);
+            }
             return;
         }
     }
@@ -2684,9 +2692,13 @@ fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value
         let mut object = object.borrow_mut();
         if !object.shape.is_enum
             && object.at(field, position).is_some()
-            && let Some(slot) = object.values.get_mut(position)
         {
-            *slot = value;
+            if let Some(check) = object.shape.check {
+                check(position, &value);
+            }
+            if let Some(slot) = object.values.get_mut(position) {
+                *slot = value;
+            }
             return;
         }
     }
@@ -2729,6 +2741,11 @@ fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
         XeValue::Struct(object) => {
             let mut object = object.borrow_mut();
             let name = object.shape.name;
+            if let Some(check) = object.shape.check
+                && let Some(position) = object.position(field)
+            {
+                check(position, &value);
+            }
             match object.get_mut(field) {
                 Some(slot) => *slot = value,
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
@@ -2813,6 +2830,61 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
         }
         XeValue::Text(text) => XeValue::Text(xe_text_slice(text, start, end)),
         other => xe_raise("TypeError", &format!("cannot slice a {} value", other.type_name())),
+    }
+}
+
+fn xe_is_whole(value: &XeValue) -> bool {
+    matches!(value, XeValue::Number(number) if number.as_whole().is_some())
+}
+
+#[cold]
+#[inline(never)]
+fn xe_wrong_type(what: &str, wanted: &str, value: &XeValue) -> ! {
+    let got = match value {
+        XeValue::Number(number) if wanted != "text" => number.to_string(),
+        XeValue::Struct(object) => object.borrow().shape.name.to_string(),
+        other => other.type_name().to_string(),
+    };
+    xe_raise("TypeError", &format!("{what} must be {wanted}, got {got}"))
+}
+
+#[inline]
+fn xe_typed_whole(value: XeNum, what: &str) -> i64 {
+    match value.as_whole() {
+        Some(whole) => whole,
+        None => xe_wrong_type(what, "int", &XeValue::Number(value)),
+    }
+}
+
+#[inline]
+fn xe_typed_int(value: &XeValue, what: &str) -> i64 {
+    match value {
+        XeValue::Number(number) => xe_typed_whole(*number, what),
+        other => xe_wrong_type(what, "int", other),
+    }
+}
+
+#[inline]
+fn xe_typed_number(value: &XeValue, what: &str, wanted: &str) -> XeNum {
+    match value {
+        XeValue::Number(number) => *number,
+        other => xe_wrong_type(what, wanted, other),
+    }
+}
+
+#[inline]
+fn xe_typed_text(value: &XeValue, what: &str) -> XeStr {
+    match value {
+        XeValue::Text(text) => text.clone(),
+        other => xe_wrong_type(what, "text", other),
+    }
+}
+
+#[inline]
+fn xe_typed_boolean(value: &XeValue, what: &str) -> bool {
+    match value {
+        XeValue::Boolean(boolean) => *boolean,
+        other => xe_wrong_type(what, "boolean", other),
     }
 }
 

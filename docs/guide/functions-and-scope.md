@@ -29,6 +29,15 @@ fun greet(name):
 
 XE checks argument count during semantic analysis, so calling a function with the wrong number of arguments is a compiler error.
 
+A parameter can say which type it accepts, and `->` gives the type of the result:
+
+```xe
+fun repeated(word: text, count: int) -> text:
+    return word * count
+```
+
+Passing something else is an error that names the parameter. See [writing types](./types-and-values#writing-types).
+
 ## Default and keyword arguments
 
 A parameter can have a default value. Callers can leave it out or pass any argument by name:

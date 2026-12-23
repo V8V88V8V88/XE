@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use analysis::{FileTypes, Occurrence};
 use symbols::{Kind, Outline, Symbol, Workspace};
 
+use crate::ast::PlainType;
 use crate::builtins::Builtin;
 use crate::error::{XeError, XeErrorKind};
 
@@ -405,7 +406,9 @@ impl Server {
                 if let Some((types, symbol)) = &types {
                     if let Some(signature) = analysis::function_signature(types, symbol) {
                         code = signature;
-                    } else if let Some(ty) = analysis::symbol_type(types, symbol).as_ref().and_then(analysis::shown) {
+                    } else if let Some(ty) = analysis::written_type(types, symbol)
+                        .or_else(|| analysis::symbol_type(types, symbol).as_ref().and_then(analysis::shown))
+                    {
                         code = match symbol.kind {
                             Kind::Parameter => format!("{}: {ty} (parameter)", symbol.name),
                             _ => format!("{}: {ty}", symbol.name),
@@ -456,6 +459,19 @@ impl Server {
             .enumerate()
             .map(|(rank, s)| self.completion_item(s, rank))
             .collect();
+        if self.in_type(&position, cursor.start) {
+            for item in &mut items {
+                item.insert_text = None;
+                item.insert_text_format = None;
+            }
+            items.extend(PlainType::ALL.iter().map(|(name, _)| CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::TYPE_PARAMETER),
+                detail: Some("type".to_string()),
+                sort_text: Some(format!("0{name}")),
+                ..CompletionItem::default()
+            }));
+        }
         if !cursor.after_dot && !cursor.word.is_empty() {
             let prefix = cursor.word.to_lowercase();
             let visible: HashSet<String> = items.iter().map(|item| item.label.clone()).collect();
@@ -491,6 +507,26 @@ impl Server {
             }
         }
         Some(CompletionResponse::Array(items))
+    }
+
+    fn in_type(&mut self, position: &TextDocumentPositionParams, start: usize) -> bool {
+        let Some(document) = self.document(&position.text_document.uri) else {
+            return false;
+        };
+        let line = document.text.lines().nth(position.position.line as usize).unwrap_or("");
+        let before: String = line.chars().take(start).collect();
+        let before = before.trim();
+        if before.ends_with("->") {
+            return true;
+        }
+        let Some(before) = before.strip_suffix(':') else {
+            return false;
+        };
+        let word_start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |at| at + 1);
+        let (context, word) = before.split_at(word_start);
+        let context = context.trim();
+        !matches!(word, "" | "else" | "try" | "finally")
+            && (context.is_empty() || context == "const" || (context.contains("fun") && context.ends_with(['(', ','])))
     }
 
     fn completion_item(&self, suggestion: symbols::Suggestion, rank: usize) -> CompletionItem {
@@ -548,12 +584,11 @@ impl Server {
                 let params: Vec<String> = symbol
                     .params
                     .iter()
-                    .filter(|p| !(skip_self && p.as_str() == "self"))
-                    .map(|p| {
-                        let ty = function
-                            .and_then(|f| f.params.iter().find(|(n, _)| n == p))
-                            .and_then(|(_, ty)| analysis::shown(ty));
-                        match ty {
+                    .enumerate()
+                    .filter(|(_, p)| !(skip_self && p.as_str() == "self"))
+                    .map(|(index, p)| {
+                        let written = symbol.types.get(index).cloned().flatten();
+                        match written.or_else(|| function.and_then(|f| f.shown_param(p))) {
                             Some(ty) => format!("{p}: {ty}"),
                             None => p.clone(),
                         }
@@ -562,7 +597,7 @@ impl Server {
                 if !matches!(symbol.kind, Kind::Function | Kind::Method | Kind::Struct | Kind::Variant) {
                     return None;
                 }
-                let returns = function.and_then(|f| f.return_type.as_ref()).and_then(analysis::shown);
+                let returns = symbol.returns.clone().or_else(|| function.and_then(|f| f.shown_return()));
                 let variadic = symbol.detail.contains('*');
                 (symbol.name.clone(), params, returns, symbol.docs.clone(), variadic)
             }
@@ -972,7 +1007,7 @@ impl Server {
             };
             let content = lines.get(symbol.line).copied().unwrap_or("");
             let end = symbol.column + symbol.name.chars().count();
-            if content.chars().nth(end) == Some(':') {
+            if content.chars().skip(end).find(|c| *c != ' ') == Some(':') {
                 continue;
             }
             hints.push(InlayHint {

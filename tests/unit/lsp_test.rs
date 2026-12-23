@@ -690,6 +690,26 @@ fn rename_follows_the_scopes_of_the_language() {
             (5, "e)", "problem"),
             "e = 1\nfun f():\n    try:\n        error(\"e\")\n    catch ValueError as problem:\n        print(problem)\n    catch problem:\n        print(problem)\nf()\nprint(e)\n",
         ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (0, "Box", "Crate"),
+            "struct Crate:\n    side: int = 1\n    inner: Crate or none = none\nfun f(b: Crate, text: text = \"a\") -> Crate or none:\n    c: Crate = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Crate = Crate(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (3, "Box", "Crate"),
+            "struct Crate:\n    side: int = 1\n    inner: Crate or none = none\nfun f(b: Crate, text: text = \"a\") -> Crate or none:\n    c: Crate = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Crate = Crate(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (3, "text: text", "label"),
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, label: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(label, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, label = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (4, "c: Box", "copy"),
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    copy: Box = b\n    g: function = lambda n: n\n    print(text, g(copy))\n    return copy\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+        ),
     ];
     for (text, target, expected) in cases {
         client.open(&main, text);
@@ -838,5 +858,26 @@ fn rename_keeps_calls_written_with_a_dot() {
     client.open(&main, &both);
     let message = rename(&mut client, &main, &both, (4, "total", "added")).unwrap_err();
     assert!(message.contains("can't tell"), "{message}");
+    finish(dir, client);
+}
+
+#[test]
+fn written_types_show_up_in_the_editor() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let text = "struct Box:\n    side: int\nfun area(b: Box, scale: int or none = none) -> int:\n    total: int = b.side\n    return total\nprint(area(Box(2)))\n";
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    let hover = client.request(30, "textDocument/hover", at(&main, text, 5, "area", 1)).to_string();
+    assert!(hover.contains("scale: int or none") && hover.contains("-> int"), "{hover}");
+    let hover = client.request(31, "textDocument/hover", at(&main, text, 5, "Box", 1)).to_string();
+    assert!(hover.contains("struct Box:\\n    side: int"), "{hover}");
+    let help = client.request(32, "textDocument/signatureHelp", at(&main, text, 5, "area(", 5)).to_string();
+    assert!(help.contains("area(b: Box, scale: int or none) -> int"), "{help}");
+    let typing = "struct Box:\n    side: int\nfun area(b: ";
+    client.change(&main, typing);
+    let names = labels(&client.request(33, "textDocument/completion", at(&main, typing, 2, "b: ", 3)));
+    assert!(["int", "text", "Box"].iter().all(|wanted| names.iter().any(|name| name == wanted)), "{names:?}");
     finish(dir, client);
 }

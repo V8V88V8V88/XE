@@ -55,6 +55,7 @@ pub enum TokenKind {
     Const,
 
     // Operators
+    Arrow,
     Plus,
     Minus,
     Star,
@@ -818,6 +819,10 @@ impl Lexer {
 
         let kind = match c {
             '+' => self.with_assign(TokenKind::Plus, TokenKind::PlusEqual),
+            '-' if self.peek() == '>' => {
+                self.advance();
+                TokenKind::Arrow
+            }
             '-' => self.with_assign(TokenKind::Minus, TokenKind::MinusEqual),
             '*' => {
                 if self.peek() == '*' {

@@ -13,6 +13,21 @@ pub struct FunctionTypes {
     pub params: Vec<(String, XeType)>,
     pub locals: HashMap<String, XeType>,
     pub return_type: Option<XeType>,
+    pub written: HashMap<String, String>,
+    pub written_return: Option<String>,
+}
+
+impl FunctionTypes {
+    pub fn shown_param(&self, name: &str) -> Option<String> {
+        self.written.get(name).cloned().or_else(|| {
+            let (_, ty) = self.params.iter().find(|(param, _)| param == name)?;
+            shown(ty)
+        })
+    }
+
+    pub fn shown_return(&self) -> Option<String> {
+        self.written_return.clone().or_else(|| self.return_type.as_ref().and_then(shown))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -73,6 +88,8 @@ fn collect(
         match &statement.kind {
             TypedStatementKind::FunctionDef {
                 params,
+                types,
+                returns,
                 locals,
                 body,
                 return_type,
@@ -84,6 +101,12 @@ fn collect(
                         params: params.iter().map(|(name, ty)| (plain(name), ty.clone())).collect(),
                         locals: locals.iter().map(|(name, ty)| (plain(name), ty.clone())).collect(),
                         return_type: Some(return_type.clone()),
+                        written: params
+                            .iter()
+                            .zip(types)
+                            .filter_map(|((name, _), wanted)| Some((plain(name), wanted.as_ref()?.text.clone())))
+                            .collect(),
+                        written_return: returns.as_ref().map(|wanted| wanted.text.clone()),
                     },
                 );
                 collect(body, globals, files, false);
@@ -123,6 +146,14 @@ pub fn shown(ty: &XeType) -> Option<String> {
     }
 }
 
+pub fn written_type(types: &FileTypes, symbol: &Symbol) -> Option<String> {
+    if symbol.kind != Kind::Parameter {
+        return None;
+    }
+    let (start, _) = symbol.scope?;
+    types.functions.get(&start)?.written.get(&symbol.name).cloned()
+}
+
 pub fn symbol_type(types: &FileTypes, symbol: &Symbol) -> Option<XeType> {
     match symbol.kind {
         Kind::Parameter => {
@@ -152,15 +183,14 @@ pub fn function_signature(types: &FileTypes, symbol: &Symbol) -> Option<String> 
         .params
         .iter()
         .map(|name| {
-            let ty = function.params.iter().find(|(n, _)| n == name).and_then(|(_, ty)| shown(ty));
-            match ty {
+            match function.shown_param(name) {
                 Some(ty) => format!("{name}: {ty}"),
                 None => name.clone(),
             }
         })
         .collect();
     let mut text = format!("fun {}({})", symbol.name, params.join(", "));
-    if let Some(ty) = function.return_type.as_ref().and_then(shown) {
+    if let Some(ty) = function.shown_return() {
         text.push_str(&format!(" -> {ty}"));
     }
     Some(text)

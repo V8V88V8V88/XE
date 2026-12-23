@@ -1,0 +1,80 @@
+struct Point:
+    x: int
+    tag: text or none = none
+
+enum Shape:
+    Circle(radius: number)
+    Square(side: int)
+
+fun area(w: int, h: int) -> int:
+    return w * h
+
+fun total(items: list) -> number:
+    return sum(items)
+
+fun paint(shape: Shape) -> Shape:
+    return shape
+
+fun maybe(n: int) -> int:
+    if n > 5:
+        return n
+
+fun half(n: int) -> int:
+    return n / 2
+
+fun change(point, value):
+    point.x = value
+
+fun outer(value):
+    fun inner(name: text) -> text:
+        return name
+    return inner(value)
+
+fun attempt(action):
+    try:
+        print(action())
+    catch problem:
+        print(problem)
+
+values = ["a", 2.5, 4.0, none, true, [1]]
+functions = [area, Point, Shape.Circle]
+p = Point(1)
+
+attempt(lambda: area(values[0], 1))
+attempt(lambda: area(values[1], 1))
+attempt(lambda: area(values[2], 1))
+attempt(lambda: area(values[4], 1))
+attempt(lambda: functions[0](values[0], 1))
+attempt(lambda: functions[0](2, 3))
+attempt(lambda: functions[1](values[0]))
+attempt(lambda: functions[2](values[0]))
+attempt(lambda: total(values[0]))
+attempt(lambda: total(values[5]))
+attempt(lambda: paint(values[0]))
+attempt(lambda: paint([p][0]))
+attempt(lambda: paint([Shape.Square(3)][0]))
+attempt(lambda: maybe(7))
+attempt(lambda: maybe(1))
+attempt(lambda: half(4))
+attempt(lambda: half(3))
+attempt(lambda: change(p, values[0]))
+attempt(lambda: change(p, 9))
+attempt(lambda: Point(1, values[1]))
+attempt(lambda: outer("fine"))
+attempt(lambda: outer(5))
+print(p)
+
+try:
+    p["x"] = values[3]
+catch problem:
+    print(problem)
+try:
+    p.x += 0.5
+catch problem:
+    print(problem)
+p.x += 1
+print(p)
+count: int = 1
+count = values[2]
+print(count)
+count = values[1]

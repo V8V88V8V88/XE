@@ -4,7 +4,7 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-- [ ] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
+- [x] Type annotations: `x: int = 5`, `fun area(w: int, h: int) -> int`
 - [x] Lists of numbers that store plain numbers
 - [x] Faster structs: field names are stored once per struct, not in every value
 - [ ] Faster list keys in maps and sets

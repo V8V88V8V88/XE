@@ -10,6 +10,7 @@
     { "include": "#fstring" },
     { "include": "#string" },
     { "include": "#number" },
+    { "include": "#type-annotation" },
     { "include": "#function-definition" },
     { "include": "#struct-definition" },
     { "include": "#enum-definition" },
@@ -148,12 +149,55 @@
       "name": "constant.numeric.xe",
       "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)\\b"
     },
+    "types": {
+      "patterns": [
+        { "name": "keyword.operator.logical.xe", "match": "\\bor\\b" },
+        { "name": "constant.language.none.xe", "match": "\\bnone\\b" },
+        {
+          "name": "support.type.xe",
+          "match": "(?<!\\.)\\b(int|float|number|text|boolean|list|map|set|function|any)\\b(?!\\.)"
+        },
+        { "name": "entity.name.type.xe", "match": "[A-Za-z_][A-Za-z0-9_]*" },
+        { "name": "punctuation.accessor.dot.xe", "match": "\\." }
+      ]
+    },
+    "type-annotation": {
+      "patterns": [
+        {
+          "match": "(->)\\s*((?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+or\\s+(?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))*)",
+          "captures": {
+            "1": { "name": "keyword.operator.arrow.xe" },
+            "2": { "patterns": [{ "include": "#types" }] }
+          }
+        },
+        {
+          "match": "^\\s*(?:(const)\\s+)?(?!(?:else|try|finally|test|match|case)\\b)([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*((?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+or\\s+(?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))*)\\s*(?==(?!=)|$|#)",
+          "captures": {
+            "1": { "name": "storage.modifier.global.xe" },
+            "3": { "name": "punctuation.separator.colon.xe" },
+            "4": { "patterns": [{ "include": "#types" }] }
+          }
+        }
+      ]
+    },
     "function-definition": {
-      "match": "\\b(fun|function|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-      "captures": {
+      "begin": "\\b(fun|function|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\()",
+      "end": "\\)",
+      "beginCaptures": {
         "1": { "name": "storage.type.function.xe" },
         "2": { "name": "entity.name.function.xe" }
-      }
+      },
+      "patterns": [
+        {
+          "match": "(:)\\s*((?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+or\\s+(?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))*)",
+          "captures": {
+            "1": { "name": "punctuation.separator.colon.xe" },
+            "2": { "patterns": [{ "include": "#types" }] }
+          }
+        },
+        { "begin": "\\(", "end": "\\)", "patterns": [{ "include": "$self" }] },
+        { "include": "$self" }
+      ]
     },
     "struct-definition": {
       "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",

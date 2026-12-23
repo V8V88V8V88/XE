@@ -1,0 +1,31 @@
+parameter 'w' of 'area' must be int, got text
+parameter 'w' of 'area' must be int, got 2.5
+4
+parameter 'w' of 'area' must be int, got boolean
+parameter 'w' of 'area' must be int, got text
+6
+field 'x' of 'Point' must be int, got text
+field 'radius' of 'Shape.Circle' must be number, got text
+parameter 'items' of 'total' must be list, got text
+1
+parameter 'shape' of 'paint' must be Shape, got text
+parameter 'shape' of 'paint' must be Shape, got Point
+Shape.Square(side: 3)
+7
+the result of 'maybe' must be int, got none
+2
+the result of 'half' must be int, got 1.5
+field 'x' of 'Point' must be int, got text
+none
+field 'tag' of 'Point' must be text or none, got 2.5
+fine
+parameter 'name' of 'outer.inner' must be text, got number
+Point { x: 9, tag: none }
+field 'x' of 'Point' must be int, got none
+field 'x' of 'Point' must be int, got 9.5
+Point { x: 10, tag: none }
+4
+--- errors
+Runtime error in type_errors_at_runtime.xe at line 80: 'count' must be int, got 2.5
+    count = values[1]
+--- exit code 1

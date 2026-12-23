@@ -93,11 +93,12 @@ impl Parser {
             TokenKind::Const => {
                 self.advance();
                 let name = self.expect_identifier()?;
+                let annotation = self.parse_optional_type()?;
                 self.expect(&TokenKind::Equal)?;
                 let value = self.parse_expression_list()?;
                 self.expect_statement_end()?;
                 return Ok(Statement {
-                    kind: StatementKind::Const { name, value },
+                    kind: StatementKind::Const { name, value, annotation },
                     span,
                 });
             }
@@ -143,6 +144,10 @@ impl Parser {
             return self.parse_tuple_statement(expr, span);
         }
 
+        if self.check(&TokenKind::Colon) {
+            return self.parse_typed_assignment(expr, span);
+        }
+
         let op = match self.peek_kind() {
             TokenKind::Equal => None,
             kind => match augmented_operator(kind) {
@@ -177,7 +182,7 @@ impl Parser {
                     },
                     None => value,
                 };
-                StatementKind::Assignment { name, value }
+                StatementKind::Assignment { name, value, annotation: None }
             }
             ExpressionKind::Index { object, index } => StatementKind::IndexAssignment {
                 object: *object,
@@ -200,6 +205,98 @@ impl Parser {
         };
 
         Ok(Statement { kind, span })
+    }
+
+    fn parse_typed_assignment(&mut self, target: Expression, span: Span) -> XeResult<Statement> {
+        let ExpressionKind::Identifier(name) = target.kind else {
+            return Err(self.unexpected_colon());
+        };
+        if self.peek_kind_at(1).is_some_and(|kind| matches!(kind, TokenKind::Newline | TokenKind::Eof)) {
+            return Err(self.unexpected_colon());
+        }
+        self.advance();
+        let annotation = self.parse_type()?;
+        if !self.check(&TokenKind::Equal) {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("'{name}' needs a value, like '{name}: {} = ...'", annotation_text(&annotation))),
+                Some(self.current_span()),
+            ));
+        }
+        self.advance();
+        let value = self.parse_expression_list()?;
+        self.expect_statement_end()?;
+        Ok(Statement {
+            kind: StatementKind::Assignment {
+                name,
+                value,
+                annotation: Some(annotation),
+            },
+            span,
+        })
+    }
+
+    fn unexpected_colon(&mut self) -> XeError {
+        self.expect_statement_end().expect_err("the next token is a colon")
+    }
+
+    fn parse_optional_type(&mut self) -> XeResult<Option<TypeAnnotation>> {
+        if self.match_token(&TokenKind::Colon) {
+            self.parse_type().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn parse_type(&mut self) -> XeResult<TypeAnnotation> {
+        let span = self.current_span();
+        let mut options = vec![self.parse_type_option()?];
+        while self.match_token(&TokenKind::Or) {
+            options.push(self.parse_type_option()?);
+        }
+        Ok(TypeAnnotation { options, span })
+    }
+
+    fn parse_type_option(&mut self) -> XeResult<TypeOption> {
+        let span = self.current_span();
+        if self.match_token(&TokenKind::None) {
+            return Ok(TypeOption::Plain(PlainType::None));
+        }
+        if self.match_token(&TokenKind::Function) {
+            return Ok(TypeOption::Plain(PlainType::Function));
+        }
+        let TokenKind::Identifier(first) = self.peek_kind().clone() else {
+            return Err(XeError::new(
+                XeErrorKind::Syntax("expected a type, like int, text or list".to_string()),
+                Some(span),
+            ));
+        };
+        self.advance();
+        let plain = PlainType::ALL.iter().find(|(name, _)| *name == first).map(|(_, ty)| *ty);
+        if self.check(&TokenKind::LeftBracket) {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("types of items are not supported yet; write just '{first}'")),
+                Some(self.current_span()),
+            ));
+        }
+        if let Some(plain) = plain
+            && !self.check(&TokenKind::Dot)
+        {
+            return Ok(TypeOption::Plain(plain));
+        }
+        let mut path = Expression {
+            kind: ExpressionKind::Identifier(first),
+            span: span.clone(),
+        };
+        while self.match_token(&TokenKind::Dot) {
+            path = Expression {
+                kind: ExpressionKind::FieldAccess {
+                    object: Box::new(path),
+                    field: self.expect_identifier()?,
+                },
+                span: span.clone(),
+            };
+        }
+        Ok(TypeOption::Named(path))
     }
 
     fn parse_tuple_statement(&mut self, first: Expression, span: Span) -> XeResult<Statement> {
@@ -376,6 +473,7 @@ impl Parser {
 
         let mut params = Vec::new();
         let mut defaults = Vec::new();
+        let mut types = Signature::default();
         let mut variadic = false;
         while !self.check(&TokenKind::RightParen) {
             let param_span = self.current_span();
@@ -387,6 +485,7 @@ impl Parser {
             }
             if self.match_token(&TokenKind::Star) {
                 params.push(self.expect_identifier()?);
+                types.params.push(None);
                 defaults.push(Expression {
                     kind: ExpressionKind::List(Vec::new()),
                     span: param_span,
@@ -398,6 +497,7 @@ impl Parser {
                 continue;
             }
             let param = self.expect_identifier()?;
+            types.params.push(self.parse_optional_type()?);
             if self.match_token(&TokenKind::Equal) {
                 defaults.push(self.parse_expression()?);
             } else if !defaults.is_empty() {
@@ -414,6 +514,9 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RightParen)?;
+        if self.match_token(&TokenKind::Arrow) {
+            types.returns = Some(self.parse_type()?);
+        }
         self.expect(&TokenKind::Colon)?;
         let body = self.parse_body()?;
 
@@ -423,6 +526,7 @@ impl Parser {
                 params,
                 defaults,
                 variadic,
+                types,
                 body,
             },
             span,
@@ -439,6 +543,7 @@ impl Parser {
 
         self.expect(&TokenKind::Indent)?;
         let mut fields = Vec::new();
+        let mut types = Vec::new();
         let mut defaults = Vec::new();
         let mut methods = Vec::new();
         while !self.check(&TokenKind::Dedent) && !self.check(&TokenKind::Eof) {
@@ -460,6 +565,7 @@ impl Parser {
             }
             let field_span = self.current_span();
             let field_name = self.expect_identifier()?;
+            types.push(self.parse_optional_type()?);
             if self.match_token(&TokenKind::Equal) {
                 defaults.push(self.parse_expression()?);
             } else if !defaults.is_empty() {
@@ -481,6 +587,7 @@ impl Parser {
             kind: StatementKind::StructDef {
                 name,
                 fields,
+                types,
                 defaults,
                 methods,
             },
@@ -513,10 +620,12 @@ impl Parser {
             }
             let variant_span = self.current_span();
             let variant = self.expect_identifier()?;
+            let mut types = Vec::new();
             let fields = if self.match_token(&TokenKind::LeftParen) {
                 let mut fields = Vec::new();
                 while !self.check(&TokenKind::RightParen) {
                     fields.push(self.expect_identifier()?);
+                    types.push(self.parse_optional_type()?);
                     if !self.match_token(&TokenKind::Comma) {
                         break;
                     }
@@ -529,6 +638,7 @@ impl Parser {
             variants.push(EnumVariant {
                 name: variant,
                 fields,
+                types,
                 span: variant_span,
             });
             self.expect_statement_end()?;
@@ -1052,6 +1162,7 @@ impl Parser {
                 body.push(Statement {
                     kind: StatementKind::Assignment {
                         name: variable,
+                        annotation: None,
                         value: identifier(&caught, &clause.span),
                     },
                     span: clause.span.clone(),
@@ -1933,6 +2044,7 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::RightBracket => "]",
         TokenKind::LeftBrace => "{",
         TokenKind::RightBrace => "}",
+        TokenKind::Arrow => "->",
         TokenKind::Colon => ":",
         TokenKind::Comma => ",",
         TokenKind::Dot => ".",
@@ -2002,4 +2114,23 @@ fn loop_target_expression(target: LoopTarget, span: &Span) -> Expression {
             span,
         },
     }
+}
+
+pub fn annotation_text(annotation: &TypeAnnotation) -> String {
+    fn path(expression: &Expression) -> String {
+        match &expression.kind {
+            ExpressionKind::Identifier(name) => name.clone(),
+            ExpressionKind::FieldAccess { object, field } => format!("{}.{field}", path(object)),
+            _ => String::new(),
+        }
+    }
+    let options: Vec<String> = annotation
+        .options
+        .iter()
+        .map(|option| match option {
+            TypeOption::Plain(plain) => plain.name().to_string(),
+            TypeOption::Named(name) => path(name),
+        })
+        .collect();
+    options.join(" or ")
 }

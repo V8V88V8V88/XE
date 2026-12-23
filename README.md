@@ -27,7 +27,7 @@ When you build a program, XE translates it to Rust, and the Rust compiler builds
 | Area | How XE handles it |
 | :--- | :--- |
 | **Execution** | Compiled ahead of time to a native executable, with no interpreter or virtual machine. |
-| **Typing** | Types are inferred, so you write no annotations. A variable keeps the type it starts with, and giving it a different type later is a compile error. Function parameters and list items can hold any type and are checked at run time. |
+| **Typing** | Types are inferred, and you can write them where you want them checked: `fun area(w: int, h: int) -> int`. A variable keeps the type it starts with, and giving it a different type later is a compile error. Parameters without a type and list items can hold anything and are checked at run time. |
 | **Memory** | Managed automatically by reference counting. There is no garbage collector to pause the program: memory is freed as soon as the last reference to it goes away. |
 | **Safety** | Mistakes like an out-of-range index or an integer overflow stop the program with an error that names the line. The generated code is safe Rust. |
 | **Build time** | A small program builds in a second or two, because each build runs `rustc`. `xe run` caches builds, so an unchanged file starts right away the next time. |

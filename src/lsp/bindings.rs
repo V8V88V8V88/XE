@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use crate::ast::PlainType;
 use crate::lexer::{FStringPart, Lexer, TokenKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -393,7 +394,7 @@ impl Binder {
         let mut index = body.start;
         while index < body.end {
             match self.kind(index) {
-                TokenKind::Function => {
+                TokenKind::Function if self.name(index + 1).is_some() => {
                     index = match self.find(index, body.end, |k| *k == TokenKind::Colon) {
                         Some(colon) => self.body(colon, body.end).end,
                         None => body.end,
@@ -448,11 +449,15 @@ impl Binder {
                     params.push(index);
                     expected = false;
                 }
+                TokenKind::Colon => index = self.type_words(index + 1, close) - 1,
                 _ => expected = false,
             }
             index = self.next(index);
         }
-        let colon = close + 1;
+        let mut colon = close + 1;
+        if *self.kind(colon) == TokenKind::Arrow {
+            colon = self.type_words(colon + 1, end);
+        }
         if *self.kind(colon) != TokenKind::Colon {
             return self.statement_end(start, end);
         }
@@ -482,7 +487,9 @@ impl Binder {
                     let stop = self.statement_end(index, body.end);
                     self.skipped.insert(index);
                     if is_enum {
-                        self.skipped.extend(index..stop);
+                        self.variant_words(index, stop);
+                    } else if *self.kind(index + 1) == TokenKind::Colon {
+                        self.type_words(index + 2, stop);
                     }
                     index = stop;
                 }
@@ -490,6 +497,36 @@ impl Binder {
             }
         }
         body.end
+    }
+
+    fn type_words(&mut self, from: usize, end: usize) -> usize {
+        let mut index = from;
+        while index < end {
+            match self.kind(index) {
+                TokenKind::Identifier(name) => {
+                    let dotted = *self.before(index) == TokenKind::Dot || *self.kind(index + 1) == TokenKind::Dot;
+                    if !dotted && PlainType::ALL.iter().any(|(plain, _)| plain == name) {
+                        self.skipped.insert(index);
+                    }
+                }
+                TokenKind::Dot | TokenKind::Or | TokenKind::None | TokenKind::Function => {}
+                _ => break,
+            }
+            index += 1;
+        }
+        index
+    }
+
+    fn variant_words(&mut self, from: usize, end: usize) {
+        let mut index = from;
+        while index < end {
+            if *self.kind(index) == TokenKind::Colon {
+                index = self.type_words(index + 1, end);
+                continue;
+            }
+            self.skipped.insert(index);
+            index += 1;
+        }
     }
 
     fn targets(&self, from: usize, end: usize, found: &mut Vec<usize>) {
@@ -605,6 +642,9 @@ impl Binder {
             }
             TokenKind::Const => {
                 self.define(start + 1, place);
+                if *self.kind(start + 2) == TokenKind::Colon {
+                    self.type_words(start + 3, end);
+                }
                 self.statement_end(start, end)
             }
             TokenKind::Catch => {
@@ -687,9 +727,15 @@ impl Binder {
             return stop;
         };
         let mut words = Vec::new();
-        self.targets(start, equal, &mut words);
+        let typed = self.name(start).is_some() && *self.kind(start + 1) == TokenKind::Colon;
+        if typed {
+            self.type_words(start + 2, equal);
+            words.push(start);
+        } else {
+            self.targets(start, equal, &mut words);
+        }
         let plain = *self.kind(equal) == TokenKind::Equal;
-        let unpacked = words.len() > 1 || self.next(start) != equal;
+        let unpacked = !typed && (words.len() > 1 || self.next(start) != equal);
         for index in words {
             if self.name(index) == Some("_") && unpacked {
                 continue;
