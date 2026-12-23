@@ -4,7 +4,7 @@ fn xe_hash_input(name: &str, data: &XeValue) -> Vec<u8> {
         XeValue::List(items) => items
             .borrow()
             .iter()
-            .map(|item| match item {
+            .map(|item| match &*item {
                 XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                     n.as_whole().unwrap() as u8
                 }

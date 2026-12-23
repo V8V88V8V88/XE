@@ -1012,6 +1012,31 @@ impl CodeGenerator {
         Some(format!("(match {numbers} {{ Some(__xe_n) => {found}, None => {general} }})"))
     }
 
+    fn compare_numbers_first(&mut self, expr: &TypedExpression) -> Option<String> {
+        let TypedExpressionKind::BinaryOp { left, op, right } = &expr.kind else {
+            return None;
+        };
+        let compared = matches!(
+            op,
+            BinaryOperator::Less | BinaryOperator::Greater | BinaryOperator::LessEqual | BinaryOperator::GreaterEqual
+        );
+        let dynamic = left.ty == XeType::Unknown && right.ty == XeType::Unknown;
+        if self.in_fallback || !compared || !dynamic || !only_reads(expr) || !(is_place(left) || is_place(right)) {
+            return None;
+        }
+        self.in_fallback = true;
+        let left = self.as_numbers(left);
+        let right = self.as_numbers(right);
+        let general = self.expr(expr);
+        self.in_fallback = false;
+        Some(format!(
+            "(match (|| -> Option<bool> {{ Some({} {} {}) }})() {{ Some(__xe_b) => __xe_b, None => {general} }})",
+            left?,
+            op.symbol(),
+            right?
+        ))
+    }
+
     fn store(&mut self, value: &TypedExpression, number: &str, any: &str) -> String {
         let inner = match &value.kind {
             TypedExpressionKind::Wrap(inner) => inner,
@@ -1068,6 +1093,14 @@ impl CodeGenerator {
                 })
             }
             _ if expr.ty.is_number() => Some(self.expr_as(expr, &XeType::Number)),
+            TypedExpressionKind::Index { object, index } if expr.ty == XeType::Unknown && is_place(expr) => {
+                let index = numeric_index(index)?;
+                let code = self.with_operands(
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
+                    |_, r| format!("xe_item_number(&{}, {})", r[0], r[1]),
+                );
+                Some(format!("({code}?)"))
+            }
             TypedExpressionKind::Identifier(_) | TypedExpressionKind::Index { .. } | TypedExpressionKind::FieldAccess { .. }
                 if expr.ty == XeType::Unknown =>
             {
@@ -1358,7 +1391,7 @@ impl CodeGenerator {
 
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
-        if let Some(code) = self.numbers_first(expr) {
+        if let Some(code) = self.numbers_first(expr).or_else(|| self.compare_numbers_first(expr)) {
             return code;
         }
         match &expr.kind {
@@ -1607,6 +1640,21 @@ impl CodeGenerator {
                 }
             }
             TypedExpressionKind::Wrap(inner) => self.expr_as(inner, &expr.ty),
+            TypedExpressionKind::Unwrap(inner, XeType::Number)
+                if inner.ty == XeType::Unknown
+                    && matches!(inner.kind, TypedExpressionKind::Index { .. })
+                    && is_place(inner)
+                    && only_reads(inner) =>
+            {
+                let TypedExpressionKind::Index { object, index } = &inner.kind else {
+                    unreachable!("checked by the guard");
+                };
+                let index = numeric_index(index).expect("a place has a number index");
+                self.with_operands(
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
+                    |_, r| format!("xe_item_as_number(&{}, {})", r[0], r[1]),
+                )
+            }
             TypedExpressionKind::Unwrap(inner, ty)
                 if ty.is_scalar_copy() && inner.ty == XeType::Unknown && is_place(inner) && only_reads(inner) =>
             {

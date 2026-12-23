@@ -90,7 +90,7 @@ fn xe_builtin_run(program: &str, args: Option<&XeValue>, input: Option<&str>) ->
     let mut command = std::process::Command::new(program);
     if let Some(args) = args {
         for item in args.list("run").borrow().iter() {
-            match item {
+            match &*item {
                 XeValue::Text(text) => command.arg(text),
                 other => command.arg(other.to_string()),
             };
@@ -335,7 +335,7 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
             xe_raise("TypeError", "flags() needs text flag names");
         };
         let value = match &default {
-            XeValue::List(items) => xe_list(items.borrow().iter().cloned().collect()),
+            XeValue::List(items) => xe_list_of(items.borrow().clone()),
             XeValue::None | XeValue::Boolean(_) | XeValue::Number(_) | XeValue::Text(_) => default.clone(),
             other => xe_raise(
                 "TypeError",
@@ -355,7 +355,7 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
         Some(XeValue::List(items)) => items
             .borrow()
             .iter()
-            .map(|word| match word {
+            .map(|word| match &*word {
                 XeValue::Text(text) => text.to_string(),
                 other => xe_raise(
                     "TypeError",

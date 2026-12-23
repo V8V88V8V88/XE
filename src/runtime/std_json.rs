@@ -127,7 +127,7 @@ impl XeJsonWriter {
             )),
             XeValue::List(items) => XeJsonContainer::List(items.clone()),
             XeValue::Map(map) => XeJsonContainer::Map(map.clone()),
-            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(VecDeque::from(xe_iter(value))))),
+            XeValue::Set(set) => XeJsonContainer::List(Rc::new(RefCell::new(XeItems::from_vec(xe_iter(value))))),
             XeValue::Struct(object) => XeJsonContainer::Struct(object.clone()),
         };
         let (opening, closing) = container.brackets();
@@ -159,13 +159,13 @@ impl XeJsonWriter {
         match &container {
             XeJsonContainer::List(items) => {
                 let items = items.borrow();
-                if let Some(item) = items.get(index) {
+                if index < items.len() {
                     if index > 0 {
                         self.out.push(',');
                     }
                     self.stack[top].index = index + 1;
                     self.line();
-                    return self.value(item);
+                    return self.value(&items.at(index));
                 }
             }
             XeJsonContainer::Map(map) => {

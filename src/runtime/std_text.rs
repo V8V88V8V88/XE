@@ -162,7 +162,7 @@ fn xe_builtin_from_bytes(bytes: &XeValue) -> String {
     };
     let mut raw = Vec::with_capacity(items.borrow().len());
     for item in items.borrow().iter() {
-        match item {
+        match &*item {
             XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                 raw.push(n.as_whole().unwrap() as u8)
             }

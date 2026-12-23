@@ -155,7 +155,7 @@ fn xe_csv_line(fields: &[XeValue], out: &mut String) {
 
 fn xe_builtin_to_csv(rows: &XeValue) -> String {
     let rows: Vec<XeValue> = match rows {
-        XeValue::List(items) => items.borrow().iter().cloned().collect(),
+        XeValue::List(items) => items.borrow().to_vec(),
         other => xe_raise(
             "TypeError",
             &format!("to_csv() needs a list of rows, not {}", other.type_name()),
@@ -169,7 +169,7 @@ fn xe_builtin_to_csv(rows: &XeValue) -> String {
                 if names.is_some() {
                     xe_raise("TypeError", "to_csv() rows must all be lists or all be maps");
                 }
-                let fields: Vec<XeValue> = fields.borrow().iter().cloned().collect();
+                let fields: Vec<XeValue> = fields.borrow().to_vec();
                 xe_csv_line(&fields, &mut out);
             }
             XeValue::Map(map) => {
