@@ -23,6 +23,10 @@ name = "golden"
 path = "tests/unit/golden_test.rs"
 
 [[test]]
+name = "examples"
+path = "tests/unit/examples_test.rs"
+
+[[test]]
 name = "python"
 path = "tests/unit/python_test.rs"
 

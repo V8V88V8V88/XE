@@ -1,0 +1,34 @@
+orders = channel(4)
+results = channel()
+
+fun cook(name):
+    while true:
+        order = receive(orders)
+        if order == none:
+            return f"{name} is finished"
+        dish, minutes = order
+        if minutes <= 0:
+            send(results, {"dish": dish, "problem": "no cooking time"})
+            continue
+        sleep(minutes / 100)
+        send(results, {"dish": dish, "minutes": minutes})
+
+menu = [["soup", 4], ["bread", 6], ["salad", 0], ["pasta", 5], ["cake", 9]]
+cooks = [spawn(cook, name) for name in ["Ada", "Bob", "Cleo"]]
+for order in menu:
+    send(orders, order)
+close(orders)
+for line in wait(cooks):
+    print(line)
+close(results)
+
+ready = []
+result = receive(results)
+while result != none:
+    append(ready, result)
+    result = receive(results)
+for result in sorted(ready, key=lambda r: r["dish"]):
+    if "problem" in result:
+        print(result["dish"], "failed:", result["problem"])
+    else:
+        print(result["dish"], "took", result["minutes"], "minutes")
