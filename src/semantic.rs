@@ -11,6 +11,9 @@ use crate::error::{Span, XeError, XeErrorKind, XeResult};
 pub fn analyze_program(program: &Program) -> XeResult<TypedProgram> {
     let mut analyzer = SemanticAnalyzer::new(Seeds::default());
     let base = analyzer.analyze(program)?;
+    if let Some(error) = crate::optional::check_optional_values(program).into_iter().next() {
+        return Err(error);
+    }
     Ok(optimize(program, base, analyzer.report))
 }
 
@@ -19,6 +22,7 @@ pub fn check_program(program: &Program) -> (Option<TypedProgram>, Vec<XeError>) 
     analyzer.recovered = Some(Vec::new());
     let typed = analyzer.analyze(program);
     let mut errors = analyzer.recovered.unwrap_or_default();
+    errors.extend(crate::optional::check_optional_values(program));
     match typed {
         Ok(typed) => (Some(typed), errors),
         Err(error) => {

@@ -91,6 +91,10 @@ fun find(items: list, wanted: text) -> int or none:
   checked when it is assigned, passed or returned, and raises a `TypeError`.
 - `int` accepts a whole number held as a float, such as `4.0`, and stores it as an integer.
   Booleans are not numbers here.
+- A variable, parameter or function result with a type such as `int or none` has to be checked
+  for `none` before it is used in a calculation, indexed, called, looped over, or passed on where
+  `none` is not allowed. Using it unchecked is a compile error. `== none`, `!= none`, truthiness,
+  `type(x) == ...`, `match` and `assert` count as checks. Struct fields are not covered.
 - A typed field is checked when the struct is created and every time the field is assigned.
 - A function whose result type does not include `none` raises a `TypeError` if it ends
   without returning a value.

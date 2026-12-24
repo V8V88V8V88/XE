@@ -1,0 +1,706 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::builtins::Builtin;
+use crate::error::{Span, XeError, XeErrorKind, demangle};
+
+const NEEDS_A_VALUE: [&str; 20] = [
+    "length", "abs", "sqrt", "floor", "ceil", "round", "upper", "lower", "trim", "split", "append", "sum", "sort",
+    "keys", "values", "items", "starts_with", "ends_with", "replace", "pop",
+];
+const MAY_GIVE_NONE: [&str; 4] = ["get", "regex_find", "read_line", "receive"];
+
+pub fn check_optional_values(program: &Program) -> Vec<XeError> {
+    let mut checker = Checker::default();
+    checker.collect(&program.statements, true);
+    if !checker.used {
+        return Vec::new();
+    }
+    let globals = checker.types.clone();
+    checker.block(&program.statements);
+    checker.types = globals;
+    checker.state = None;
+    for statement in &program.statements {
+        match &statement.kind {
+            StatementKind::FunctionDef { .. } | StatementKind::Test { .. } => checker.body(statement),
+            StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
+                methods.iter().for_each(|method| checker.body(method));
+            }
+            _ => {}
+        }
+    }
+    checker.errors
+}
+
+fn accepts_none(annotation: &TypeAnnotation) -> bool {
+    let has = |plain| annotation.options.iter().any(|option| matches!(option, TypeOption::Plain(p) if *p == plain));
+    has(PlainType::None) || has(PlainType::Any)
+}
+
+fn is_optional(annotation: &TypeAnnotation) -> bool {
+    let plain = |option: &TypeOption, wanted| matches!(option, TypeOption::Plain(p) if *p == wanted);
+    annotation.options.len() > 1
+        && annotation.options.iter().any(|option| plain(option, PlainType::None))
+        && !annotation.options.iter().any(|option| plain(option, PlainType::Any))
+}
+
+fn is_none(expression: &Expression) -> bool {
+    matches!(expression.kind, ExpressionKind::None)
+}
+
+fn is_literal(expression: &Expression) -> bool {
+    matches!(
+        expression.kind,
+        ExpressionKind::Number(_)
+            | ExpressionKind::String(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::List(_)
+            | ExpressionKind::Map(_)
+            | ExpressionKind::Set(_)
+    )
+}
+
+fn matches_none(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Literal(value) | PatternKind::Value(value) => is_none(value),
+        PatternKind::Or(alternatives) => alternatives.iter().any(matches_none),
+        _ => false,
+    }
+}
+
+struct Callee {
+    params: Vec<String>,
+    types: Vec<Option<TypeAnnotation>>,
+    returns: Option<TypeAnnotation>,
+}
+
+type Unchecked = HashSet<String>;
+
+#[derive(Default)]
+struct Loop {
+    breaks: Option<Unchecked>,
+    continues: Option<Unchecked>,
+}
+
+#[derive(Default)]
+struct Checker {
+    used: bool,
+    functions: HashMap<String, std::rc::Rc<Callee>>,
+    optional_fields: HashSet<String>,
+    shared: HashSet<String>,
+    types: HashMap<String, TypeAnnotation>,
+    state: Option<Unchecked>,
+    loops: Vec<Loop>,
+    returns: Option<TypeAnnotation>,
+    silent: usize,
+    depth: usize,
+    errors: Vec<XeError>,
+}
+
+fn join(a: Option<Unchecked>, b: Option<Unchecked>) -> Option<Unchecked> {
+    match (a, b) {
+        (Some(mut a), Some(b)) => {
+            a.extend(b);
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
+}
+
+impl Checker {
+    fn collect(&mut self, statements: &[Statement], top_level: bool) {
+        let note = |used: &mut bool, types: &[Option<TypeAnnotation>]| {
+            *used |= types.iter().flatten().any(is_optional);
+        };
+        for statement in statements {
+            match &statement.kind {
+                StatementKind::Assignment { name, annotation: Some(annotation), .. }
+                | StatementKind::Const { name, annotation: Some(annotation), .. } => {
+                    self.used |= is_optional(annotation);
+                    if top_level {
+                        self.types.insert(name.clone(), annotation.clone());
+                    }
+                }
+                StatementKind::Global { names } | StatementKind::Nonlocal { names } => {
+                    self.shared.extend(names.iter().cloned());
+                }
+                StatementKind::FunctionDef { name, params, types, body, .. } => {
+                    note(&mut self.used, &types.params);
+                    note(&mut self.used, std::slice::from_ref(&types.returns));
+                    if top_level {
+                        self.define(name, params, &types.params, &types.returns);
+                    }
+                    self.collect(body, false);
+                }
+                StatementKind::StructDef { name, fields, types, methods, .. } => {
+                    note(&mut self.used, types);
+                    for (field, annotation) in fields.iter().zip(types) {
+                        if annotation.as_ref().is_some_and(is_optional) {
+                            self.optional_fields.insert(field.clone());
+                        }
+                    }
+                    self.define(name, fields, types, &None);
+                    self.collect(methods, false);
+                }
+                StatementKind::EnumDef { methods, .. } => self.collect(methods, false),
+                StatementKind::If { then_block, else_block, .. } => {
+                    self.collect(then_block, top_level);
+                    self.collect(else_block.as_deref().unwrap_or_default(), top_level);
+                }
+                StatementKind::While { body, .. }
+                | StatementKind::Repeat { body, .. }
+                | StatementKind::For { body, .. } => self.collect(body, top_level),
+                StatementKind::Test { body, .. } => self.collect(body, false),
+                StatementKind::Try { body, handler, finally, .. } => {
+                    self.collect(body, top_level);
+                    self.collect(handler.as_deref().unwrap_or_default(), top_level);
+                    self.collect(finally.as_deref().unwrap_or_default(), top_level);
+                }
+                StatementKind::Match { cases, .. } => {
+                    cases.iter().for_each(|case| self.collect(&case.body, top_level));
+                }
+                _ => {}
+            }
+        }
+        if top_level {
+            self.state = Some(HashSet::new());
+        }
+    }
+
+    fn define(
+        &mut self,
+        name: &str,
+        params: &[String],
+        types: &[Option<TypeAnnotation>],
+        returns: &Option<TypeAnnotation>,
+    ) {
+        let callee = Callee { params: params.to_vec(), types: types.to_vec(), returns: returns.clone() };
+        self.functions.insert(name.to_string(), std::rc::Rc::new(callee));
+    }
+
+    fn report(&mut self, why: String, span: &Span) {
+        let place = |span: &Span| (span.line, span.column, span.source_name.clone());
+        let seen = self.errors.iter().any(|error| error.span.as_ref().is_some_and(|known| place(known) == place(span)));
+        if self.silent == 0 && self.state.is_some() && !seen {
+            self.errors.push(XeError::new(XeErrorKind::InvalidOperation(why), Some(span.clone())));
+        }
+    }
+
+    fn unchecked(&self, name: &str) -> bool {
+        self.state.as_ref().is_some_and(|state| state.contains(name))
+    }
+
+    fn set(&mut self, name: &str, unchecked: bool) {
+        if let Some(state) = &mut self.state {
+            if unchecked {
+                state.insert(name.to_string());
+            } else {
+                state.remove(name);
+            }
+        }
+    }
+
+    fn body(&mut self, statement: &Statement) {
+        let outer = (self.state.clone(), self.types.clone(), std::mem::take(&mut self.loops), self.returns.take());
+        let functions = self.functions.clone();
+        if self.state.is_none() {
+            let optional = self.types.iter().filter(|(_, annotation)| is_optional(annotation));
+            self.state = Some(optional.map(|(name, _)| name.clone()).collect());
+        }
+        self.depth += 1;
+        match &statement.kind {
+            StatementKind::FunctionDef { params, defaults, types, body, .. } => {
+                for (param, annotation) in params.iter().zip(&types.params) {
+                    self.types.remove(param);
+                    if let Some(annotation) = annotation {
+                        self.types.insert(param.clone(), annotation.clone());
+                    }
+                    self.set(param, annotation.as_ref().is_some_and(is_optional));
+                }
+                for default in defaults {
+                    self.value(default);
+                }
+                self.returns = types.returns.clone();
+                self.block(body);
+            }
+            StatementKind::Test { body, .. } => self.block(body),
+            _ => {}
+        }
+        self.depth -= 1;
+        self.functions = functions;
+        (self.state, self.types, self.loops, self.returns) = outer;
+    }
+
+    fn block(&mut self, statements: &[Statement]) {
+        for statement in statements {
+            self.statement(statement);
+        }
+    }
+
+    fn assign(&mut self, name: &str, value: &Expression, annotation: &Option<TypeAnnotation>) {
+        if let Some(annotation) = annotation {
+            self.types.insert(name.to_string(), annotation.clone());
+        }
+        let wanted = self.types.get(name).cloned();
+        if wanted.as_ref().is_some_and(|wanted| !accepts_none(wanted)) {
+            self.need(value);
+            self.set(name, false);
+            return;
+        }
+        let known = self.value(value).is_some();
+        let optional = wanted.as_ref().is_some_and(is_optional);
+        self.set(name, known || optional && self.may_be_none(value));
+    }
+
+    fn may_be_none(&self, value: &Expression) -> bool {
+        let gives_none = |name: &str, given: usize| MAY_GIVE_NONE.contains(&name) && !(name == "get" && given > 2);
+        match &value.kind {
+            ExpressionKind::None => true,
+            ExpressionKind::FunctionCall { name, args } => gives_none(name, args.len()),
+            ExpressionKind::MethodCall { method, function: None, args, .. } => gives_none(method, args.len() + 1),
+            ExpressionKind::FieldAccess { field, .. } => self.optional_fields.contains(field),
+            ExpressionKind::Conditional { then_value, else_value, .. } => {
+                self.may_be_none(then_value) || self.may_be_none(else_value)
+            }
+            _ => false,
+        }
+    }
+
+    fn repeated(&mut self, step: impl Fn(&mut Self), leave: impl Fn(&mut Self)) {
+        let mut head = self.state.clone();
+        self.silent += 1;
+        for _ in 0..20 {
+            self.state = head.clone();
+            let done = self.loop_round(&step);
+            let next = join(head.clone(), join(self.state.take(), done.continues));
+            if next == head {
+                break;
+            }
+            head = next;
+        }
+        self.silent -= 1;
+        self.state = head.clone();
+        let done = self.loop_round(&step);
+        self.state = join(head, join(self.state.take(), done.continues));
+        leave(self);
+        self.state = join(self.state.take(), done.breaks);
+    }
+
+    fn loop_round(&mut self, step: &impl Fn(&mut Self)) -> Loop {
+        self.loops.push(Loop::default());
+        step(self);
+        self.loops.pop().unwrap_or_default()
+    }
+
+    fn statement(&mut self, statement: &Statement) {
+        match &statement.kind {
+            StatementKind::Assignment { name, value, annotation } | StatementKind::Const { name, value, annotation } => {
+                self.assign(name, value, annotation);
+            }
+            StatementKind::If { condition, then_block, else_block } => {
+                self.value(condition);
+                let before = self.state.clone();
+                self.narrow(condition, true);
+                self.block(then_block);
+                let after = std::mem::replace(&mut self.state, before);
+                self.narrow(condition, false);
+                self.block(else_block.as_deref().unwrap_or_default());
+                self.state = join(after, self.state.take());
+            }
+            StatementKind::While { condition, body } => {
+                self.repeated(
+                    |checker| {
+                        checker.value(condition);
+                        checker.narrow(condition, true);
+                        checker.block(body);
+                    },
+                    |checker| checker.narrow(condition, false),
+                );
+            }
+            StatementKind::Repeat { count, body } => {
+                self.need(count);
+                self.repeated(|checker| checker.block(body), |_| {});
+            }
+            StatementKind::For { variables, iterable, body } => {
+                self.need(iterable);
+                self.repeated(
+                    |checker| {
+                        variables.iter().for_each(|name| checker.set(name, false));
+                        checker.block(body);
+                    },
+                    |_| {},
+                );
+            }
+            StatementKind::FunctionDef { name, params, types, .. } => {
+                if self.depth > 0 {
+                    self.define(name, params, &types.params, &types.returns);
+                    self.body(statement);
+                }
+            }
+            StatementKind::Unpack { targets, value } => {
+                self.need(value);
+                for target in targets {
+                    match &target.kind {
+                        ExpressionKind::Identifier(name) => self.set(name, false),
+                        _ => drop(self.value(target)),
+                    }
+                }
+            }
+            StatementKind::Match { subject, cases } => self.cases(subject, cases),
+            StatementKind::IndexAssignment { object, index, value, .. } => {
+                self.need(object);
+                self.value(index);
+                self.value(value);
+            }
+            StatementKind::FieldAssignment { object, value, .. } => {
+                self.need(object);
+                self.value(value);
+            }
+            StatementKind::Try { body, catch_variable, handler, finally } => {
+                let before = self.state.clone();
+                self.block(body);
+                let after = self.state.clone();
+                if let Some(handler) = handler {
+                    self.state = join(before, after.clone());
+                    if let Some(name) = catch_variable {
+                        self.set(name, false);
+                    }
+                    self.block(handler);
+                    self.state = join(self.state.take(), after);
+                }
+                self.block(finally.as_deref().unwrap_or_default());
+            }
+            StatementKind::Return { value } => {
+                if let Some(value) = value {
+                    match &self.returns {
+                        Some(wanted) if !accepts_none(wanted) => self.need(value),
+                        _ => drop(self.value(value)),
+                    }
+                }
+                self.state = None;
+            }
+            StatementKind::Break | StatementKind::Continue => {
+                let state = self.state.take();
+                if let Some(current) = self.loops.last_mut() {
+                    let place = match statement.kind {
+                        StatementKind::Break => &mut current.breaks,
+                        _ => &mut current.continues,
+                    };
+                    *place = join(place.take(), state);
+                }
+            }
+            StatementKind::Expression(expression) => {
+                self.value(expression);
+                if let ExpressionKind::FunctionCall { name, args } = &expression.kind {
+                    match name.as_str() {
+                        "error" | "exit" => self.state = None,
+                        "assert" if !args.is_empty() => self.narrow(&args[0], true),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn cases(&mut self, subject: &Expression, cases: &[MatchCase]) {
+        let mut unchecked = self.value(subject).is_some();
+        let variable = match &subject.kind {
+            ExpressionKind::Identifier(name) => Some(name),
+            _ => None,
+        };
+        let mut left = self.state.clone();
+        let mut end = None;
+        for case in cases {
+            self.state = left.clone();
+            let takes_none = case.pattern.is_irrefutable() || matches_none(&case.pattern);
+            if let Some(name) = variable.filter(|_| !takes_none) {
+                self.set(name, false);
+            }
+            let mut captures = Vec::new();
+            case.pattern.capture_names(&mut captures);
+            let whole = matches!(case.pattern.kind, PatternKind::Capture(_));
+            captures.iter().for_each(|name| self.set(name, whole && unchecked));
+            if let Some(guard) = &case.guard {
+                self.value(guard);
+                self.narrow(guard, true);
+            }
+            self.block(&case.body);
+            end = join(end, self.state.take());
+            if case.guard.is_none() && takes_none {
+                unchecked = false;
+                if case.pattern.is_irrefutable() {
+                    left = None;
+                } else if let (Some(name), Some(left)) = (variable, &mut left) {
+                    left.remove(name);
+                }
+            }
+        }
+        self.state = join(end, left);
+    }
+
+    fn narrow(&mut self, condition: &Expression, truth: bool) {
+        match &condition.kind {
+            ExpressionKind::Boolean(value) if *value != truth => self.state = None,
+            ExpressionKind::Identifier(name) if truth => self.set(name, false),
+            ExpressionKind::UnaryOp { op: UnaryOperator::Not, operand } => self.narrow(operand, !truth),
+            ExpressionKind::BinaryOp { left, op: op @ (BinaryOperator::And | BinaryOperator::Or), right } => {
+                let both = (*op == BinaryOperator::And) == truth;
+                if both {
+                    self.narrow(left, truth);
+                    self.narrow(right, truth);
+                } else {
+                    let before = self.state.clone();
+                    self.narrow(left, truth);
+                    let first = std::mem::replace(&mut self.state, before);
+                    self.narrow(left, !truth);
+                    self.narrow(right, truth);
+                    self.state = join(first, self.state.take());
+                }
+            }
+            ExpressionKind::BinaryOp { left, op, right } => self.narrow_comparison(left, *op, right, truth),
+            _ => {}
+        }
+    }
+
+    fn narrow_comparison(&mut self, left: &Expression, op: BinaryOperator, right: &Expression, truth: bool) {
+        let equal = match op {
+            BinaryOperator::Equal => truth,
+            BinaryOperator::NotEqual => !truth,
+            BinaryOperator::In if truth => {
+                if let ExpressionKind::Identifier(name) = &left.kind {
+                    self.set(name, false);
+                }
+                return;
+            }
+            _ => return,
+        };
+        for (side, other) in [(left, right), (right, left)] {
+            let has_value = match &side.kind {
+                ExpressionKind::FunctionCall { name, args } if name == "type" && args.len() == 1 => match &other.kind {
+                    ExpressionKind::String(text) => Some((&args[0], (text != "none") == equal)),
+                    _ => None,
+                },
+                _ if is_none(other) => Some((side, !equal)),
+                _ if is_literal(other) => Some((side, equal)),
+                _ => None,
+            };
+            if let Some((Expression { kind: ExpressionKind::Identifier(name), .. }, true)) = has_value {
+                self.set(name, false);
+            }
+        }
+    }
+
+    fn need(&mut self, expression: &Expression) {
+        let Some(name) = self.value(expression) else {
+            return;
+        };
+        let shown = demangle(&name);
+        let why = match name.ends_with(')') {
+            true => format!("'{shown}' may give none here; keep the result in a variable and check it first"),
+            false => format!("'{shown}' may be none here; check it first, for example with 'if {shown} != none:'"),
+        };
+        self.report(why, &expression.span);
+        if let ExpressionKind::Identifier(name) = &expression.kind {
+            self.set(name, false);
+        }
+    }
+
+    fn is_number(&self, expression: &Expression) -> bool {
+        use BinaryOperator::{Add, Divide, FloorDivide, Modulo, Multiply, Power, Subtract};
+        let numeric = |annotation: &TypeAnnotation| {
+            annotation.options.iter().all(|option| {
+                matches!(option, TypeOption::Plain(PlainType::Int | PlainType::Float | PlainType::Number | PlainType::None))
+            })
+        };
+        match &expression.kind {
+            ExpressionKind::Number(_) => true,
+            ExpressionKind::UnaryOp { op, .. } => *op != UnaryOperator::Not,
+            ExpressionKind::BinaryOp { op: Subtract | Divide | FloorDivide | Modulo | Power, .. } => true,
+            ExpressionKind::BinaryOp { left, op: Add | Multiply, right } => self.is_number(left) && self.is_number(right),
+            ExpressionKind::Identifier(name) => self.types.get(name).is_some_and(numeric),
+            ExpressionKind::FunctionCall { name, .. } => {
+                name == "length"
+                    || self.functions.get(name).is_some_and(|callee| callee.returns.as_ref().is_some_and(numeric))
+            }
+            _ => false,
+        }
+    }
+
+    fn arguments(&mut self, callee: Option<&Callee>, args: &[Expression]) {
+        for (index, arg) in args.iter().enumerate() {
+            let (index, arg) = match &arg.kind {
+                ExpressionKind::KeywordArg { name, value } => {
+                    (callee.and_then(|callee| callee.params.iter().position(|param| param == name)), &**value)
+                }
+                _ => (Some(index), arg),
+            };
+            let wanted = callee.zip(index).and_then(|(callee, index)| callee.types.get(index)?.as_ref());
+            if wanted.is_some_and(|wanted| !accepts_none(wanted)) {
+                self.need(arg);
+            } else {
+                self.value(arg);
+            }
+        }
+    }
+
+    fn after_call(&mut self) {
+        if let Some(state) = &mut self.state {
+            state.retain(|name| !self.shared.contains(name));
+        }
+    }
+
+    fn scoped(&mut self, names: &[String], work: impl FnOnce(&mut Self)) {
+        let before = self.state.clone();
+        names.iter().for_each(|name| self.set(name, false));
+        work(self);
+        self.state = before;
+    }
+
+    fn value(&mut self, expression: &Expression) -> Option<String> {
+        match &expression.kind {
+            ExpressionKind::Identifier(name) => return self.unchecked(name).then(|| name.clone()),
+            ExpressionKind::List(items) | ExpressionKind::Set(items) => {
+                items.iter().for_each(|item| drop(self.value(item)));
+            }
+            ExpressionKind::Map(entries) => {
+                for (key, value) in entries {
+                    self.value(key);
+                    self.value(value);
+                }
+            }
+            ExpressionKind::BinaryOp { left, op, right } => self.binary(left, *op, right),
+            ExpressionKind::UnaryOp { op: UnaryOperator::Not, operand } => drop(self.value(operand)),
+            ExpressionKind::UnaryOp { operand, .. } => self.need(operand),
+            ExpressionKind::Comparison { first, rest } => {
+                self.need(first);
+                rest.iter().for_each(|(_, operand)| self.need(operand));
+            }
+            ExpressionKind::FunctionCall { name, args } => {
+                if self.unchecked(name) {
+                    self.need(&Expression {
+                        kind: ExpressionKind::Identifier(name.clone()),
+                        span: expression.span.clone(),
+                    });
+                }
+                let callee = self.functions.get(name).cloned();
+                if callee.is_none() && NEEDS_A_VALUE.contains(&name.as_str()) && !args.is_empty() {
+                    self.need(&args[0]);
+                    self.arguments(None, &args[1..]);
+                } else {
+                    self.arguments(callee.as_deref(), args);
+                }
+                if callee.is_some() || Builtin::from_name(name).is_none() {
+                    self.after_call();
+                }
+                if callee.is_some_and(|callee| callee.returns.as_ref().is_some_and(is_optional)) {
+                    return Some(format!("{name}()"));
+                }
+            }
+            ExpressionKind::MethodCall { object, method, function, args } => {
+                let builtin = Builtin::from_name(method).is_some();
+                if function.is_none() && (!builtin || NEEDS_A_VALUE.contains(&method.as_str())) {
+                    self.need(object);
+                } else {
+                    self.value(object);
+                }
+                self.arguments(None, args);
+                self.after_call();
+            }
+            ExpressionKind::Call { callee, args } => {
+                self.need(callee);
+                self.arguments(None, args);
+                self.after_call();
+            }
+            ExpressionKind::Lambda { params, body } => self.scoped(params, |checker| drop(checker.value(body))),
+            ExpressionKind::Index { object, index } => {
+                self.need(object);
+                self.value(index);
+            }
+            ExpressionKind::Slice { object, start, end, step } => {
+                self.need(object);
+                for bound in [start, end, step].into_iter().flatten() {
+                    self.value(bound);
+                }
+            }
+            ExpressionKind::FieldAccess { object, .. } => self.need(object),
+            ExpressionKind::Conditional { condition, then_value, else_value } => {
+                self.value(condition);
+                let before = self.state.clone();
+                self.narrow(condition, true);
+                let first = self.value(then_value);
+                let after = std::mem::replace(&mut self.state, before);
+                self.narrow(condition, false);
+                let second = self.value(else_value);
+                self.state = join(after, self.state.take());
+                return first.or(second);
+            }
+            ExpressionKind::Comprehension { kind, clauses } => {
+                self.scoped(&[], |checker| {
+                    for clause in clauses {
+                        match clause {
+                            ComprehensionClause::For { variables, iterable, .. } => {
+                                checker.need(iterable);
+                                variables.iter().for_each(|name| checker.set(name, false));
+                            }
+                            ComprehensionClause::If(condition) => {
+                                checker.value(condition);
+                                checker.narrow(condition, true);
+                            }
+                        }
+                    }
+                    match kind {
+                        ComprehensionKind::List(item) | ComprehensionKind::Set(item) => drop(checker.value(item)),
+                        ComprehensionKind::Map(key, value) => {
+                            checker.value(key);
+                            checker.value(value);
+                        }
+                    }
+                });
+            }
+            ExpressionKind::KeywordArg { value, .. } => return self.value(value),
+            ExpressionKind::Number(_)
+            | ExpressionKind::String(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::None => {}
+        }
+        None
+    }
+
+    fn binary(&mut self, left: &Expression, op: BinaryOperator, right: &Expression) {
+        use BinaryOperator::{Add, And, Equal, In, NotEqual, NotIn, Or};
+        match op {
+            And | Or => {
+                self.value(left);
+                let before = self.state.clone();
+                self.narrow(left, op == And);
+                self.value(right);
+                self.state = before;
+            }
+            Equal | NotEqual => {
+                self.value(left);
+                self.value(right);
+            }
+            In | NotIn => {
+                self.value(left);
+                self.need(right);
+            }
+            Add => {
+                let fails = |checker: &Self, other: &Expression| {
+                    checker.is_number(other) || matches!(other.kind, ExpressionKind::List(_))
+                };
+                for (side, other) in [(left, right), (right, left)] {
+                    if fails(self, other) {
+                        self.need(side);
+                    } else {
+                        self.value(side);
+                    }
+                }
+            }
+            _ => {
+                self.need(left);
+                self.need(right);
+            }
+        }
+    }
+}

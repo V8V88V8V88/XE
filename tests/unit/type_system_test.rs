@@ -180,3 +180,116 @@ fn types_can_name_structs_from_anywhere() {
     assert!(errors.contains("does not export 'Nope'"), "{errors}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+fn compile_error(source: &str) -> Option<String> {
+    let file = std::env::temp_dir().join(format!("xe_test_none_{}.xe", get_unique_id()));
+    fs::write(&file, source).unwrap();
+    let output = xe_command().arg("compile").arg(&file).output().unwrap();
+    let _ = fs::remove_file(&file);
+    (!output.status.success()).then(|| String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+const FIND: &str = "fun find(items: list, wanted) -> int or none:\n    for i, item in enumerate(items):\n        if item == wanted:\n            return i\n";
+
+#[test]
+fn values_that_may_be_none_have_to_be_checked() {
+    let cases = [
+        ("x: int or none = none\nprint(x + 1)\n", "'x' may be none here; check it first, for example with 'if x != none:'", "line 2, column 7"),
+        ("fun f(n: int or none = none):\n    return n * 2\nf()\n", "'n' may be none", "line 2, column 12"),
+        ("fun f(n: int or none):\n    if n == none:\n        print(1)\n    return n - 1\nf(1)\n", "'n' may be none", "line 4"),
+        ("fun f(n: int or none):\n    if n != none or true:\n        return -n\nf(1)\n", "'n' may be none", "line 3"),
+        ("fun f(n: int or none):\n    return n > 0 and n != none\nf(1)\n", "'n' may be none", "line 2"),
+        ("fun f(n: int or none):\n    n += 1\nf(1)\n", "'n' may be none", "line 2"),
+        ("fun f(t: text or none):\n    return t[0]\nf(\"a\")\n", "'t' may be none", "line 2"),
+        ("fun f(t: text or none):\n    return length(t)\nf(\"a\")\n", "'t' may be none", "line 2"),
+        ("fun f(t: text or none):\n    return t.upper()\nf(\"a\")\n", "'t' may be none", "line 2"),
+        ("fun f(l: list or none):\n    for x in l:\n        print(x)\nf([])\n", "'l' may be none", "line 2"),
+        ("fun f(l: list or none):\n    return [x for x in l]\nf([])\n", "'l' may be none", "line 2"),
+        ("fun f(g: function or none):\n    return g(1)\nf(none)\n", "'g' may be none", "line 2"),
+        ("fun f(n: int or none):\n    return lambda: n + 1\nf(1)\n", "'n' may be none", "line 2"),
+        ("struct P:\n    x\nfun f(p: P or none):\n    return p.x\nf(P(1))\n", "'p' may be none", "line 4"),
+        ("struct P:\n    x\nfun f(p: P or none):\n    p.x = 1\nf(P(1))\n", "'p' may be none", "line 4"),
+        ("struct P:\n    x\n    fun m(self, n: int or none):\n        return self.x + n * 2\nP(1).m(2)\n", "'n' may be none", "line 4"),
+        ("struct N:\n    v\n    next: N or none = none\nfun f(n: N):\n    m: N or none = n.next\n    return m.v\nf(N(1))\n", "'m' may be none", "line 6"),
+        ("fun g(n: int):\n    return n\nfun f(n: int or none):\n    return g(n)\nf(1)\n", "'n' may be none", "line 4"),
+        ("fun g(a, n: int = 1):\n    return n\nfun f(n: int or none):\n    return g(1, n = n)\nf(1)\n", "'n' may be none", "line 4"),
+        ("fun f(n: int or none) -> int:\n    return n\nf(1)\n", "'n' may be none", "line 2"),
+        ("fun f(n: int or none):\n    m: int = n\nf(1)\n", "'n' may be none", "line 2"),
+        ("limit: int or none = none\nfun f():\n    return limit + 1\nprint(f())\n", "'limit' may be none", "line 3"),
+        ("fun f(n: int or none):\n    while n != none:\n        n = none\n    return n + 1\nf(1)\n", "'n' may be none", "line 4"),
+        ("fun f(items):\n    best: int or none = none\n    for i in items:\n        best = 1\n    return best + 1\nf([1])\n", "'best' may be none", "line 5"),
+        ("fun f(items):\n    best: int or none = 1\n    for i in items:\n        print(best + 1)\n        best = none\nf([1])\n", "'best' may be none", "line 4"),
+        ("fun f(n: int or none):\n    match n:\n        case 1:\n            return n + 1\n        case other:\n            return other + 1\nf(1)\n", "'other' may be none", "line 6"),
+        ("m = {}\nx: int or none = get(m, 1)\nprint(x + 1)\n", "'x' may be none", "line 3"),
+    ];
+    for (source, message, place) in cases {
+        let error = compile_error(source).unwrap_or_else(|| panic!("compiled:\n{source}"));
+        assert!(error.contains(message), "{source}\n{error}");
+        assert!(error.contains(place), "{source}\n{error}");
+    }
+    let calls = [
+        ("print(find([1], 2) + 1)\n", "'find()' may give none here; keep the result in a variable and check it first"),
+        ("spot = find([1], 2)\nprint(spot + 1)\n", "'spot' may be none"),
+        ("spot = find([1], 2) if true else 5\nprint([4][0], spot * 2)\n", "'spot' may be none"),
+    ];
+    for (source, message) in calls {
+        let error = compile_error(&format!("{FIND}{source}")).unwrap_or_else(|| panic!("compiled:\n{source}"));
+        assert!(error.contains(message), "{source}\n{error}");
+    }
+    let error = compile_error("fun f(a: int or none, b: int or none):\n    print(a + 1, a + 2)\n    return b + 1\nf(1, 2)\n").unwrap();
+    assert_eq!((error.matches("'a' may").count(), error.matches("'b' may").count()), (1, 1), "{error}");
+}
+
+#[test]
+fn checked_values_can_be_used() {
+    let bodies = [
+        "    if n != none:\n        return n + 1\n",
+        "    if n == none:\n        return 0\n    return n + 1\n",
+        "    if n == none:\n        error(\"missing\")\n    return n + 1\n",
+        "    if n == none:\n        n = 5\n    return n + 1\n",
+        "    if not n:\n        return 0\n    return n + 1\n",
+        "    if n:\n        return n + 1\n",
+        "    if n != none and n > 2:\n        return n\n",
+        "    if n == none or n > 2:\n        return 0\n    return n + 1\n",
+        "    if not (n == none or n > 2):\n        return n + 1\n",
+        "    if type(n) == \"number\":\n        return n + 1\n",
+        "    if type(n) == \"none\":\n        return 0\n    return n + 1\n",
+        "    if n == 4:\n        return n + 1\n",
+        "    assert(n != none, \"missing\")\n    return n + 1\n",
+        "    return n + 1 if n != none else 0\n",
+        "    return [n + x for x in [1, 2] if n != none]\n",
+        "    while n != none:\n        n = n - 1\n        if n < 0:\n            n = none\n",
+        "    while true:\n        if n != none:\n            break\n        n = 5\n    return n + 1\n",
+        "    for x in [1, 2]:\n        if n == none:\n            continue\n        print(n + x)\n",
+        "    match n:\n        case none:\n            return 0\n        case other:\n            return other + n\n",
+        "    match n:\n        case 1 | 2:\n            return n + 1\n",
+        "    try:\n        if n == none:\n            return 0\n    catch e:\n        return 1\n    return n + 1\n",
+        "    if n != none:\n        double = lambda: n * 2\n        return double()\n",
+        "    if n != none:\n        fun more(k: int = 1):\n            return n + k\n        return more()\n",
+        "    m: int or none = 3\n    return m + 1\n",
+        "    m: int or none = none\n    m = 3\n    return m + 1\n",
+        "    return [n, n == none, type(n), f\"{n}\", \"n: \" + n, n or false, convert(n, \"text\")]\n",
+        "    print(n)\n    items = []\n    append(items, n)\n    return {\"n\": n, n: 1}\n",
+        "    seen = {}\n    x = get(seen, 1)\n    y = none\n    if n == none:\n        y = 2\n    return y + 1\n",
+        "    n = [1][0]\n    return n + 1\n",
+        "    if n != none:\n        return n + 1\n    n = 5\n    return n + 1\n",
+    ];
+    for body in bodies {
+        let source = format!("fun f(n: int or none = none):\n{body}f()\nf(3)\n");
+        if let Some(error) = compile_error(&source) {
+            panic!("{source}\n{error}");
+        }
+    }
+    let programs = [
+        "cache: map or none = none\nfun load():\n    global cache\n    cache = {1: 2}\nfun ready():\n    load()\nfun f():\n    if cache == none:\n        ready()\n    return cache[1]\nprint(f())\n",
+        "struct N:\n    v\n    next: N or none = none\nn: N or none = N(1, N(2))\nwhile n != none:\n    print(n.v)\n    n = n.next\n",
+        "x: any = none\nprint(x == none)\ny = none\nprint([y][0] == none)\nfun f(a):\n    return a + 1\nprint(f(1))\n",
+        "fun f(n: int or none, m: int or none = none) -> int or none:\n    return n\nprint(f(none), f(f(2)))\n",
+        "x: int or none = none\ntry:\n    x = 5\n    print(x + 1)\ncatch e:\n    print(e)\n",
+    ];
+    for source in programs {
+        if let Some(error) = compile_error(source) {
+            panic!("{source}\n{error}");
+        }
+    }
+}

@@ -1,7 +1,7 @@
 fun outer():
     fun inc(n: int):
         return n + 1
-    fun counter(n: int or none = 2.0):
+    fun counter(n: int or text = 2.0):
         fun up():
             nonlocal n
             n += 1
@@ -10,7 +10,7 @@ fun outer():
     big = [9007199254740992.0]
     print(inc(big[0]), counter(big[0])(), counter()())
 outer()
-fun top(n: int or none):
+fun top(n: int or text):
     return n + 1
 struct S:
     k: int

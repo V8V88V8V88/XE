@@ -79,6 +79,33 @@ Parameters, results (after `->`), variables, constants, struct fields and the fi
 
 Join types with `or` when a value can be one of several, as in `int or none`.
 
+### Values that may be none
+
+XE does not let you calculate with an `int or none` before you have checked it:
+
+```xe
+fun find(names: list, wanted: text) -> int or none:
+    for i, name in enumerate(names):
+        if name == wanted:
+            return i
+
+place = find(["Ada", "Bob"], "Bob")
+print(place + 1)
+```
+
+```text
+Error in main.xe at line 7, column 7: 'place' may be none here; check it first, for example with 'if place != none:'
+```
+
+After a check, the value can be used like any other:
+
+```xe
+if place != none:
+    print("number", place + 1)
+```
+
+Leaving early works too, as in `if place == none: return`, and so do `match`, `assert` and `if place:`. The last one also skips `0` and empty text. The check covers variables, parameters and function results that have a written type. Fields such as `node.next` are checked while the program runs, so put one into a typed variable first when you want the compiler to help: `next: Node or none = node.next`.
+
 A value that cannot fit is a compile error:
 
 ```xe

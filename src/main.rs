@@ -8,6 +8,7 @@ mod formatter;
 mod lexer;
 mod lsp;
 mod nesting;
+mod optional;
 mod parser;
 mod semantic;
 
