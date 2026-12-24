@@ -109,8 +109,8 @@ asset_name_for() {
     linux:x86_64) printf 'xe-x86_64-linux.tar.gz' ;;
     linux:aarch64) printf 'xe-aarch64-linux.tar.gz' ;;
     linux:riscv64gc) printf 'xe-riscv64gc-linux.tar.gz' ;;
-    darwin:x86_64) printf 'xe-x86_64-darwin.tar.gz' ;;
-    darwin:aarch64) printf 'xe-aarch64-darwin.tar.gz' ;;
+    darwin:x86_64) printf 'xe-x86_64-apple-darwin.tar.gz' ;;
+    darwin:aarch64) printf 'xe-aarch64-apple-darwin.tar.gz' ;;
     freebsd:x86_64) printf 'xe-x86_64-freebsd.tar.gz' ;;
     *)
       fail "no prebuilt XE binary is published for ${os}/${arch} yet."
@@ -121,8 +121,6 @@ asset_name_for() {
 old_asset_name_for() {
   case "$1" in
     xe-x86_64-linux.tar.gz) printf 'xe-x86_64-unknown-linux-gnu.tar.gz' ;;
-    xe-x86_64-darwin.tar.gz) printf 'xe-x86_64-apple-darwin.tar.gz' ;;
-    xe-aarch64-darwin.tar.gz) printf 'xe-aarch64-apple-darwin.tar.gz' ;;
     xe-x86_64-freebsd.tar.gz) printf 'xe-x86_64-unknown-freebsd.tar.gz' ;;
   esac
 }
