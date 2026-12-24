@@ -4,9 +4,8 @@ use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::error::{Span, XeError, XeErrorKind, demangle};
 
-const NEEDS_A_VALUE: [&str; 20] = [
-    "length", "abs", "sqrt", "floor", "ceil", "round", "upper", "lower", "trim", "split", "append", "sum", "sort",
-    "keys", "values", "items", "starts_with", "ends_with", "replace", "pop",
+const NEEDS_A_VALUE: [&str; 12] = [
+    "length", "sum", "keys", "values", "items", "enumerate", "zip", "sorted", "any", "all", "contains", "get",
 ];
 const MAY_GIVE_NONE: [&str; 4] = ["get", "regex_find", "read_line", "receive"];
 
@@ -17,14 +16,14 @@ pub fn check_optional_values(program: &Program) -> Vec<XeError> {
         return Vec::new();
     }
     let globals = checker.types.clone();
-    checker.block(&program.statements);
+    checker.settle(|checker| checker.block(&program.statements));
     checker.types = globals;
     checker.state = None;
     for statement in &program.statements {
         match &statement.kind {
-            StatementKind::FunctionDef { .. } | StatementKind::Test { .. } => checker.body(statement),
+            StatementKind::FunctionDef { .. } | StatementKind::Test { .. } => checker.settle(|checker| checker.body(statement)),
             StatementKind::StructDef { methods, .. } | StatementKind::EnumDef { methods, .. } => {
-                methods.iter().for_each(|method| checker.body(method));
+                methods.iter().for_each(|method| checker.settle(|checker| checker.body(method)));
             }
             _ => {}
         }
@@ -77,6 +76,14 @@ struct Callee {
 type Unchecked = HashSet<String>;
 
 #[derive(Default)]
+struct Exits {
+    depth: usize,
+    emptied: HashSet<String>,
+    returns: Option<Unchecked>,
+    jumps: Option<Unchecked>,
+}
+
+#[derive(Default)]
 struct Loop {
     breaks: Option<Unchecked>,
     continues: Option<Unchecked>,
@@ -86,8 +93,16 @@ struct Loop {
 struct Checker {
     used: bool,
     functions: HashMap<String, std::rc::Rc<Callee>>,
+    methods: HashMap<String, Vec<std::rc::Rc<Callee>>>,
+    fields: HashSet<String>,
     optional_fields: HashSet<String>,
     shared: HashSet<String>,
+    given: HashSet<String>,
+    closures: HashMap<String, HashSet<String>>,
+    needed: Vec<HashSet<String>>,
+    exits: Vec<Exits>,
+    heads: HashMap<*const Statement, Unchecked>,
+    changed: bool,
     types: HashMap<String, TypeAnnotation>,
     state: Option<Unchecked>,
     loops: Vec<Loop>,
@@ -113,6 +128,19 @@ impl Checker {
             *used |= types.iter().flatten().any(is_optional);
         };
         for statement in statements {
+            match &statement.kind {
+                StatementKind::Assignment { name, value, .. } if !top_level && !is_none(value) => {
+                    self.given.insert(name.clone());
+                }
+                StatementKind::Unpack { targets, .. } if !top_level => {
+                    self.given.extend(targets.iter().filter_map(|target| match &target.kind {
+                        ExpressionKind::Identifier(name) => Some(name.clone()),
+                        _ => None,
+                    }));
+                }
+                StatementKind::For { variables, .. } if !top_level => self.given.extend(variables.iter().cloned()),
+                _ => {}
+            }
             match &statement.kind {
                 StatementKind::Assignment { name, annotation: Some(annotation), .. }
                 | StatementKind::Const { name, annotation: Some(annotation), .. } => {
@@ -140,9 +168,10 @@ impl Checker {
                         }
                     }
                     self.define(name, fields, types, &None);
-                    self.collect(methods, false);
+                    self.fields.extend(fields.iter().cloned());
+                    self.collect_methods(methods);
                 }
-                StatementKind::EnumDef { methods, .. } => self.collect(methods, false),
+                StatementKind::EnumDef { methods, .. } => self.collect_methods(methods),
                 StatementKind::If { then_block, else_block, .. } => {
                     self.collect(then_block, top_level);
                     self.collect(else_block.as_deref().unwrap_or_default(), top_level);
@@ -165,6 +194,17 @@ impl Checker {
         if top_level {
             self.state = Some(HashSet::new());
         }
+    }
+
+    fn collect_methods(&mut self, methods: &[Statement]) {
+        for method in methods {
+            if let StatementKind::FunctionDef { name, params, types, .. } = &method.kind {
+                let callee =
+                    Callee { params: params.clone(), types: types.params.clone(), returns: types.returns.clone() };
+                self.methods.entry(name.clone()).or_default().push(std::rc::Rc::new(callee));
+            }
+        }
+        self.collect(methods, false);
     }
 
     fn define(
@@ -191,7 +231,15 @@ impl Checker {
     }
 
     fn set(&mut self, name: &str, unchecked: bool) {
+        if let Some(needed) = self.needed.last_mut().filter(|_| !self.shared.contains(name)) {
+            needed.remove(name);
+        }
         if let Some(state) = &mut self.state {
+            if unchecked {
+                for exits in &mut self.exits {
+                    exits.emptied.insert(name.to_string());
+                }
+            }
             if unchecked {
                 state.insert(name.to_string());
             } else {
@@ -202,6 +250,8 @@ impl Checker {
 
     fn body(&mut self, statement: &Statement) {
         let outer = (self.state.clone(), self.types.clone(), std::mem::take(&mut self.loops), self.returns.take());
+        let exits = std::mem::take(&mut self.exits);
+        self.needed.push(HashSet::new());
         let functions = self.functions.clone();
         if self.state.is_none() {
             let optional = self.types.iter().filter(|(_, annotation)| is_optional(annotation));
@@ -228,6 +278,11 @@ impl Checker {
         }
         self.depth -= 1;
         self.functions = functions;
+        self.exits = exits;
+        let needed = self.needed.pop().unwrap_or_default();
+        if let (StatementKind::FunctionDef { name, .. }, true) = (&statement.kind, self.depth > 0) {
+            self.closures.insert(name.clone(), needed);
+        }
         (self.state, self.types, self.loops, self.returns) = outer;
     }
 
@@ -240,6 +295,13 @@ impl Checker {
     fn assign(&mut self, name: &str, value: &Expression, annotation: &Option<TypeAnnotation>) {
         if let Some(annotation) = annotation {
             self.types.insert(name.to_string(), annotation.clone());
+        }
+        self.closures.remove(name);
+        if let ExpressionKind::Lambda { params, body } = &value.kind {
+            let needed = self.lambda(params, body);
+            self.closures.insert(name.to_string(), needed);
+            self.set(name, false);
+            return;
         }
         let wanted = self.types.get(name).cloned();
         if wanted.as_ref().is_some_and(|wanted| !accepts_none(wanted)) {
@@ -266,30 +328,79 @@ impl Checker {
         }
     }
 
-    fn repeated(&mut self, step: impl Fn(&mut Self), leave: impl Fn(&mut Self)) {
-        let mut head = self.state.clone();
-        self.silent += 1;
-        for _ in 0..20 {
-            self.state = head.clone();
-            let done = self.loop_round(&step);
-            let next = join(head.clone(), join(self.state.take(), done.continues));
-            if next == head {
-                break;
-            }
-            head = next;
-        }
-        self.silent -= 1;
+    fn repeated(&mut self, place: &Statement, step: impl Fn(&mut Self), leave: impl Fn(&mut Self)) {
+        let place = std::ptr::from_ref(place);
+        let head = join(self.heads.get(&place).cloned(), self.state.take());
         self.state = head.clone();
-        let done = self.loop_round(&step);
-        self.state = join(head, join(self.state.take(), done.continues));
+        self.loops.push(Loop::default());
+        step(self);
+        let done = self.loops.pop().unwrap_or_default();
+        let next = join(head.clone(), join(self.state.take(), done.continues));
+        if next != head {
+            self.changed = true;
+        }
+        if let Some(next) = &next {
+            self.heads.insert(place, next.clone());
+        }
+        self.state = next;
         leave(self);
         self.state = join(self.state.take(), done.breaks);
     }
 
-    fn loop_round(&mut self, step: &impl Fn(&mut Self)) -> Loop {
-        self.loops.push(Loop::default());
-        step(self);
-        self.loops.pop().unwrap_or_default()
+    fn settle(&mut self, run: impl Fn(&mut Self)) {
+        let start = (self.state.clone(), self.types.clone(), self.errors.len());
+        loop {
+            self.changed = false;
+            self.closures.clear();
+            run(self);
+            if !self.changed {
+                return;
+            }
+            self.state = start.0.clone();
+            self.types = start.1.clone();
+            self.errors.truncate(start.2);
+        }
+    }
+
+    fn try_block(
+        &mut self,
+        body: &[Statement],
+        catch_variable: Option<&String>,
+        handler: Option<&Vec<Statement>>,
+        finally: Option<&Vec<Statement>>,
+    ) {
+        let before = self.state.clone();
+        self.exits.push(Exits { depth: self.loops.len(), ..Exits::default() });
+        self.block(body);
+        let mut stopped = before;
+        if let (Some(stopped), Some(exits)) = (&mut stopped, self.exits.last()) {
+            stopped.extend(exits.emptied.iter().cloned());
+        }
+        if let Some(handler) = handler {
+            let after = std::mem::replace(&mut self.state, stopped.take());
+            if let Some(name) = catch_variable {
+                self.set(name, false);
+            }
+            self.block(handler);
+            self.state = join(self.state.take(), after);
+        }
+        let exits = self.exits.pop().unwrap_or_default();
+        if let Some(finally) = finally {
+            let after = self.state.take();
+            let left = join(exits.returns.clone(), exits.jumps.clone());
+            self.state = join(after.clone(), join(left, stopped));
+            self.block(finally);
+            self.state = after;
+            self.silent += 1;
+            self.block(finally);
+            self.silent -= 1;
+        }
+        if let Some(outer) = self.exits.last_mut() {
+            outer.returns = join(outer.returns.take(), exits.returns);
+            if outer.depth == exits.depth {
+                outer.jumps = join(outer.jumps.take(), exits.jumps);
+            }
+        }
     }
 
     fn statement(&mut self, statement: &Statement) {
@@ -309,6 +420,7 @@ impl Checker {
             }
             StatementKind::While { condition, body } => {
                 self.repeated(
+                    statement,
                     |checker| {
                         checker.value(condition);
                         checker.narrow(condition, true);
@@ -319,11 +431,12 @@ impl Checker {
             }
             StatementKind::Repeat { count, body } => {
                 self.need(count);
-                self.repeated(|checker| checker.block(body), |_| {});
+                self.repeated(statement, |checker| checker.block(body), |_| {});
             }
             StatementKind::For { variables, iterable, body } => {
                 self.need(iterable);
                 self.repeated(
+                    statement,
                     |checker| {
                         variables.iter().for_each(|name| checker.set(name, false));
                         checker.block(body);
@@ -348,8 +461,7 @@ impl Checker {
             }
             StatementKind::Match { subject, cases } => self.cases(subject, cases),
             StatementKind::IndexAssignment { object, index, value, .. } => {
-                self.need(object);
-                self.value(index);
+                self.position(object, index);
                 self.value(value);
             }
             StatementKind::FieldAssignment { object, value, .. } => {
@@ -357,18 +469,7 @@ impl Checker {
                 self.value(value);
             }
             StatementKind::Try { body, catch_variable, handler, finally } => {
-                let before = self.state.clone();
-                self.block(body);
-                let after = self.state.clone();
-                if let Some(handler) = handler {
-                    self.state = join(before, after.clone());
-                    if let Some(name) = catch_variable {
-                        self.set(name, false);
-                    }
-                    self.block(handler);
-                    self.state = join(self.state.take(), after);
-                }
-                self.block(finally.as_deref().unwrap_or_default());
+                self.try_block(body, catch_variable.as_ref(), handler.as_ref(), finally.as_ref());
             }
             StatementKind::Return { value } => {
                 if let Some(value) = value {
@@ -377,10 +478,16 @@ impl Checker {
                         _ => drop(self.value(value)),
                     }
                 }
-                self.state = None;
+                let state = self.state.take();
+                if let Some(exits) = self.exits.last_mut() {
+                    exits.returns = join(exits.returns.take(), state);
+                }
             }
             StatementKind::Break | StatementKind::Continue => {
                 let state = self.state.take();
+                if let Some(exits) = self.exits.last_mut().filter(|exits| exits.depth == self.loops.len()) {
+                    exits.jumps = join(exits.jumps.take(), state.clone());
+                }
                 if let Some(current) = self.loops.last_mut() {
                     let place = match statement.kind {
                         StatementKind::Break => &mut current.breaks,
@@ -468,7 +575,16 @@ impl Checker {
             BinaryOperator::Equal => truth,
             BinaryOperator::NotEqual => !truth,
             BinaryOperator::In if truth => {
-                if let ExpressionKind::Identifier(name) = &left.kind {
+                let may_hold_none = match &right.kind {
+                    ExpressionKind::List(items) | ExpressionKind::Set(items) => {
+                        items.iter().any(|item| match &item.kind {
+                            ExpressionKind::Identifier(name) => self.unchecked(name),
+                            _ => self.may_be_none(item),
+                        })
+                    }
+                    _ => false,
+                };
+                if let (ExpressionKind::Identifier(name), false) = (&left.kind, may_hold_none) {
                     self.set(name, false);
                 }
                 return;
@@ -491,7 +607,60 @@ impl Checker {
         }
     }
 
+    fn position(&mut self, object: &Expression, index: &Expression) {
+        let sequence = |annotation: &TypeAnnotation| {
+            annotation.options.iter().all(|option| {
+                matches!(option, TypeOption::Plain(PlainType::List | PlainType::Text | PlainType::None))
+            })
+        };
+        self.need(object);
+        let counted = match &object.kind {
+            ExpressionKind::List(_) | ExpressionKind::String(_) => true,
+            ExpressionKind::Identifier(name) => self.types.get(name).is_some_and(sequence),
+            _ => false,
+        };
+        if counted {
+            self.need(index);
+        } else {
+            self.value(index);
+        }
+    }
+
+    fn lambda(&mut self, params: &[String], body: &Expression) -> HashSet<String> {
+        self.needed.push(HashSet::new());
+        self.scoped(params, |checker| drop(checker.value(body)));
+        let mut needed = self.needed.pop().unwrap_or_default();
+        needed.retain(|name| !params.contains(name));
+        needed
+    }
+
+    fn use_closure(&mut self, name: &str, span: &Span) {
+        let captured = self.closures.get(name).into_iter().flatten();
+        let mut empty: Vec<&String> = captured.filter(|captured| self.unchecked(captured)).collect();
+        empty.sort();
+        if let Some(captured) = empty.first() {
+            let (name, captured) = (demangle(name), demangle(captured));
+            self.report(format!("'{name}' uses '{captured}', which may be none here; check it first"), span);
+        }
+    }
+
+    fn method(&self, method: &str, function: Option<&String>) -> Option<std::rc::Rc<Callee>> {
+        let known = self.methods.get(method);
+        match (known.map(Vec::as_slice), function) {
+            (None, Some(function)) => self.functions.get(function).cloned(),
+            (Some([callee]), _) if Builtin::from_name(method).is_none() && !self.fields.contains(method) => {
+                Some(callee.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn need(&mut self, expression: &Expression) {
+        if let ExpressionKind::Identifier(name) = &expression.kind {
+            for needed in &mut self.needed {
+                needed.insert(name.clone());
+            }
+        }
         let Some(name) = self.value(expression) else {
             return;
         };
@@ -527,13 +696,13 @@ impl Checker {
         }
     }
 
-    fn arguments(&mut self, callee: Option<&Callee>, args: &[Expression]) {
+    fn arguments(&mut self, callee: Option<&Callee>, args: &[Expression], first: usize) {
         for (index, arg) in args.iter().enumerate() {
             let (index, arg) = match &arg.kind {
                 ExpressionKind::KeywordArg { name, value } => {
                     (callee.and_then(|callee| callee.params.iter().position(|param| param == name)), &**value)
                 }
-                _ => (Some(index), arg),
+                _ => (Some(index + first), arg),
             };
             let wanted = callee.zip(index).and_then(|(callee, index)| callee.types.get(index)?.as_ref());
             if wanted.is_some_and(|wanted| !accepts_none(wanted)) {
@@ -544,9 +713,22 @@ impl Checker {
         }
     }
 
+    fn builtin_arguments(&mut self, name: &str, args: &[Expression], first: usize) {
+        let params = Builtin::from_name(name).map(|builtin| builtin.signature().params).unwrap_or_default();
+        for (index, arg) in args.iter().enumerate() {
+            let wanted = params.get(index + first);
+            let value = NEEDS_A_VALUE.contains(&name) && index + first == 0;
+            if value || wanted.is_some_and(|wanted| *wanted != XeType::Unknown) {
+                self.need(arg);
+            } else {
+                self.value(arg);
+            }
+        }
+    }
+
     fn after_call(&mut self) {
         if let Some(state) = &mut self.state {
-            state.retain(|name| !self.shared.contains(name));
+            state.retain(|name| !self.shared.contains(name) || !self.given.contains(name));
         }
     }
 
@@ -559,7 +741,10 @@ impl Checker {
 
     fn value(&mut self, expression: &Expression) -> Option<String> {
         match &expression.kind {
-            ExpressionKind::Identifier(name) => return self.unchecked(name).then(|| name.clone()),
+            ExpressionKind::Identifier(name) => {
+                self.use_closure(name, &expression.span);
+                return self.unchecked(name).then(|| name.clone());
+            }
             ExpressionKind::List(items) | ExpressionKind::Set(items) => {
                 items.iter().for_each(|item| drop(self.value(item)));
             }
@@ -583,12 +768,12 @@ impl Checker {
                         span: expression.span.clone(),
                     });
                 }
+                self.use_closure(name, &expression.span);
                 let callee = self.functions.get(name).cloned();
-                if callee.is_none() && NEEDS_A_VALUE.contains(&name.as_str()) && !args.is_empty() {
-                    self.need(&args[0]);
-                    self.arguments(None, &args[1..]);
+                if callee.is_none() && Builtin::from_name(name).is_some() {
+                    self.builtin_arguments(name, args, 0);
                 } else {
-                    self.arguments(callee.as_deref(), args);
+                    self.arguments(callee.as_deref(), args, 0);
                 }
                 if callee.is_some() || Builtin::from_name(name).is_none() {
                     self.after_call();
@@ -598,29 +783,40 @@ impl Checker {
                 }
             }
             ExpressionKind::MethodCall { object, method, function, args } => {
-                let builtin = Builtin::from_name(method).is_some();
-                if function.is_none() && (!builtin || NEEDS_A_VALUE.contains(&method.as_str())) {
-                    self.need(object);
+                let builtin = Builtin::from_name(method).is_some() && function.is_none();
+                let own = self.methods.contains_key(method) || self.fields.contains(method);
+                let callee = self.method(method, function.as_ref());
+                if builtin && !own {
+                    self.builtin_arguments(method, std::slice::from_ref(object), 0);
+                    self.builtin_arguments(method, args, 1);
                 } else {
-                    self.value(object);
+                    if function.is_none() && !builtin {
+                        self.need(object);
+                    } else if function.is_some() {
+                        self.arguments(callee.as_deref(), std::slice::from_ref(object), 0);
+                    } else {
+                        self.value(object);
+                    }
+                    self.arguments(callee.as_deref(), args, 1);
                 }
-                self.arguments(None, args);
-                self.after_call();
+                if !builtin || own {
+                    self.after_call();
+                }
+                if callee.is_some_and(|callee| callee.returns.as_ref().is_some_and(is_optional)) {
+                    return Some(format!("{method}()"));
+                }
             }
             ExpressionKind::Call { callee, args } => {
                 self.need(callee);
-                self.arguments(None, args);
+                self.arguments(None, args, 0);
                 self.after_call();
             }
-            ExpressionKind::Lambda { params, body } => self.scoped(params, |checker| drop(checker.value(body))),
-            ExpressionKind::Index { object, index } => {
-                self.need(object);
-                self.value(index);
-            }
+            ExpressionKind::Lambda { params, body } => drop(self.lambda(params, body)),
+            ExpressionKind::Index { object, index } => self.position(object, index),
             ExpressionKind::Slice { object, start, end, step } => {
                 self.need(object);
                 for bound in [start, end, step].into_iter().flatten() {
-                    self.value(bound);
+                    self.need(bound);
                 }
             }
             ExpressionKind::FieldAccess { object, .. } => self.need(object),

@@ -313,7 +313,8 @@ fn xe_debug_find(value: &XeValue, name: &str) -> Option<XeValue> {
             (index >= 0 && (index as usize) < items.len()).then(|| items.value(index as usize))
         }
         XeValue::Map(map) => {
-            let word = name.starts_with(|c: char| c.is_alphabetic() || c == '_');
+            let literal = ["true", "false", "none"].contains(&name);
+            let word = !literal && name.starts_with(|c: char| c.is_alphabetic() || c == '_');
             let wanted = |key: &XeValue| match key {
                 XeValue::Text(text) => word && text.as_str() == name || format!("{:?}", text.as_str()) == name,
                 key => xe_debug_text(key, 200) == name,

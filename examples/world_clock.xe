@@ -1,8 +1,8 @@
 opts, _ = flags({"at": "now", "zone": "UTC"})
 
 offices = {
-    "San Francisco": "-08:00",
-    "London": "+00:00",
+    "São Paulo": "-03:00",
+    "Nairobi": "+03:00",
     "Bengaluru": "+05:30",
     "Tokyo": "+09:00",
 }

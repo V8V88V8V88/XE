@@ -39,6 +39,11 @@ fn page() -> HashMap<String, Shown> {
     examples
 }
 
+fn starts_with_lines(output: &str, expected: &str) -> bool {
+    let mut lines = output.lines().map(str::trim_end);
+    expected.lines().all(|line| lines.next() == Some(line.trim_end()))
+}
+
 fn code_lines(text: &str) -> Vec<&str> {
     text.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.trim_start().starts_with('#')).collect()
 }
@@ -118,7 +123,7 @@ fn every_example_runs() {
                     let own_files = ["journal.xe", "sales_report.xe", "log_summary.xe", "site_check.xe"].contains(&name.as_str());
                     let expected = page.get(&name).and_then(|shown| shown.output.as_deref());
                     let expected = expected.filter(|_| input.is_empty() && !own_files).unwrap_or("");
-                    if code != wanted || !output.contains(text) || !output.starts_with(expected) || errors.contains("Runtime error") {
+                    if code != wanted || !output.contains(text) || !starts_with_lines(&output, expected) || errors.contains("Runtime error") {
                         problems.lock().unwrap().push(format!("{name}: exit code {code}\n{output}\n{errors}\n--- on the page\n{expected}"));
                     }
                 }

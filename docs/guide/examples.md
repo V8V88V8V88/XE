@@ -1505,8 +1505,8 @@ Shows a moment at several offices and whether they are open. Without `--at` it s
 opts, _ = flags({"at": "now", "zone": "UTC"})
 
 offices = {
-    "San Francisco": "-08:00",
-    "London": "+00:00",
+    "São Paulo": "-03:00",
+    "Nairobi": "+03:00",
     "Bengaluru": "+05:30",
     "Tokyo": "+09:00",
 }
@@ -1531,8 +1531,8 @@ for city, offset in items(offices):
 `xe run examples/world_clock.xe --at "2026-12-25 09:00" --zone +05:30` prints:
 
 ```text
-San Francisco  Thu 24 Dec 19:30 -0800 closed
-London         Fri 25 Dec 03:30 +0000 closed
+São Paulo      Fri 25 Dec 00:30 -0300 closed
+Nairobi        Fri 25 Dec 06:30 +0300 closed
 Bengaluru      Fri 25 Dec 09:00 +0530 open
 Tokyo          Fri 25 Dec 12:30 +0900 open
 ```

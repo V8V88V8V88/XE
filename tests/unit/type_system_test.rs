@@ -221,6 +221,20 @@ fn values_that_may_be_none_have_to_be_checked() {
         ("fun f(items):\n    best: int or none = 1\n    for i in items:\n        print(best + 1)\n        best = none\nf([1])\n", "'best' may be none", "line 4"),
         ("fun f(n: int or none):\n    match n:\n        case 1:\n            return n + 1\n        case other:\n            return other + 1\nf(1)\n", "'other' may be none", "line 6"),
         ("m = {}\nx: int or none = get(m, 1)\nprint(x + 1)\n", "'x' may be none", "line 3"),
+        ("fun f(i: int or none):\n    return [10][i]\nf(0)\n", "'i' may be none", "line 2"),
+        ("fun f(l: list, i: int or none):\n    l[i] = 1\nf([1], 0)\n", "'i' may be none", "line 2"),
+        ("fun f(l, i: int or none):\n    return l[1:i]\nf([1], 0)\n", "'i' may be none", "line 2"),
+        ("fun f():\n    n: int or none = 1\n    g = lambda: n + 1\n    n = none\n    return g()\nf()\n", "'g' uses 'n', which may be none here", "line 5"),
+        ("fun f():\n    n: int or none = 1\n    fun g():\n        return n + 1\n    n = none\n    return g()\nf()\n", "uses 'n', which may be none here", "line 6"),
+        ("struct S:\n    v = 0\n    fun maybe(self) -> int or none:\n        return none\nx = S().maybe()\nprint(x + 1)\n", "'x' may be none", "line 6"),
+        ("struct S:\n    v = 0\n    fun add_to(self, n: int):\n        return n\nfun f(n: int or none):\n    return S().add_to(n)\nf(1)\n", "'n' may be none", "line 6"),
+        ("fun twice(n: int) -> int:\n    return n * 2\nfun f(n: int or none):\n    return n.twice()\nf(1)\n", "'n' may be none", "line 4"),
+        ("fun f(sep: text or none):\n    return split(\"a,b\", sep)\nf(\",\")\n", "'sep' may be none", "line 2"),
+        ("fun f(t: text or none):\n    write_file(\"x\", t)\nif false:\n    f(\"a\")\n", "'t' may be none", "line 2"),
+        ("x: int or none = none\nfun noop():\n    global x\nnoop()\nprint(x + 1)\n", "'x' may be none", "line 5"),
+        ("fun f(n: int or none):\n    if n in [1, none]:\n        return n + 1\nf(1)\n", "'n' may be none", "line 3"),
+        ("fun f(n: int or none):\n    try:\n        return 0\n    finally:\n        print(n + 1)\nf(1)\n", "'n' may be none", "line 5"),
+        ("fun f():\n    n: int or none = 1\n    try:\n        n = none\n        error(\"stop\")\n    catch e:\n        return n + 1\nf()\n", "'n' may be none", "line 7"),
     ];
     for (source, message, place) in cases {
         let error = compile_error(source).unwrap_or_else(|| panic!("compiled:\n{source}"));
@@ -236,6 +250,11 @@ fn values_that_may_be_none_have_to_be_checked() {
         let error = compile_error(&format!("{FIND}{source}")).unwrap_or_else(|| panic!("compiled:\n{source}"));
         assert!(error.contains(message), "{source}\n{error}");
     }
+    let names: Vec<String> = (0..=30).map(|n| format!("x{n}")).collect();
+    let start: String = names.iter().map(|name| format!("    {name}: int or none = 0\n")).collect();
+    let moves: String = names.windows(2).map(|pair| format!("        {} = {}\n", pair[0], pair[1])).collect();
+    let chain = format!("fun f(n: int or none):\n{start}    repeat 40 times:\n        print(x0 + 1)\n{moves}        x30 = n\nf(1)\n");
+    assert!(compile_error(&chain).is_some_and(|error| error.contains("'x0' may be none")));
     let error = compile_error("fun f(a: int or none, b: int or none):\n    print(a + 1, a + 2)\n    return b + 1\nf(1, 2)\n").unwrap();
     assert_eq!((error.matches("'a' may").count(), error.matches("'b' may").count()), (1, 1), "{error}");
 }
@@ -280,7 +299,20 @@ fn checked_values_can_be_used() {
             panic!("{source}\n{error}");
         }
     }
+    let mut nested = "x: int or none = 0\n".to_string();
+    for depth in 0..40 {
+        nested.push_str(&format!("{}repeat 1 times:\n", "    ".repeat(depth)));
+    }
+    nested.push_str(&format!("{}x = 1\nprint(x + 1)\n", "    ".repeat(40)));
+    let started = std::time::Instant::now();
+    assert_eq!(compile_error(&nested), None);
+    assert!(started.elapsed().as_secs() < 10);
     let programs = [
+        "fun f():\n    n: int or none = 1\n    g = lambda: n + 1\n    x = g()\n    n = none\n    return [x, n]\nprint(f())\n",
+        "fun f(n: int or none):\n    m = {none: 1}\n    m[n] = 2\n    if n in [1, 2]:\n        return m[n] + n\n    return m\nprint(f(none))\n",
+        "fun f(p):\n    h: int or none = none\n    try:\n        h = p\n        return 1\n    catch e:\n        h = 0\n    finally:\n        if h != none:\n            print(h + 1)\n    return h + 1\nprint(f(1))\n",
+        "struct B:\n    v = 0\n    fun get(self, n: int or none):\n        return n\n    fun put(self, n: int or none = none) -> B:\n        return self\nfun f(n: int or none):\n    return [B().get(n), B().put(n).v]\nprint(f(none))\n",
+        "fun f(n: int or none):\n    for i in range(3):\n        while true:\n            if n == none:\n                n = i\n            else:\n                break\n        print(n + i)\n        n = none\nf(none)\n",
         "cache: map or none = none\nfun load():\n    global cache\n    cache = {1: 2}\nfun ready():\n    load()\nfun f():\n    if cache == none:\n        ready()\n    return cache[1]\nprint(f())\n",
         "struct N:\n    v\n    next: N or none = none\nn: N or none = N(1, N(2))\nwhile n != none:\n    print(n.v)\n    n = n.next\n",
         "x: any = none\nprint(x == none)\ny = none\nprint([y][0] == none)\nfun f(a):\n    return a + 1\nprint(f(1))\n",

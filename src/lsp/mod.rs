@@ -1337,5 +1337,24 @@ fn in_parameters(before: &str) -> bool {
             _ => {}
         }
     }
-    matches!(open.last(), Some(('(', at)) if !before[*at..].contains("lambda"))
+    let Some(('(', at)) = open.last() else {
+        return false;
+    };
+    let (mut depth, mut names, mut body, mut word) = (0, false, false, String::new());
+    for c in before[at + 1..].chars() {
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        names |= depth == 0 && word == "lambda";
+        word.clear();
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ':' if depth == 0 && names => (names, body) = (false, true),
+            ',' if depth == 0 && !names => body = false,
+            _ => {}
+        }
+    }
+    !names && !body && word != "lambda"
 }

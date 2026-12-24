@@ -907,3 +907,34 @@ fn written_types_show_up_in_the_editor() {
     assert!(["int", "text", "Box"].iter().all(|wanted| names.iter().any(|name| name == wanted)), "{names:?}");
     finish(dir, client);
 }
+
+#[test]
+fn types_after_a_lambda_and_next_to_a_parameter_of_the_same_name() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let text = "struct Box:\n    side: int\nfun f(Box: Box):\n    local: Box = Box\n    return local.side\nprint(f(Box(2)))\n";
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    let renamed = client.request(30, "textDocument/rename", json!({
+        "textDocument": {"uri": uri(&main)},
+        "position": at(&main, text, 2, "Box", 0)["position"],
+        "newName": "value"
+    }));
+    assert_eq!(edits(&renamed).iter().map(|e| (e.1, e.2)).collect::<Vec<_>>(), [(2, 6), (3, 17)]);
+    for (number, (line, expected)) in [
+        ("fun g(cb: function = lambda: 1, b: ", true),
+        ("fun g(cb = lambda a, b: a + 1, c: ", true),
+        ("x = map(lambda a, b: ", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let typing = format!("struct Box:\n    side: int\n{line}");
+        client.change(&main, &typing);
+        let id = 31 + number as u64;
+        let names = labels(&client.request(id, "textDocument/completion", at(&main, &typing, 2, line, line.len())));
+        assert_eq!(names.iter().any(|name| name == "int"), expected, "{line}: {names:?}");
+    }
+    finish(dir, client);
+}

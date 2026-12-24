@@ -102,6 +102,8 @@ struct Binder {
     module: HashMap<String, usize>,
     bound: HashMap<usize, usize>,
     skipped: HashSet<usize>,
+    types: HashSet<usize>,
+    type_names: HashSet<usize>,
     writes: HashSet<usize>,
     loops: HashSet<usize>,
     list: Vec<Binding>,
@@ -475,6 +477,7 @@ impl Binder {
 
     fn type_def(&mut self, start: usize, end: usize, place: Option<Place>) -> usize {
         let is_enum = *self.kind(start) != TokenKind::Struct;
+        self.type_names.insert(start + 1);
         match place {
             Some(place) => self.define(start + 1, place),
             None => {
@@ -514,6 +517,7 @@ impl Binder {
                     if !dotted && PlainType::ALL.iter().any(|(plain, _)| plain == name) {
                         self.skipped.insert(index);
                     }
+                    self.types.insert(index);
                 }
                 TokenKind::Dot | TokenKind::Or | TokenKind::None | TokenKind::Function => {}
                 _ => break,
@@ -843,6 +847,11 @@ impl Binder {
                 Role::Name
             };
             let binding = match role {
+                Role::Name if self.types.contains(&index) => {
+                    let known = self.resolve(index, name);
+                    let named = known.filter(|id| self.type_names.contains(&self.list[*id].word));
+                    named.or_else(|| self.module.get(name).copied()).or(known)
+                }
                 Role::Name => bound.or_else(|| self.resolve(index, name)),
                 _ => None,
             };

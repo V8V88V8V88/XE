@@ -98,12 +98,10 @@ impl XeNetListener {
         }
     }
 
-    fn close(&self) {
+    fn close(&self) -> io::Result<()> {
         use std::sync::atomic::Ordering::SeqCst;
         self.closed.store(true, SeqCst);
-        let Ok(mut address) = self.socket.local_addr() else {
-            return;
-        };
+        let mut address = self.socket.local_addr()?;
         if address.ip().is_unspecified() {
             address.set_ip(match address.is_ipv4() {
                 true => std::net::Ipv4Addr::LOCALHOST.into(),
@@ -111,8 +109,12 @@ impl XeNetListener {
             });
         }
         for _ in 0..self.waiting.load(SeqCst) {
-            let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+            let woken = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+            if self.waiting.load(SeqCst) > 0 {
+                woken?;
+            }
         }
+        Ok(())
     }
 }
 
@@ -423,7 +425,12 @@ fn xe_builtin_tcp_close(handle: XeNum) {
         Some(XeNetHandle::Connection(conn)) => {
             let _ = conn.stream.shutdown(std::net::Shutdown::Both);
         }
-        Some(XeNetHandle::Listener(listener)) => listener.close(),
+        Some(XeNetHandle::Listener(listener)) => {
+            if let Err(problem) = listener.close() {
+                xe_net_table().handles.extend(removed.clone().map(|removed| (id, removed)));
+                xe_raise("IOError", &format!("cannot close the listener: {problem}"));
+            }
+        }
         None => xe_raise("IOError", &format!(
             "{} is not an open connection or listener",
             xe_format_number(handle)

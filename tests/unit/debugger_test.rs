@@ -346,3 +346,12 @@ fn programs_print_the_same_in_the_debugger() {
         }
     });
 }
+
+#[test]
+fn map_keys_keep_their_type() {
+    let dir = project();
+    std::fs::write(dir.join("keys.xe"), "m = {\"true\": \"words\", true: \"flag\", \"name\": 1}\nprint(m)\n").unwrap();
+    let (_, session, code) = debug(&dir, &["-b", "2", "keys.xe"], &["p m[true]", "p m[\"true\"]", "p m.name", "c"]);
+    assert_eq!(code, 0);
+    assert!(session.contains("(debug) \"flag\"\n(debug) \"words\"\n(debug) 1\n"), "{session}");
+}
