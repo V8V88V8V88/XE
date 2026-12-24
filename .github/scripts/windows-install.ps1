@@ -14,7 +14,16 @@ function Check($name, $passed) {
 function UserPath { @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') }
 
 function Forget {
-    if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
+    for ($try = 1; Test-Path $bin; $try++) {
+        try { Remove-Item -Recurse -Force $bin -ErrorAction Stop }
+        catch {
+            if ($try -ge 30) {
+                Get-CimInstance Win32_Process -Filter "Name = 'xe.exe'" | Format-List ProcessId, CommandLine | Out-Host
+                throw
+            }
+            Start-Sleep 1
+        }
+    }
     [Environment]::SetEnvironmentVariable('Path', (UserPath | Where-Object { $_ -ne $bin }) -join ';', 'User')
 }
 
