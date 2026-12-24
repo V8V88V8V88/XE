@@ -25,6 +25,7 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Faster list keys**: maps and sets with keys such as `[x, y]`, common in grid puzzles, are about 3 times faster.
 *   **Local time**: `date`, `format_date` and `timestamp` take a time zone as their last argument: `"local"`, `"UTC"` or an offset such as `"+05:30"`. `%z` prints the offset. See [time and dates](standard-library.md#time-and-dates).
 *   **More platforms**: XE now has builds for Linux on ARM64, such as a Raspberry Pi or an ARM server, and on 64-bit RISC-V. The Windows version is now tested on Windows 11 on ARM too, where it runs through emulation.
+*   **Shorter download names**: release files are now called `xe-x86_64-linux.tar.gz`, `xe-aarch64-darwin.tar.gz` and so on. `xe update` in older versions finds them too.
 *   **Fix: `//` with decimals**: when a division came out just below a whole number, `//` could round it up, so `7 // 0.1` gave 70. It is 69 now, because `0.1` is stored as slightly more than one tenth.
 *   **Fix: stopping `xe run`**: on Linux, macOS and FreeBSD, stopping `xe run` from another program now stops the XE program too. Before, a server could keep running and hold its port.
 *   **New names**: `spawn`, `wait`, `parallel`, `channel`, `send`, `receive`, `close`, `http_serve` and `html_escape` are now built-in functions. A program that defines a function or variable with one of these names keeps working and uses its own.

@@ -7,7 +7,7 @@
         throw 'XE needs 64-bit Windows.'
     }
 
-    $asset = 'xe-x86_64-pc-windows-gnu.zip'
+    $asset = 'xe-x86_64-windows.zip'
     $releases = 'https://github.com/V8V88V8V88/XE/releases'
     $base = if ($env:XE_DOWNLOAD_URL) { $env:XE_DOWNLOAD_URL }
         elseif ($env:XE_VERSION) { "$releases/download/$env:XE_VERSION" }
@@ -17,11 +17,14 @@
     New-Item -ItemType Directory -Path $temp | Out-Null
 
     try {
-        $zip = Join-Path $temp $asset
         $sums = Join-Path $temp 'sha256sums.txt'
+        Invoke-WebRequest -UseBasicParsing "$base/sha256sums.txt" -OutFile $sums
+        if (-not (Select-String -Path $sums -SimpleMatch $asset -Quiet)) {
+            $asset = 'xe-x86_64-pc-windows-gnu.zip'
+        }
+        $zip = Join-Path $temp $asset
         Write-Host "Downloading $asset..."
         Invoke-WebRequest -UseBasicParsing "$base/$asset" -OutFile $zip
-        Invoke-WebRequest -UseBasicParsing "$base/sha256sums.txt" -OutFile $sums
 
         $expected = Get-Content $sums | ForEach-Object {
             $hash, $name = $_ -split '\s+', 2

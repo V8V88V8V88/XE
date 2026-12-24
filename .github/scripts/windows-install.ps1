@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
 $work = Join-Path $env:RUNNER_TEMP 'xe-install'
 $site = Join-Path $work 'site'
-$asset = 'xe-x86_64-pc-windows-gnu.zip'
+$asset = 'xe-x86_64-windows.zip'
 $bin = Join-Path $env:LOCALAPPDATA 'Programs\XE\bin'
 $xe = Join-Path $bin 'xe.exe'
 

@@ -77,10 +77,10 @@ jobs:
 
       - name: Install and run programs
         run: |
-          tar -C target/debug -czf xe-aarch64-unknown-linux-gnu.tar.gz xe
+          tar -C target/debug -czf xe-aarch64-linux.tar.gz xe
           docker run --rm -v "$PWD:/xe" -w /xe debian:12 sh -c '
             apt-get update -q && apt-get install -y -q curl ca-certificates gcc libc6-dev &&
-            .github/scripts/linux-install.sh xe-aarch64-unknown-linux-gnu.tar.gz'
+            .github/scripts/linux-install.sh xe-aarch64-linux.tar.gz'
 
   linux-riscv64:
     name: Linux on RISC-V
@@ -108,8 +108,8 @@ jobs:
 
       - name: Install and run programs
         run: |
-          tar -C target/riscv64gc-unknown-linux-gnu/release -czf xe-riscv64gc-unknown-linux-gnu.tar.gz xe
+          tar -C target/riscv64gc-unknown-linux-gnu/release -czf xe-riscv64gc-linux.tar.gz xe
           docker run --rm --platform linux/riscv64 -v "$PWD:/xe" -w /xe ubuntu:24.04 sh -c '
             apt-get update -q && apt-get install -y -q curl ca-certificates gcc libc6-dev &&
-            .github/scripts/linux-install.sh xe-riscv64gc-unknown-linux-gnu.tar.gz \
+            .github/scripts/linux-install.sh xe-riscv64gc-linux.tar.gz \
               fraction_math.xe number_lists.xe struct_fields.xe tasks.xe list_keys.xe index_out_of_range.xe'

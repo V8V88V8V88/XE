@@ -1681,6 +1681,27 @@ o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAn
 ";
 
     #[test]
+    fn xe_update_finds_the_file_for_every_platform() {
+        let workflow = include_str!("../.github/workflows/release.yml");
+        let values = |key: &str| -> Vec<&str> {
+            workflow.lines().filter_map(|line| line.trim().strip_prefix(key)).map(str::trim).collect()
+        };
+        let (targets, names) = (values("target: "), values("asset_name: "));
+        assert_eq!((targets.len(), names.len()), (7, 7));
+        let assets = names.iter().chain(&["xe.exe", "sha256sums.txt", "sha256sums.txt.minisig"]);
+        let release = self_update::update::Release::builder()
+            .version("1.0.0")
+            .assets(assets.map(|name| self_update::update::ReleaseAsset::new(*name, "https://host/file")))
+            .build()
+            .unwrap();
+        for (target, name) in targets.iter().zip(&names) {
+            assert_eq!(release.asset_for(target, None).unwrap().name(), *name);
+        }
+        let msvc = release.asset_for("x86_64-pc-windows-msvc", None).unwrap();
+        assert_eq!(msvc.name(), "xe-x86_64-windows.zip");
+    }
+
+    #[test]
     fn reads_rustc_versions() {
         assert_eq!(parse_rustc_version("rustc 1.100.0 (abc 2026-11-01)"), Some((1, 100, 0)));
         assert_eq!(parse_rustc_version("rustc 1.102.0-nightly (def 2026-12-10)"), Some((1, 102, 0)));
