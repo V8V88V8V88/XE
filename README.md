@@ -32,7 +32,7 @@ When you build a program, XE translates it to Rust, and the Rust compiler builds
 | **Safety** | Mistakes like an out-of-range index or an integer overflow stop the program with an error that names the line. The generated code is safe Rust. |
 | **Build time** | A small program builds in a second or two, because each build runs `rustc`. `xe run` caches builds, so an unchanged file starts right away the next time. |
 | **Tooling** | One `xe` command builds, runs, tests and updates. The VS Code extension adds highlighting, auto-indent and snippets. |
-| **Platforms** | Linux, macOS (Intel and Apple Silicon), Windows and FreeBSD. |
+| **Platforms** | Linux (x86-64, ARM64 and RISC-V), macOS (Intel and Apple Silicon), Windows (x86-64, and Windows 11 on ARM) and FreeBSD (x86-64). |
 
 ```python
 enum Shape:

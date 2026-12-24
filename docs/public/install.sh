@@ -94,6 +94,7 @@ detect_arch() {
   case "$(uname -m)" in
     x86_64|amd64) printf 'x86_64' ;;
     arm64|aarch64) printf 'aarch64' ;;
+    riscv64) printf 'riscv64gc' ;;
     *)
       fail "unsupported CPU architecture. Use GitHub Releases for manual installation."
       ;;
@@ -106,6 +107,8 @@ asset_name_for() {
 
   case "${os}:${arch}" in
     linux:x86_64) printf 'xe-x86_64-unknown-linux-gnu.tar.gz' ;;
+    linux:aarch64) printf 'xe-aarch64-unknown-linux-gnu.tar.gz' ;;
+    linux:riscv64gc) printf 'xe-riscv64gc-unknown-linux-gnu.tar.gz' ;;
     darwin:x86_64) printf 'xe-x86_64-apple-darwin.tar.gz' ;;
     darwin:aarch64) printf 'xe-aarch64-apple-darwin.tar.gz' ;;
     freebsd:x86_64) printf 'xe-x86_64-unknown-freebsd.tar.gz' ;;
