@@ -524,3 +524,216 @@ fn https_without_a_server_fails_cleanly() {
         );
     }
 }
+
+#[test]
+fn a_server_answers_several_clients_at_once() {
+    let port = free_port();
+    let source = r#"port = convert(args()[0], "number")
+server = tcp_listen(port)
+gate = channel()
+fun answer(connection):
+    line = tcp_receive_line(connection)
+    send(gate, line)
+    tcp_receive_line(connection)
+    tcp_send(connection, f"bye {line}\n")
+    tcp_close(connection)
+fun serve(clients):
+    for _ in range(clients):
+        spawn(answer, tcp_accept(server))
+fun ask(name):
+    connection = tcp_connect("127.0.0.1", port)
+    tcp_send(connection, name + "\n")
+    receive(open)
+    tcp_send(connection, "now\n")
+    reply = tcp_receive_line(connection)
+    tcp_close(connection)
+    return reply
+open = channel()
+spawn(serve, 3)
+asking = [spawn(ask, name) for name in ["a", "b", "c"]]
+print(sorted([receive(gate) for _ in range(3)]))
+for _ in range(3):
+    send(open, true)
+print(wait(asking))
+"#;
+    let outcome = run_full(source, "", &[&port.to_string()]);
+    assert_eq!(outcome.stdout, "[\"a\", \"b\", \"c\"]\n[\"bye a\", \"bye b\", \"bye c\"]\n");
+}
+
+#[test]
+fn http_serve_routes_requests_and_builds_responses() {
+    let port = free_port();
+    let source = r#"port = convert(args()[0], "number")
+visits = 0
+site = path_join(args()[1], "site")
+make_dir(site)
+write_file(path_join(site, "index.html"), "<p>file</p>")
+write_file(path_join(args()[1], "secret.txt"), "secret")
+fun home(request):
+    global visits
+    visits += 1
+    return f"visit {visits}"
+fun greet(request):
+    return {"hello": request["params"]["name"], "query": request["query"]}
+fun make(request):
+    return {"status": 201, "headers": {"X-Tag": ["a", "b"]}, "body": from_json(request["body"])}
+fun page(request):
+    return {"status": 200, "headers": {"Content-Type": "text/html"}, "body": html_escape(request["query"]["q"])}
+routes = {
+    "GET /": home,
+    "GET /hello/{name}": greet,
+    "GET /hello/me": lambda request: "me",
+    "POST /make": make,
+    "GET /page": page,
+    "GET /site/{path...}": lambda request: {"status": 200, "file": path_join(site, request["params"]["path"])},
+    "GET /fails": lambda request: [][3],
+    "GET /splits": lambda request: {"status": 200, "headers": {"X": request["query"]["v"]}},
+    "GET /none": lambda request: none,
+    "GET /health": lambda request: {"status": "ok"},
+    "POST /form": lambda request: request["form"],
+    "/any": lambda request: request["method"],
+}
+spawn(lambda: http_serve(port, routes))
+while true:
+    try:
+        tcp_close(tcp_connect("127.0.0.1", port))
+        break
+    catch e:
+        sleep(0.02)
+base = f"http://127.0.0.1:{port}"
+fun show(response):
+    print(response["status"], get(response["headers"], "content-type", ""), trim(response["body"]))
+for path in ["/", "/", "/hello/A%20B?x=1&y=a+b", "/hello/me", "/hello/", "/page?q=%3Cb%3E", "/site/index.html", "/site/none.css", "/site/%2e%2e/secret.txt", "/site/..%5csecret.txt", "/site//site/index.html", "/site/%2fsite/index.html", "/site/a%5cb", "/fails", "/splits?v=a%0d%0ab", "/none", "/health", "/any", "/make", "/zz", "/%zz"]:
+    write(path, "")
+    show(http_get(base + path))
+made = http_post(base + "/make", "[1, 2]")
+print(made["headers"]["x-tag"])
+show(made)
+show(http_post(base + "/form", "a=1%262&b=", {"Content-Type": "application/x-www-form-urlencoded"}))
+show(http_request("HEAD", base + "/hello/me"))
+fun raw(text):
+    connection = tcp_connect("127.0.0.1", port)
+    tcp_send(connection, text)
+    line = tcp_receive_line(connection)
+    tcp_close(connection)
+    return line
+post = "POST /make HTTP/1.1\r\nHost: x\r\n"
+for text in ["GET / HTTP/1.1\r\n\r\n", "junk\r\n\r\n", "GET / HTTP/2.0\r\n\r\n", post + "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", post + "Content-Length: 1\r\nContent-Length: 2\r\n\r\n12", post + "Content-Length: 99999999999\r\n\r\n", post + "Transfer-Encoding: chunked\r\n\r\n3\r\n[1]\r\n0\r\n\r\n", "GET / HTTP/1.1\r\nHost : x\r\n\r\n", "GET / HTTP/1.1\r\nHost: x\r\nA: " + "a" * 70000 + "\r\n\r\n"]:
+    print(raw(text))
+stuck = tcp_connect("127.0.0.1", port)
+tcp_send(stuck, "GET / HT")
+show(http_get(base + "/"))
+exit(0)
+"#;
+    let folder = support::scratch_dir();
+    let outcome = run_full(source, "", &[&port.to_string(), folder.to_str().unwrap()]);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.stdout,
+        r#"/ 200 text/plain; charset=utf-8 visit 1
+/ 200 text/plain; charset=utf-8 visit 2
+/hello/A%20B?x=1&y=a+b 200 application/json {"hello":"A B","query":{"x":"1","y":"a b"}}
+/hello/me 200 text/plain; charset=utf-8 me
+/hello/ 404 text/plain; charset=utf-8 404 Not Found
+/page?q=%3Cb%3E 200 text/html; charset=utf-8 &lt;b&gt;
+/site/index.html 200 text/html; charset=utf-8 <p>file</p>
+/site/none.css 404 text/plain; charset=utf-8 404 Not Found
+/site/%2e%2e/secret.txt 400 text/plain; charset=utf-8 400 Bad Request
+/site/..%5csecret.txt 400 text/plain; charset=utf-8 400 Bad Request
+/site//site/index.html 404 text/plain; charset=utf-8 404 Not Found
+/site/%2fsite/index.html 400 text/plain; charset=utf-8 400 Bad Request
+/site/a%5cb 400 text/plain; charset=utf-8 400 Bad Request
+/fails 500 text/plain; charset=utf-8 500 Internal Server Error
+/splits?v=a%0d%0ab 500 text/plain; charset=utf-8 500 Internal Server Error
+/none 204  
+/health 200 application/json {"status":"ok"}
+/any 200 text/plain; charset=utf-8 GET
+/make 405 text/plain; charset=utf-8 405 Method Not Allowed
+/zz 404 text/plain; charset=utf-8 404 Not Found
+/%zz 400 text/plain; charset=utf-8 400 Bad Request
+a, b
+201 application/json [1,2]
+200 application/json {"a":"1&2","b":""}
+200 text/plain; charset=utf-8 
+HTTP/1.1 400 Bad Request
+HTTP/1.1 400 Bad Request
+HTTP/1.1 505 HTTP Version Not Supported
+HTTP/1.1 400 Bad Request
+HTTP/1.1 400 Bad Request
+HTTP/1.1 413 Content Too Large
+HTTP/1.1 201 Created
+HTTP/1.1 400 Bad Request
+HTTP/1.1 431 Request Header Fields Too Large
+200 text/plain; charset=utf-8 visit 3
+"#
+    );
+    assert!(outcome.stderr.contains("list index 3 out of bounds"), "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("must not contain a line break"), "{}", outcome.stderr);
+}
+
+#[test]
+fn closing_a_listener_stops_the_tasks_that_wait_for_it() {
+    let port = free_port();
+    let source = r#"server = tcp_listen(convert(args()[0], "number"))
+fun accept():
+    try:
+        tcp_accept(server)
+        return "accepted"
+    catch IOError as e:
+        return e
+waiting = [spawn(accept) for _ in range(3)]
+sleep(0.3)
+tcp_close(server)
+print(wait(waiting))
+tcp_close(tcp_listen(convert(args()[0], "number")))
+"#;
+    let outcome = run_full(source, "", &[&port.to_string()]);
+    let closed = "\"cannot accept a connection: the listener was closed\"";
+    assert_eq!(outcome.stdout, format!("[{closed}, {closed}, {closed}]\n"), "{}", outcome.stderr);
+    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
+}
+
+#[test]
+fn http_serve_rejects_bad_routes() {
+    let source = r#"home = lambda request: "hi"
+for wrong in [{"get /": home}, {"GET users": home}, {"/a/{x...}/b": home}, {"/{a}/{a}": home}, {"/{a}/{a...}": home}, {5: home}, {"/": 5}, 7]:
+    try:
+        http_serve(1, wrong)
+    catch e:
+        print(e)
+"#;
+    assert_eq!(
+        output_of(source),
+        r#""get /" is not a route; write it like "GET /users/{id}"
+"GET users" is not a route; write it like "GET /users/{id}"
+"/a/{x...}/b" is not a route; write it like "GET /users/{id}"
+"/{a}/{a}" is not a route; write it like "GET /users/{id}"
+"/{a}/{a...}" is not a route; write it like "GET /users/{id}"
+5 is not a route; write it like "GET /users/{id}"
+the route "/" needs a function, got number
+http_serve() expected a map of routes or a function, got number
+"#
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_xe_run_stops_the_program() {
+    let file = support::scratch_dir().join("input.xe");
+    std::fs::write(&file, "print(\"ready\")\nsleep(60)\n").unwrap();
+    let mut running = std::process::Command::new(env!("CARGO_BIN_EXE_xe"))
+        .arg("run")
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(running.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line, "ready\n");
+    let stopped = Instant::now();
+    running.kill().unwrap();
+    running.wait().unwrap();
+    output.read_to_string(&mut line).unwrap();
+    assert!(stopped.elapsed() < Duration::from_secs(20));
+}

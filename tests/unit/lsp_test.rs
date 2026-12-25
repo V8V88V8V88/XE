@@ -355,6 +355,27 @@ fn completes_names_snippets_and_imports_even_while_the_line_does_not_parse() {
     assert_eq!(triple["detail"], "from extra import triple");
     assert_eq!(triple["additionalTextEdits"][0]["newText"], "from extra import triple\n");
     assert_eq!(triple["additionalTextEdits"][0]["range"]["start"]["line"], 2);
+
+    let places = [
+        ("q: trip", true),
+        ("q : trip", true),
+        ("q: int or trip", true),
+        ("fun g(a, b: trip", true),
+        ("fun g(a) -> int or trip", true),
+        ("    Circle(radius: trip", true),
+        ("q = {q: trip", false),
+        ("q = sorted([1], lambda a, b: trip", false),
+        ("q = a or trip", false),
+    ];
+    for (number, (line, in_type)) in places.into_iter().enumerate() {
+        let typing = format!("{MAIN}{line}\n");
+        client.change(&main, &typing);
+        let items = client.request(20 + number as u64, "textDocument/completion", at(&main, &typing, 14, line, line.len()));
+        let items = items.as_array().unwrap();
+        let triple = items.iter().find(|i| i["label"] == "triple").unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(triple["insertText"].is_null(), in_type, "{line}");
+        assert_eq!(items.iter().any(|i| i["detail"] == "type"), in_type, "{line}");
+    }
     finish(dir, client);
 }
 
@@ -690,6 +711,31 @@ fn rename_follows_the_scopes_of_the_language() {
             (5, "e)", "problem"),
             "e = 1\nfun f():\n    try:\n        error(\"e\")\n    catch ValueError as problem:\n        print(problem)\n    catch problem:\n        print(problem)\nf()\nprint(e)\n",
         ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (0, "Box", "Crate"),
+            "struct Crate:\n    side: int = 1\n    inner: Crate or none = none\nfun f(b: Crate, text: text = \"a\") -> Crate or none:\n    c: Crate = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Crate = Crate(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (3, "Box", "Crate"),
+            "struct Crate:\n    side: int = 1\n    inner: Crate or none = none\nfun f(b: Crate, text: text = \"a\") -> Crate or none:\n    c: Crate = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Crate = Crate(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (3, "text: text", "label"),
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, label: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(label, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, label = \"b\")\n",
+        ),
+        (
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    c: Box = b\n    g: function = lambda n: n\n    print(text, g(c))\n    return c\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+            (4, "c: Box", "copy"),
+            "struct Box:\n    side: int = 1\n    inner: Box or none = none\nfun f(b: Box, text: text = \"a\") -> Box or none:\n    copy: Box = b\n    g: function = lambda n: n\n    print(text, g(copy))\n    return copy\nconst K: Box = Box(2)\nf(K, text = \"b\")\n",
+        ),
+        (
+            "int = 1\nfun f(cb: function = lambda a, b: int, c: int = 2):\n    return cb(1, c)\nprint(f())\n",
+            (0, "int", "count"),
+            "count = 1\nfun f(cb: function = lambda a, b: count, c: int = 2):\n    return cb(1, c)\nprint(f())\n",
+        ),
     ];
     for (text, target, expected) in cases {
         client.open(&main, text);
@@ -838,5 +884,57 @@ fn rename_keeps_calls_written_with_a_dot() {
     client.open(&main, &both);
     let message = rename(&mut client, &main, &both, (4, "total", "added")).unwrap_err();
     assert!(message.contains("can't tell"), "{message}");
+    finish(dir, client);
+}
+
+#[test]
+fn written_types_show_up_in_the_editor() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let text = "struct Box:\n    side: int\nfun area(b: Box, scale: int or none = none) -> int:\n    total: int = b.side\n    return total\nprint(area(Box(2)))\n";
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    let hover = client.request(30, "textDocument/hover", at(&main, text, 5, "area", 1)).to_string();
+    assert!(hover.contains("scale: int or none") && hover.contains("-> int"), "{hover}");
+    let hover = client.request(31, "textDocument/hover", at(&main, text, 5, "Box", 1)).to_string();
+    assert!(hover.contains("struct Box:\\n    side: int"), "{hover}");
+    let help = client.request(32, "textDocument/signatureHelp", at(&main, text, 5, "area(", 5)).to_string();
+    assert!(help.contains("area(b: Box, scale: int or none) -> int"), "{help}");
+    let typing = "struct Box:\n    side: int\nfun area(b: ";
+    client.change(&main, typing);
+    let names = labels(&client.request(33, "textDocument/completion", at(&main, typing, 2, "b: ", 3)));
+    assert!(["int", "text", "Box"].iter().all(|wanted| names.iter().any(|name| name == wanted)), "{names:?}");
+    finish(dir, client);
+}
+
+#[test]
+fn types_after_a_lambda_and_next_to_a_parameter_of_the_same_name() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    let text = "struct Box:\n    side: int\nfun f(Box: Box):\n    local: Box = Box\n    return local.side\nprint(f(Box(2)))\n";
+    std::fs::write(&main, text).unwrap();
+    let mut client = Client::start();
+    client.open(&main, text);
+    let renamed = client.request(30, "textDocument/rename", json!({
+        "textDocument": {"uri": uri(&main)},
+        "position": at(&main, text, 2, "Box", 0)["position"],
+        "newName": "value"
+    }));
+    assert_eq!(edits(&renamed).iter().map(|e| (e.1, e.2)).collect::<Vec<_>>(), [(2, 6), (3, 17)]);
+    for (number, (line, expected)) in [
+        ("fun g(cb: function = lambda: 1, b: ", true),
+        ("fun g(cb = lambda a, b: a + 1, c: ", true),
+        ("x = map(lambda a, b: ", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let typing = format!("struct Box:\n    side: int\n{line}");
+        client.change(&main, &typing);
+        let id = 31 + number as u64;
+        let names = labels(&client.request(id, "textDocument/completion", at(&main, &typing, 2, line, line.len())));
+        assert_eq!(names.iter().any(|name| name == "int"), expected, "{line}: {names:?}");
+    }
     finish(dir, client);
 }

@@ -1,0 +1,40 @@
+maze = [
+    "#########",
+    "#S..#...#",
+    "#.#.#.#.#",
+    "#.#...#.#",
+    "#.#####.#",
+    "#......E#",
+    "#########",
+]
+
+fun find(mark):
+    for row, line in enumerate(maze):
+        for column, cell in enumerate(line):
+            if cell == mark:
+                return [row, column]
+
+fun shortest_path(start, goal):
+    came_from = {start: none}
+    waiting = [start]
+    for place in waiting:
+        if place == goal:
+            break
+        row, column = place
+        for next in [[row - 1, column], [row + 1, column], [row, column - 1], [row, column + 1]]:
+            if maze[next[0]][next[1]] != "#" and next not in came_from:
+                came_from[next] = place
+                append(waiting, next)
+    path = []
+    place = goal
+    while place != none:
+        append(path, place)
+        place = came_from[place]
+    return path[::-1]
+
+path = shortest_path(find("S"), find("E"))
+on_path = set(path)
+for row, line in enumerate(maze):
+    shown = ["o" if [row, column] in on_path and cell == "." else cell for column, cell in enumerate(line)]
+    print(join(shown, ""))
+print("steps:", length(path) - 1)

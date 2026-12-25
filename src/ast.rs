@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 use crate::builtins::Builtin;
 use crate::error::Span;
 
@@ -109,6 +110,162 @@ impl fmt::Display for XeType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlainType {
+    Any,
+    Int,
+    Float,
+    Number,
+    Text,
+    Boolean,
+    List,
+    Map,
+    Set,
+    Function,
+    None,
+}
+
+impl PlainType {
+    pub const ALL: [(&'static str, PlainType); 11] = [
+        ("any", PlainType::Any),
+        ("int", PlainType::Int),
+        ("float", PlainType::Float),
+        ("number", PlainType::Number),
+        ("text", PlainType::Text),
+        ("boolean", PlainType::Boolean),
+        ("list", PlainType::List),
+        ("map", PlainType::Map),
+        ("set", PlainType::Set),
+        ("function", PlainType::Function),
+        ("none", PlainType::None),
+    ];
+
+    pub fn name(self) -> &'static str {
+        PlainType::ALL.iter().find(|(_, ty)| *ty == self).map_or("any", |(name, _)| name)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum TypeOption {
+    Plain(PlainType),
+    Named(Expression),
+}
+
+#[derive(Debug, Clone)]
+pub struct TypeAnnotation {
+    pub options: Vec<TypeOption>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CheckedOption {
+    Plain(PlainType),
+    Struct(String),
+    Enum(String, Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckedType {
+    pub options: Vec<CheckedOption>,
+    pub text: String,
+}
+
+impl CheckedType {
+    pub fn storage(&self) -> XeType {
+        let [option] = self.options.as_slice() else {
+            return XeType::Unknown;
+        };
+        match option {
+            CheckedOption::Struct(name) => XeType::Struct(name.clone()),
+            CheckedOption::Enum(name, _) => XeType::Enum(name.clone()),
+            CheckedOption::Plain(plain) => match plain {
+                PlainType::Int => XeType::Int,
+                PlainType::Number | PlainType::Float => XeType::Number,
+                PlainType::Text => XeType::Text,
+                PlainType::Boolean => XeType::Boolean,
+                PlainType::List => XeType::List,
+                PlainType::Map => XeType::Map,
+                PlainType::Function => XeType::Function,
+                PlainType::Any | PlainType::Set | PlainType::None => XeType::Unknown,
+            },
+        }
+    }
+
+    pub fn has(&self, plain: PlainType) -> bool {
+        self.options.contains(&CheckedOption::Plain(plain))
+    }
+
+    pub fn stores_integers(&self) -> bool {
+        self.has(PlainType::Int)
+            && ![PlainType::Number, PlainType::Float, PlainType::Any].into_iter().any(|plain| self.has(plain))
+    }
+
+    pub fn accepts_none(&self) -> bool {
+        self.has(PlainType::None) || self.has(PlainType::Any)
+    }
+
+    pub fn accepts(&self, value: &TypedExpression) -> Option<bool> {
+        if self.has(PlainType::Any) {
+            return Some(true);
+        }
+        let any_number = self.has(PlainType::Number) || self.has(PlainType::Float);
+        let shared = |matches: bool, built_here: bool| match (matches, built_here) {
+            (false, _) => Some(false),
+            (true, true) => Some(true),
+            (true, false) => None,
+        };
+        match &value.kind {
+            TypedExpressionKind::None => return Some(self.has(PlainType::None)),
+            TypedExpressionKind::Set(_) => return Some(self.has(PlainType::Set)),
+            TypedExpressionKind::Number(NumberLiteral::Float(number)) if number.fract() != 0.0 => {
+                return Some(any_number);
+            }
+            _ => {}
+        }
+        match &value.ty {
+            XeType::Unknown => None,
+            XeType::Void => Some(self.has(PlainType::None)),
+            XeType::Int => Some(any_number || self.has(PlainType::Int)),
+            XeType::Number if any_number => Some(true),
+            XeType::Number if self.has(PlainType::Int) => None,
+            XeType::Number => Some(false),
+            XeType::Text => Some(self.has(PlainType::Text)),
+            XeType::Boolean => Some(self.has(PlainType::Boolean)),
+            XeType::List => {
+                shared(self.has(PlainType::List), matches!(value.kind, TypedExpressionKind::List(_)))
+            }
+            XeType::Map => shared(self.has(PlainType::Map), matches!(value.kind, TypedExpressionKind::Map(_))),
+            XeType::Function => shared(
+                self.has(PlainType::Function),
+                matches!(value.kind, TypedExpressionKind::Closure { .. } | TypedExpressionKind::Lambda { .. }),
+            ),
+            XeType::Struct(name) => shared(
+                self.options.iter().any(|option| matches!(option, CheckedOption::Struct(known) if known == name)),
+                matches!(&value.kind, TypedExpressionKind::FunctionCall { name: called, .. } if called == name),
+            ),
+            XeType::Enum(name) => shared(
+                self.options.iter().any(|option| matches!(option, CheckedOption::Enum(known, _) if known == name)),
+                false,
+            ),
+        }
+    }
+}
+
+pub type FieldTypes = Vec<Option<Arc<CheckedType>>>;
+
+#[derive(Debug, Clone)]
+pub struct TypeCheck {
+    pub value: TypedExpression,
+    pub wanted: Arc<CheckedType>,
+    pub what: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Signature {
+    pub params: Vec<Option<TypeAnnotation>>,
+    pub returns: Option<TypeAnnotation>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub statements: Vec<Statement>,
@@ -151,6 +308,7 @@ pub enum StatementKind {
     Assignment {
         name: String,
         value: Expression,
+        annotation: Option<TypeAnnotation>,
     },
     If {
         condition: Expression,
@@ -175,11 +333,13 @@ pub enum StatementKind {
         params: Vec<String>,
         defaults: Vec<Expression>,
         variadic: bool,
+        types: Signature,
         body: Vec<Statement>,
     },
     StructDef {
         name: String,
         fields: Vec<String>,
+        types: Vec<Option<TypeAnnotation>>,
         defaults: Vec<Expression>,
         methods: Vec<Statement>,
     },
@@ -219,6 +379,7 @@ pub enum StatementKind {
     Const {
         name: String,
         value: Expression,
+        annotation: Option<TypeAnnotation>,
     },
     Test {
         name: String,
@@ -328,6 +489,7 @@ pub enum ExpressionKind {
 pub struct EnumVariant {
     pub name: String,
     pub fields: Option<Vec<String>>,
+    pub types: Vec<Option<TypeAnnotation>>,
     pub span: Span,
 }
 
@@ -550,6 +712,7 @@ pub struct TypedProgram {
     /// Module-level variables and their storage types.
     pub globals: Vec<(String, XeType)>,
     pub cells: Vec<String>,
+    pub uses_tasks: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -585,6 +748,8 @@ pub enum TypedStatementKind {
     FunctionDef {
         name: String,
         params: Vec<(String, XeType)>,
+        types: FieldTypes,
+        returns: Option<Arc<CheckedType>>,
         defaults: Vec<TypedExpression>,
         variadic: bool,
         /// Variables assigned in the body (excluding parameters and loop variables).
@@ -596,6 +761,7 @@ pub enum TypedStatementKind {
     StructDef {
         name: String,
         fields: Vec<String>,
+        types: FieldTypes,
         defaults: Vec<TypedExpression>,
         methods: Vec<(String, String)>,
     },
@@ -607,6 +773,7 @@ pub enum TypedStatementKind {
     EnumDef {
         name: String,
         variants: Vec<(String, Option<Vec<String>>)>,
+        types: Vec<FieldTypes>,
         methods: Vec<(String, String)>,
     },
     Match {
@@ -637,6 +804,7 @@ pub enum TypedStatementKind {
     Break,
     Continue,
     Expression(TypedExpression),
+    Checks(Vec<TypeCheck>),
     Nop,
 }
 
@@ -664,6 +832,7 @@ pub enum TypedExpressionKind {
     FunctionRef(String),
     /// A built-in function used as a value.
     BuiltinRef(Builtin),
+    Check(Box<TypeCheck>),
 
     // Operations
     BinaryOp {

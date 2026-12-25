@@ -29,6 +29,14 @@ cargo build --release
 cargo test
 ```
 
+Each program in `tests/golden` has a `.out` file next to it with the output or error it should give. When you change one on purpose, write the new files with this command and check the difference in git:
+
+```bash
+UPDATE_GOLDEN=1 cargo test --test golden
+```
+
+Another test makes up random expressions, runs them in XE and in Python and compares the answers. It needs `python3` and is skipped without it.
+
 CI runs `cargo build --locked` and `cargo test --locked` on every push and pull request.
 
 ## How the compiler is laid out

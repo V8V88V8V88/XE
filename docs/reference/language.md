@@ -65,6 +65,43 @@ A variable's type is fixed by its first assignment. Assigning a value of a diffe
 known type later is a compile error; values of unknown type are checked when they are
 assigned.
 
+### Type annotations
+
+```xe
+total: int = 0
+const LIMIT: number = 2.5
+
+struct Point:
+    x: number
+    y: number = 0
+
+enum Shape:
+    Circle(radius: number)
+
+fun find(items: list, wanted: text) -> int or none:
+    for i, item in enumerate(items):
+        if item == wanted:
+            return i
+```
+
+- The types are `int`, `number` (also written `float`), `text`, `boolean`, `list`, `map`,
+  `set`, `function`, `none`, `any`, and the name of any struct or enum, including
+  `module.Name` and `Outer.Inner`. `or` joins several types.
+- A value whose type is known and does not fit is a compile error. Any other value is
+  checked when it is assigned, passed or returned, and raises a `TypeError`.
+- `int` accepts a whole number held as a float, such as `4.0`, and stores it as an integer.
+  Booleans are not numbers here.
+- A variable, parameter or function result with a type such as `int or none` has to be checked
+  for `none` before it is used in a calculation, indexed, called, looped over, or passed on where
+  `none` is not allowed. Using it unchecked is a compile error. `== none`, `!= none`, truthiness,
+  `type(x) == ...`, `match` and `assert` count as checks. Struct fields are not covered.
+- A typed field is checked when the struct is created and every time the field is assigned.
+- A function whose result type does not include `none` raises a `TypeError` if it ends
+  without returning a value.
+- A variable has one type everywhere in its scope. The type goes with its first assignment, and a
+  type needs a value: `x: int` on its own is an error.
+- `*rest` parameters, lambda parameters and loop variables cannot have a type.
+
 ## Operators
 
 | Precedence (low to high) | Operators |

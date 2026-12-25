@@ -26,4 +26,4 @@ Each `.xe` file is a module. `import geometry` makes its functions and variables
 
 ## Is XE ready for production?
 
-Not yet. XE is pre-alpha: the language can change between releases, and there are no type annotations, packages or concurrency yet. It works well today for scripts, small command-line tools and puzzle solutions such as Advent of Code. See [Project Status](/reference/status).
+Not yet. XE is pre-alpha: the language can change between releases, and there are no packages yet. It works well today for scripts, small command-line tools and puzzle solutions such as Advent of Code. See [Project Status](/reference/status).

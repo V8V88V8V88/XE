@@ -1,0 +1,18 @@
+caught boom
+again boom
+task 2 was already waited for
+"a" is not a task
+99 is not a task
+0 is not a task
+none is not a task
+1.5 is not a task
+1
+3 1
+odd
+[[...]] is not a task
+"a" is not a task
+spawn() expected a function, got number
+the number of tasks must be at least 1, got 0
+the size of a channel must be at least 1, got 0
+77 is not a channel
+function 'maker' expects 0 arguments, got 1

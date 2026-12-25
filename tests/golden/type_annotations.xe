@@ -1,0 +1,88 @@
+struct Point:
+    x: number
+    y: number
+    label: text = "p"
+
+    fun moved(self, dx: number, dy: number = 0) -> Point:
+        return Point(self.x + dx, self.y + dy, self.label)
+
+enum Shape:
+    Circle(radius: number)
+    Square(side: int)
+    Empty
+
+const LIMIT: int = 3
+total: int = 0
+names: list = ["a", "b"]
+
+fun area(w: int, h: int) -> int:
+    return w * h
+
+fun bump(by: int = 1):
+    global total
+    total += by
+
+fun find(items: list, wanted) -> int or none:
+    for i, item in enumerate(items):
+        if item == wanted:
+            return i
+
+fun fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fun half(n: number) -> float:
+    return n / 2
+
+fun describe(shape: Shape) -> text:
+    match shape:
+        case Shape.Circle(r):
+            return f"circle {r}"
+        case Shape.Square(s):
+            return f"square {s}"
+        case _:
+            return "empty"
+
+fun counter(start: int) -> function:
+    count: int = start
+    fun step(by: int = 1) -> int:
+        nonlocal count
+        count += by
+        return count
+    return step
+
+fun shout(s: text, count: int = 2) -> none:
+    print(upper(s) * count)
+
+print(area(3, 4), fib(20), half(5))
+bump()
+bump(LIMIT)
+print(total, names)
+print(find(names, "b"), find(names, "z"))
+p: Point = Point(1, 2)
+print(p.moved(5))
+p.x = 2.5
+p.y += 1
+print(p)
+print(describe(Shape.Circle(1.5)), describe(Shape.Square(2)), describe(Shape.Empty))
+c = counter(10)
+print(c(), c(5))
+shout("hi")
+whole: int = sqrt(16)
+print(whole, 7 // whole)
+maybe: text or none = none
+print(maybe)
+maybe = "x"
+print(maybe)
+anything: any = 5
+anything = "now text"
+print(anything)
+halves = [half]
+print(halves[0](3))
+if whole > 1: small: boolean = true
+print(small)
+m: map = {"a": 1}
+s: set = {1, 2}
+f: function = area
+print(m, s, f(2, 5))

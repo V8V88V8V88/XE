@@ -81,8 +81,10 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > curl -fsSL https://xe-lang.vercel.app/install.sh | XE_INSTALL_DIR="$HOME/bin" bash
 >
 > # Install a specific release version
-> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.7" bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.8" bash
 > ```
+
+On Linux, there are builds for x86-64, ARM64 (such as a Raspberry Pi with a 64-bit system) and 64-bit RISC-V.
 
 The script checks the download against the release's `sha256sums.txt`. If
 [minisign](https://jedisct1.github.io/minisign/) is installed, it also checks that file's
@@ -107,12 +109,14 @@ xe setup
 
 XE needs Rust to build programs, and this installs it if you don't have it. You don't need Visual Studio or Visual C++, because the Rust that `xe setup` installs comes with its own linker.
 
+**Windows on ARM:** the same steps work on Windows 11. XE and the programs it builds are x86-64 programs there, and Windows runs them through its built-in emulation. If you installed Rust yourself, run `rustup default stable-x86_64-pc-windows-gnu` first.
+
 **Without PowerShell:** download `xe.exe` from the [latest release](https://github.com/v8v88v8v88/XE/releases/latest) and double-click it. It installs itself, adds XE to your `PATH` and offers to install Rust. Windows may say it protected your PC, because the file has no paid publisher certificate. To continue, choose **More info**, then **Run anyway**. Open a new terminal when it has finished.
 
 > **Custom directory or specific version:**
 > ```powershell
 > $env:XE_INSTALL_DIR = "D:\Tools\XE"
-> $env:XE_VERSION = "v0.3.7"
+> $env:XE_VERSION = "v0.3.8"
 > irm https://xe-lang.vercel.app/install.ps1 | iex
 > ```
 
@@ -157,7 +161,7 @@ xe --version
 ```
 Expected output:
 ```text
-xe version 0.3.7
+xe version 0.3.8
 ```
 
 Then check that XE can build programs:

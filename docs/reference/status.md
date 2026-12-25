@@ -1,6 +1,6 @@
 # Project Status
 
-XE is in **pre-alpha** (v0.3.7). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
+XE is in **pre-alpha** (v0.3.8). While the compiler is stable enough for experimentation and learning, it is not yet intended for production use.
 
 ## Current Capabilities
 
@@ -14,6 +14,23 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 *   **Standard Control Flow**: `if/elif/else`, `while`, `for` (over lists, text, maps and `range`), `repeat N times`, and `try/catch` error handling.
 *   **Functions as Values**: Functions can be passed around and returned, and `lambda` creates anonymous functions.
 *   **Developer Interface**: The `xe` CLI manages the full workflow: `xe run` for rapid testing, `xe compile` for optimized builds, and `xe install` to manage the environment.
+
+## New in v0.3.8
+
+Merry XEMas! 🎄
+
+*   **A debugger**: click next to a line in VS Code and press <kbd>F5</kbd> to pause there, look at the variables and go on one line at a time. `xe debug` does the same in the terminal. When the main program fails, the debugger stops at the line that failed with every variable still there. See [debugging](../guide/debugging.md).
+*   **Tasks and channels**: `parallel(f, items)` runs a function on many items at once and uses every processor core. `spawn` and `wait` start a single task and get its result, and channels pass values between tasks. Each task works on its own copy of the data, so tasks cannot change each other's variables. A program whose tasks all wait for each other stops with a `DeadlockError` instead of hanging. See [concurrency](../guide/concurrency.md).
+*   **HTTP server**: `http_serve(8080, {"GET /hello/{name}": greet})` answers web requests. Functions get the path, query, headers, form fields and body, and return text, a list or map to send as JSON, or a map with a `status` to set the headers or send a file. `html_escape` makes text safe to put into a page. See [HTTP server](standard-library.md#http-server).
+*   **Type annotations**: `x: int = 5` and `fun area(w: int, h: int) -> int` say what a variable, parameter, result or struct field must be. They are optional. Mistakes the compiler can see are shown before the program runs, and the rest stop it with a `TypeError`. A value that may be `none`, such as `int or none`, has to be checked before it is used. See [writing types](../guide/types-and-values.md#writing-types).
+*   **Faster lists and structs**: a list of numbers now stores plain numbers. Loops that work on lists run up to 3 times faster than in v0.3.7, and a list of a million numbers takes 10 MB of memory instead of 60 MB. Struct fields are read and changed without copying them, which makes code that uses them up to 3 times faster. Loops that only calculate with whole numbers can run 4 to 5 times faster. See the [benchmarks](../guide/benchmarks.md).
+*   **Faster list keys**: maps and sets with keys such as `[x, y]`, common in grid puzzles, are about 3 times faster.
+*   **Local time**: `date`, `format_date` and `timestamp` take a time zone as their last argument: `"local"`, `"UTC"` or an offset such as `"+05:30"`. `%z` prints the offset. See [time and dates](standard-library.md#time-and-dates).
+*   **More platforms**: XE now has builds for Linux on ARM64, such as a Raspberry Pi or an ARM server, and on 64-bit RISC-V. The Windows version is now tested on Windows 11 on ARM too, where it runs through emulation.
+*   **Shorter download names**: release files are now called `xe-x86_64-linux.tar.gz`, `xe-x86_64-windows.zip` and `xe-x86_64-freebsd.tar.gz`. `xe update` in older versions finds them too.
+*   **Fix: `//` with decimals**: when a division came out just below a whole number, `//` could round it up, so `7 // 0.1` gave 70. It is 69 now, because `0.1` is stored as slightly more than one tenth.
+*   **Fix: stopping `xe run`**: on Linux, macOS and FreeBSD, stopping `xe run` from another program now stops the XE program too. Before, a server could keep running and hold its port.
+*   **New names**: `spawn`, `wait`, `parallel`, `channel`, `send`, `receive`, `close`, `http_serve` and `html_escape` are now built-in functions. A program that defines a function or variable with one of these names keeps working and uses its own.
 
 ## New in v0.3.7
 
@@ -165,5 +182,4 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 The following areas are currently under development or not yet implemented:
 
 *   **Nested Definitions**: Enums must be defined at the top level of a module, and a struct defined inside a function cannot use that function's variables.
-*   **Standard Library**: Dates and times are UTC only, `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.
-*   **Concurrency**: There is currently no support for threads or asynchronous execution.
+*   **Standard Library**: Dates can be in UTC, the local time zone or a fixed offset, but not in named zones such as `Europe/Paris`. `https` requests need the system `curl` program, and there is no SQLite or compression yet. Hashing is limited to SHA-256, SHA-384 and MD5, with no encryption or signatures.

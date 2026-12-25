@@ -1,6 +1,6 @@
 [package]
 name = "xe"
-version = "0.3.7"
+version = "0.3.8"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Vaibhav Pratap Singh <v8v88v8v88@protonmail.com>"]
@@ -17,6 +17,18 @@ serde_json = "1.0.157"
 [[test]]
 name = "integration"
 path = "tests/unit/basic_test.rs"
+
+[[test]]
+name = "golden"
+path = "tests/unit/golden_test.rs"
+
+[[test]]
+name = "examples"
+path = "tests/unit/examples_test.rs"
+
+[[test]]
+name = "python"
+path = "tests/unit/python_test.rs"
 
 [[test]]
 name = "type_system"
@@ -45,6 +57,10 @@ path = "tests/unit/std_json_test.rs"
 [[test]]
 name = "lsp"
 path = "tests/unit/lsp_test.rs"
+
+[[test]]
+name = "debugger"
+path = "tests/unit/debugger_test.rs"
 
 [[test]]
 name = "std_csv"

@@ -1,0 +1,5 @@
+2
+--- errors
+Runtime error in missing_field.xe at line 6: struct 'B' has no field 'v'
+    return o.v + 1
+--- exit code 1

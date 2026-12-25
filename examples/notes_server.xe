@@ -1,0 +1,30 @@
+notes = {}
+next_id = 1
+
+fun home(request):
+    items = join([f"<li>{html_escape(note)}</li>" for note in values(notes)], "")
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": f"<h1>Notes</h1><ul>{items}</ul><form method=post action=/add><input name=note></form>",
+    }
+
+fun add(request):
+    global next_id
+    notes[next_id] = trim(get(request["form"], "note", ""))
+    next_id += 1
+    return {"status": 303, "headers": {"Location": "/"}}
+
+fun show(request):
+    id = request["params"]["id"]
+    for key, note in items(notes):
+        if convert(key, "text") == id:
+            return {"id": key, "note": note}
+    return {"status": 404, "body": {"error": "no such note"}}
+
+print("Open http://localhost:8080 and press Ctrl+C to stop")
+http_serve(8080, {
+    "GET /": home,
+    "POST /add": add,
+    "GET /notes/{id}": show,
+})

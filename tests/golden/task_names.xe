@@ -1,0 +1,45 @@
+struct Door:
+    name
+    log = []
+
+    fun close(self):
+        return self.name + " closed"
+
+    fun send(self, a, b):
+        return [self.name, a, b]
+
+    fun wait(self):
+        return self.close() + "!"
+
+    fun receive(self, force):
+        return force
+
+    fun spawn(self, count):
+        return count
+
+    fun parallel(self):
+        return "parallel"
+
+struct Pipe:
+    channel
+
+fun use(door):
+    return [door.close(), door.send(1, 2), door.wait(), door.receive(true), door.spawn(3), door.parallel()]
+
+fun open_pipe(pipe):
+    return pipe.channel(4)
+
+door = Door("front")
+print(use(door))
+print(door.close(), door.wait(), door.spawn(5))
+print(open_pipe(Pipe(lambda n: n * 2)))
+print(open_pipe({"channel": lambda n: n * 3}))
+
+fun shut(thing):
+    return thing.close()
+
+print(shut({"close": lambda: "map closed"}))
+try:
+    shut(5)
+catch e:
+    print(e)

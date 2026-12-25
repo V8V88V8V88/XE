@@ -250,10 +250,13 @@ fn prepare_local_struct(
     renames: &HashMap<String, String>,
     outer: &HashSet<String>,
 ) -> Result<(), XeError> {
-    let StatementKind::StructDef { name, defaults, methods, .. } = &mut statement.kind else {
+    let StatementKind::StructDef { name, types, defaults, methods, .. } = &mut statement.kind else {
         return Ok(());
     };
     let name = name.clone();
+    for field_type in types.iter_mut().flat_map(type_names) {
+        rename_expression(field_type, renames);
+    }
     for default in defaults.iter_mut() {
         check_no_capture(default, &HashSet::new(), outer, &name)?;
         rename_expression(default, renames);
@@ -263,7 +266,10 @@ fn prepare_local_struct(
             prepare_local_struct(member, renames, outer)?;
             continue;
         }
-        if let StatementKind::FunctionDef { params, body, defaults, .. } = &mut member.kind {
+        if let StatementKind::FunctionDef { params, body, defaults, types, .. } = &mut member.kind {
+            for name in signature_names(types) {
+                rename_expression(name, renames);
+            }
             let own = scope_names(params, body);
             for default in defaults.iter_mut() {
                 check_no_capture(default, &HashSet::new(), outer, &name)?;
@@ -459,9 +465,24 @@ fn collect_pattern_names(pattern: &Pattern, span: &Option<Span>, out: &mut Vec<(
     }
 }
 
+fn type_names(annotation: &mut Option<TypeAnnotation>) -> impl Iterator<Item = &mut Expression> {
+    annotation.iter_mut().flat_map(|annotation| &mut annotation.options).filter_map(|option| match option {
+        TypeOption::Named(name) => Some(name),
+        TypeOption::Plain(_) => None,
+    })
+}
+
+fn signature_names(types: &mut Signature) -> impl Iterator<Item = &mut Expression> {
+    types.params.iter_mut().chain([&mut types.returns]).flat_map(type_names)
+}
+
 fn statement_expressions(statement: &mut Statement) -> Vec<&mut Expression> {
     match &mut statement.kind {
-        StatementKind::Assignment { value, .. } | StatementKind::Const { value, .. } => vec![value],
+        StatementKind::Assignment { value, annotation, .. } | StatementKind::Const { value, annotation, .. } => {
+            let mut all = vec![value];
+            all.extend(type_names(annotation));
+            all
+        }
         StatementKind::If { condition, .. } | StatementKind::While { condition, .. } => vec![condition],
         StatementKind::Repeat { count, .. } => vec![count],
         StatementKind::For { iterable, .. } => vec![iterable],
@@ -480,7 +501,9 @@ fn statement_expressions(statement: &mut Statement) -> Vec<&mut Expression> {
             }
             all
         }
-        StatementKind::FunctionDef { defaults, .. } => defaults.iter_mut().collect(),
+        StatementKind::FunctionDef { defaults, types, .. } => {
+            defaults.iter_mut().chain(signature_names(types)).collect()
+        }
         StatementKind::Return { value: Some(value) } => vec![value],
         StatementKind::Expression(expression) => vec![expression],
         StatementKind::IndexAssignment { object, index, value, .. } => vec![object, index, value],

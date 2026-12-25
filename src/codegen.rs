@@ -1,10 +1,41 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use crate::ast::*;
 use crate::builtins::{Builtin, StdModule};
 use crate::error::Span;
 
 /// The XE runtime, emitted at the top of every generated program.
+const LOCATION: &str = r"
+static XE_LOCATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[inline(always)]
+fn xe_loc(id: usize) {
+    XE_LOCATION.store(id, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn xe_current_location() -> usize {
+    XE_LOCATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+";
+
+const LOCATION_PER_TASK: &str = r"
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+thread_local! {
+    static XE_LOCATION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline(always)]
+fn xe_loc(id: usize) {
+    XE_LOCATION.set(id);
+}
+
+fn xe_current_location() -> usize {
+    XE_LOCATION.get()
+}
+";
+
 const PRELUDE: &str = include_str!("runtime/prelude.rs");
 
 pub struct CodeGenerator {
@@ -32,7 +63,15 @@ pub struct CodeGenerator {
     builtin_values: Vec<Builtin>,
     /// Optional runtime modules the program needs.
     std_modules: Vec<StdModule>,
+    uses_tasks: bool,
+    pub debug: bool,
+    pub stops: Vec<Option<(PathBuf, usize)>>,
+    quiet: bool,
+    global_files: HashMap<String, String>,
+    rebuilt: String,
+    rebuilt_count: usize,
     temp_counter: usize,
+    in_fallback: bool,
     unpack_stack: Vec<String>,
     struct_fields: HashMap<String, Vec<String>>,
     field_positions: HashMap<String, usize>,
@@ -57,7 +96,15 @@ impl CodeGenerator {
             loop_try_depths: Vec::new(),
             builtin_values: Vec::new(),
             std_modules: Vec::new(),
+            uses_tasks: false,
+            debug: false,
+            stops: Vec::new(),
+            quiet: false,
+            global_files: HashMap::new(),
+            rebuilt: String::new(),
+            rebuilt_count: 0,
             temp_counter: 0,
+            in_fallback: false,
             unpack_stack: Vec::new(),
             struct_fields: HashMap::new(),
             field_positions: HashMap::new(),
@@ -65,12 +112,14 @@ impl CodeGenerator {
     }
 
     pub fn generate(&mut self, program: &TypedProgram) -> String {
+        self.uses_tasks = program.uses_tasks;
         self.emit(PRELUDE);
+        self.emit(if self.uses_tasks { LOCATION_PER_TASK } else { LOCATION });
         self.emit("\n// ---------------------------------------------------------------------------\n");
         self.emit("// Program\n");
         self.emit("// ---------------------------------------------------------------------------\n\n");
 
-        let promoted = promoted_globals(program);
+        let promoted = if self.debug { HashSet::new() } else { promoted_globals(program) };
         let main_locals: Vec<(String, XeType)> = program
             .globals
             .iter()
@@ -133,6 +182,9 @@ impl CodeGenerator {
             }
             self.emit("}\n\n");
         }
+        if self.uses_tasks {
+            self.generate_task_globals(&globals);
+        }
 
         let mut main_statements = Vec::new();
         for stmt in &program.statements {
@@ -140,30 +192,37 @@ impl CodeGenerator {
                 TypedStatementKind::FunctionDef {
                     name,
                     params,
+                    types,
                     defaults,
                     variadic,
                     locals,
                     cells,
                     body,
                     return_type,
-                } => self.generate_function(name, params, defaults, *variadic, locals, cells, body, return_type),
+                    ..
+                } => self.generate_function(name, params, types, defaults, *variadic, locals, cells, body, return_type),
                 TypedStatementKind::StructDef {
                     name,
                     fields,
+                    types,
                     defaults,
                     methods,
-                } => self.generate_struct(name, fields, defaults, methods),
+                } => self.generate_struct(name, fields, types, defaults, methods),
                 TypedStatementKind::EnumDef {
                     name,
                     variants,
+                    types,
                     methods,
-                } => self.generate_enum(name, variants, methods),
+                } => self.generate_enum(name, variants, types, methods),
                 _ => main_statements.push(stmt),
             }
         }
 
         self.line("fn xe_main() {");
         self.indent_level += 1;
+        if self.debug {
+            self.line("let __xe_frame = xe_debug_enter(\"main program\");");
+        }
         for (name, ty) in &main_locals {
             self.line(&format!(
                 "let mut {}: {} = {};",
@@ -191,13 +250,25 @@ impl CodeGenerator {
             self.generate_builtin_value(builtin);
         }
 
+        if self.debug {
+            self.generate_debug_support(&globals);
+        }
         self.emit("static XE_LOCATIONS: &[(&str, usize, &str)] = &[\n");
         let locations = std::mem::take(&mut self.locations);
         for (file, line, text) in &locations {
             self.emit(&format!("    ({file:?}, {line}, {text:?}),\n"));
         }
         self.emit("];\n\n");
-        self.emit("fn main() {\n    xe_start(xe_main);\n}\n");
+        if self.uses_tasks || self.debug {
+            let begin = if self.debug { "    xe_debug_begin();\n" } else { "" };
+            let finish = if self.uses_tasks { "    xe_finish_tasks();\n" } else { "" };
+            self.emit(&format!("fn xe_main_and_tasks() {{\n{begin}    xe_main();\n{finish}}}\n\n"));
+            self.emit("fn main() {\n    xe_start(xe_main_and_tasks);\n}\n");
+            let rebuilt = std::mem::take(&mut self.rebuilt);
+            self.emit(&rebuilt);
+        } else {
+            self.emit("fn main() {\n    xe_start(xe_main);\n}\n");
+        }
 
         for module in std::mem::take(&mut self.std_modules) {
             self.emit("\n");
@@ -241,6 +312,7 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         params: &[(String, XeType)],
+        types: &FieldTypes,
         defaults: &[TypedExpression],
         variadic: bool,
         locals: &[(String, XeType)],
@@ -268,7 +340,7 @@ impl CodeGenerator {
         // that might not have been assigned.
         let mut scope: HashMap<String, Local> = HashMap::new();
         for (param, ty) in params {
-            if self.cells.contains(param) {
+            if self.is_cell(param) {
                 let code = self.binding(param, ty, &local_name(param));
                 self.line(&code);
             }
@@ -285,6 +357,11 @@ impl CodeGenerator {
         let saved_try_depth = std::mem::replace(&mut self.try_depth, 0);
         let saved_loops = std::mem::take(&mut self.loop_try_depths);
 
+        if self.debug {
+            let names = params.iter().chain(locals).map(|(name, _)| name.clone()).collect::<Vec<_>>();
+            let code = self.debug_frame(&display_name(name), &names);
+            self.line(&code);
+        }
         for s in body {
             self.generate_statement(s);
         }
@@ -307,7 +384,13 @@ impl CodeGenerator {
         let args = params
             .iter()
             .enumerate()
-            .map(|(i, (_, ty))| convert(&format!("__xe_args[{i}].clone()"), &XeType::Unknown, ty))
+            .map(|(i, (param, ty))| match types.get(i) {
+                Some(Some(wanted)) if ty.is_scalar() => {
+                    let what = format!("parameter '{param}' of '{}'", display_name(name));
+                    checked_value(&format!("__xe_args[{i}]"), &XeType::Unknown, wanted, &what)
+                }
+                _ => convert(&format!("__xe_args[{i}].clone()"), &XeType::Unknown, ty),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let call = convert(&format!("{name}({args})"), return_type, &XeType::Unknown);
@@ -328,6 +411,7 @@ impl CodeGenerator {
                 call,
                 if variadic { ")" } else { "" },
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -351,16 +435,18 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         variants: &[(String, Option<Vec<String>>)],
+        types: &[FieldTypes],
         methods: &[(String, String)],
     ) {
         let methods_function = self.methods_function(name, methods);
-        for (variant, fields) in variants {
+        for ((variant, fields), types) in variants.iter().zip(types) {
             let symbol = variant_symbol(name, variant);
             let display = format!("{}.{}", display_name(name), variant);
             match fields {
                 None => self.line(&cached_function_value(
                     &symbol,
-                    &format!("xe_make_enum({display:?}, {symbol:?}, &[], vec![], {methods_function})"),
+                    &make_object(&display, &symbol, "", &methods_function, true, "None", ""),
+                    self.uses_tasks,
                 )),
                 Some(fields) => {
                     let params = (0..fields.len())
@@ -376,9 +462,16 @@ impl CodeGenerator {
                         .map(|i| format!("a{i}"))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    self.line(&format!(
-                        "fn {symbol}({params}) -> XeValue {{ xe_make_enum({display:?}, {symbol:?}, &[{field_literals}], vec![{values}], {methods_function}) }}"
-                    ));
+                    let object = make_object(
+                        &display,
+                        &symbol,
+                        &field_literals,
+                        &methods_function,
+                        true,
+                        &field_checks(&display, fields, types),
+                        &values,
+                    );
+                    self.line(&format!("fn {symbol}({params}) -> XeValue {object}"));
                     let args = (0..fields.len())
                         .map(|i| format!("__xe_args[{i}].clone()"))
                         .collect::<Vec<_>>()
@@ -389,6 +482,7 @@ impl CodeGenerator {
                             "xe_user_function({display:?}, vec![{field_literals}], {}, vec![], Box::new(|__xe_args: Vec<XeValue>| -> XeValue {{ {symbol}({args}) }}))",
                             fields.len()
                         ),
+                        self.uses_tasks,
                     ));
                 }
             }
@@ -400,6 +494,7 @@ impl CodeGenerator {
         &mut self,
         name: &str,
         fields: &[String],
+        types: &FieldTypes,
         defaults: &[TypedExpression],
         methods: &[(String, String)],
     ) {
@@ -418,16 +513,16 @@ impl CodeGenerator {
             .map(|i| format!("a{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        self.line(&format!("fn {name}({params}) -> XeValue {{"));
-        self.line(&format!(
-            "    xe_make_struct({:?}, {:?}, &[{}], vec![{}], {})",
-            display_name(name),
+        let object = make_object(
+            &display_name(name),
             name,
-            field_literals,
-            field_values,
-            methods_function
-        ));
-        self.line("}");
+            &field_literals,
+            &methods_function,
+            false,
+            &field_checks(&display_name(name), fields, types),
+            &field_values,
+        );
+        self.line(&format!("fn {name}({params}) -> XeValue {object}"));
         let args = (0..fields.len())
             .map(|i| format!("__xe_args[{i}].clone()"))
             .collect::<Vec<_>>()
@@ -443,6 +538,7 @@ impl CodeGenerator {
                 name,
                 args,
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -531,6 +627,7 @@ impl CodeGenerator {
                 max,
                 body
             ),
+            self.uses_tasks,
         ));
         self.emit("\n");
     }
@@ -567,9 +664,35 @@ impl CodeGenerator {
         if matches!(stmt.kind, TypedStatementKind::Nop) {
             return;
         }
+        if let TypedStatementKind::Checks(checks) = &stmt.kind {
+            for check in checks {
+                let code = self.with_operands(&[(&check.value, XeType::Unknown, Pass::Ref)], |_, r| {
+                    type_check(&r[0], &check.wanted, &check.what)
+                });
+                self.line(&code);
+                if check.wanted.stores_integers()
+                    && let TypedExpressionKind::Identifier(name) = &check.value.kind
+                    && let Some(local) = self.local(name)
+                {
+                    let (cell, name) = (local.cell, local_name(name));
+                    self.line(&match cell {
+                        true => format!("{{ let __xe_whole = xe_as_integer(xe_cget(&{name}, \"\")); xe_cset(&{name}, __xe_whole); }}"),
+                        false => format!("{name} = xe_as_integer({name});"),
+                    });
+                }
+            }
+            return;
+        }
         self.current_location = self.location_id(&stmt.span);
         if !matches!(stmt.kind, TypedStatementKind::While { .. }) && self.current_location != 0 {
             self.line(&format!("xe_loc({});", self.current_location));
+        }
+        let main_check = matches!(&stmt.kind, TypedStatementKind::If { condition, .. } if reads_main_flag(condition));
+        let quiet = self.quiet;
+        self.quiet |= main_check;
+        let stop = self.debug_stop(stmt);
+        if !stop.is_empty() && !matches!(stmt.kind, TypedStatementKind::While { .. }) {
+            self.line(&stop);
         }
 
         match &stmt.kind {
@@ -594,7 +717,7 @@ impl CodeGenerator {
             TypedStatementKind::While { condition, body } => {
                 let location = self.current_location;
                 let cond = self.expr_as(condition, &XeType::Boolean);
-                self.line(&format!("while {{ xe_loc({location}); {cond} }} {{"));
+                self.line(&format!("while {{ xe_loc({location}); {stop}{cond} }} {{"));
                 self.generate_loop_body(body, &[], "");
                 self.line("}");
             }
@@ -671,36 +794,53 @@ impl CodeGenerator {
                             .map(|_| local_name(name)),
                         _ => None,
                     };
-                    let value = self.expr_as(value, &XeType::Unknown);
                     let (bind_object, object) = match place {
                         Some(place) => (String::new(), place),
                         None => (format!("let __xe_o = {}; ", self.expr_as(object, &XeType::Unknown)), "__xe_o".to_string()),
                     };
                     let index = self.expr_as(index, &XeType::Number);
-                    let update = match op {
-                        Some(op) => format!(
-                            "let __xe_v = xe_binary({:?}, xe_index_num(&{object}, __xe_k), __xe_v); ",
-                            op.symbol()
+                    let any = match op {
+                        Some(op) => updated(
+                            *op,
+                            &format!("xe_index_num(&{object}, __xe_k)"),
+                            &format!("xe_set_index_number(&{object}, __xe_k, __xe_n);"),
+                            &format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                         ),
-                        None => String::new(),
+                        None => format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                     };
-                    self.line(&format!(
-                        "{{ let __xe_v = {value}; {bind_object}let __xe_k: XeNum = {index}; {update}xe_set_index_num(&{object}, __xe_k, __xe_v); }}"
-                    ));
+                    let place = format!("{bind_object}let __xe_k: XeNum = {index}; ");
+                    let code = match op {
+                        Some(_) => {
+                            let value = self.expr_as(value, &XeType::Unknown);
+                            format!("let __xe_v = {value}; {place}{any}")
+                        }
+                        None => self.store(
+                            value,
+                            &format!("{place}xe_set_index_number(&{object}, __xe_k, __xe_n);"),
+                            &format!("{place}{any}"),
+                        ),
+                    };
+                    self.line(&format!("{{ {code} }}"));
                     return;
                 }
                 let value = self.expr_as(value, &XeType::Unknown);
                 let object = self.expr_as(object, &XeType::Unknown);
+                let short = short_list(index);
                 let index = self.expr_as(index, &XeType::Unknown);
+                let (index, suffix) = match short_items(short, &index) {
+                    Some(items) => (format!("&[{items}]"), "_list"),
+                    None => (index, ""),
+                };
                 let update = match op {
                     Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, xe_index(&__xe_o, &__xe_k), __xe_v); ",
-                        op.symbol()
+                        "let __xe_v = xe_binary({:?}, xe_index{suffix}(&__xe_o, {}__xe_k), __xe_v); ",
+                        op.symbol(),
+                        if suffix.is_empty() { "&" } else { "" }
                     ),
                     None => String::new(),
                 };
                 self.line(&format!(
-                    "{{ let __xe_v = {value}; let __xe_o = {object}; let __xe_k = {index}; {update}xe_set_index(&__xe_o, __xe_k, __xe_v); }}"
+                    "{{ let __xe_v = {value}; let __xe_o = {object}; let __xe_k = {index}; {update}xe_set_index{suffix}(&__xe_o, __xe_k, __xe_v); }}"
                 ));
             }
             TypedStatementKind::FieldAssignment {
@@ -709,24 +849,33 @@ impl CodeGenerator {
                 value,
                 op,
             } => {
-                let value = self.expr_as(value, &XeType::Unknown);
                 let position = self.field_position(object, field);
-                let update = match op {
-                    Some(op) => format!(
-                        "let __xe_v = xe_binary({:?}, {}, __xe_v); ",
-                        op.symbol(),
-                        field_read("__xe_o", field, position)
-                    ),
-                    None => String::new(),
-                };
                 let write = match position {
-                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v)"),
-                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v)"),
+                    Some(position) => format!("xe_set_field_at(__xe_o, {field:?}, {position}, __xe_v);"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, __xe_v);"),
                 };
-                let store = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
-                    format!("{{ let __xe_o = &{}; {update}{write} }}", r[0])
-                });
-                self.line(&format!("{{ let __xe_v = {value}; {store}; }}"));
+                let number = match position {
+                    Some(position) => format!("xe_set_field_number_at(__xe_o, {field:?}, {position}, __xe_n);"),
+                    None => format!("xe_set_field(__xe_o, {field:?}, XeValue::Number(__xe_n));"),
+                };
+                let write = match op {
+                    Some(op) => updated(*op, &field_read("__xe_o", field, position), &number, &write),
+                    None => write,
+                };
+                let mut place = |body: &str| {
+                    self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                        format!("{{ let __xe_o = &{}; {body} }}", r[0])
+                    })
+                };
+                let (number, write) = (place(&number), place(&write));
+                let code = match op {
+                    Some(_) => {
+                        let value = self.expr_as(value, &XeType::Unknown);
+                        format!("let __xe_v = {value}; {write}")
+                    }
+                    None => self.store(value, &number, &write),
+                };
+                self.line(&format!("{{ {code} }}"));
             }
             TypedStatementKind::Try {
                 body,
@@ -741,10 +890,12 @@ impl CodeGenerator {
             },
             TypedStatementKind::Match { subject, cases } => self.generate_match(subject, cases),
             TypedStatementKind::Nop
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::FunctionDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::EnumDef { .. } => {}
         }
+        self.quiet = quiet;
     }
 
     fn generate_match(&mut self, subject: &TypedExpression, cases: &[TypedMatchCase]) {
@@ -939,12 +1090,19 @@ impl CodeGenerator {
             .enumerate()
             .map(|(i, (expr, target, pass))| {
                 let later_pure = operands[i + 1..].iter().all(|(e, _, _)| !has_user_calls(e));
+                let peeks = matches!(pass, Pass::Peek)
+                    && target.is_dynamic()
+                    && is_place(expr)
+                    && operands[i..].iter().all(|(e, _, _)| only_reads(e));
+                if peeks {
+                    return Some(Borrow::Inside);
+                }
                 self.borrowable(expr, target, *pass, later_pure)
             })
             .collect();
         let last_global = borrows
             .iter()
-            .rposition(|borrow| matches!(borrow, Some(Borrow::Global { .. })));
+            .rposition(|borrow| matches!(borrow, Some(Borrow::Global { .. } | Borrow::Inside)));
 
         let mut prefix = String::new();
         let mut suffix = String::new();
@@ -952,6 +1110,12 @@ impl CodeGenerator {
         for (i, ((expr, target, _), borrow)) in operands.iter().zip(borrows).enumerate() {
             match borrow {
                 Some(Borrow::Place(place)) => refs.push(place),
+                Some(Borrow::Inside) => {
+                    let (open, close, place) = self.peek(expr);
+                    prefix.push_str(&open);
+                    suffix.insert_str(0, &close);
+                    refs.push(place);
+                }
                 Some(Borrow::Global { key, name }) => {
                     self.temp_counter += 1;
                     let reference = format!("__xe_ref{}", self.temp_counter);
@@ -978,6 +1142,151 @@ impl CodeGenerator {
         } else {
             format!("{{ {prefix}{body}{suffix} }}")
         }
+    }
+
+    fn numbers_first(&mut self, expr: &TypedExpression) -> Option<String> {
+        let (numbers, general) = self.number_and_general(expr)?;
+        let found = if expr.ty == XeType::Unknown { "XeValue::Number(__xe_n)" } else { "__xe_n" };
+        Some(format!("(match {numbers} {{ Some(__xe_n) => {found}, None => {general} }})"))
+    }
+
+    fn compare_numbers_first(&mut self, expr: &TypedExpression) -> Option<String> {
+        let TypedExpressionKind::BinaryOp { left, op, right } = &expr.kind else {
+            return None;
+        };
+        let compared = matches!(
+            op,
+            BinaryOperator::Less | BinaryOperator::Greater | BinaryOperator::LessEqual | BinaryOperator::GreaterEqual
+        );
+        let dynamic = left.ty == XeType::Unknown && right.ty == XeType::Unknown;
+        if self.in_fallback || !compared || !dynamic || !only_reads(expr) || !(is_place(left) || is_place(right)) {
+            return None;
+        }
+        self.in_fallback = true;
+        let left = self.as_numbers(left);
+        let right = self.as_numbers(right);
+        let general = self.expr(expr);
+        self.in_fallback = false;
+        Some(format!(
+            "(match (|| -> Option<bool> {{ Some({} {} {}) }})() {{ Some(__xe_b) => __xe_b, None => {general} }})",
+            left?,
+            op.symbol(),
+            right?
+        ))
+    }
+
+    fn store(&mut self, value: &TypedExpression, number: &str, any: &str) -> String {
+        let inner = match &value.kind {
+            TypedExpressionKind::Wrap(inner) => inner,
+            _ => value,
+        };
+        if inner.ty.is_number() {
+            let code = self.expr_as(inner, &XeType::Number);
+            return format!("let __xe_n: XeNum = {code}; {number}");
+        }
+        if let Some((numbers, general)) = self.number_and_general(value) {
+            return format!(
+                "match {numbers} {{ Some(__xe_n) => {{ {number} }} None => {{ let __xe_v = {general}; {any} }} }}"
+            );
+        }
+        let code = self.expr_as(value, &XeType::Unknown);
+        format!("let __xe_v = {code}; {any}")
+    }
+
+    fn number_and_general(&mut self, expr: &TypedExpression) -> Option<(String, String)> {
+        let wanted = match &expr.kind {
+            TypedExpressionKind::BinaryOp { left, right, .. } => match expr.ty {
+                XeType::Unknown => true,
+                XeType::Number => has_dynamic_math(left) || has_dynamic_math(right),
+                _ => false,
+            },
+            TypedExpressionKind::Unwrap(inner, XeType::Number) => {
+                inner.ty == XeType::Unknown && matches!(inner.kind, TypedExpressionKind::BinaryOp { .. })
+            }
+            _ => false,
+        };
+        if self.in_fallback || !wanted || !only_reads(expr) {
+            return None;
+        }
+        self.in_fallback = true;
+        let numbers = self.as_numbers(expr);
+        let general = numbers.is_some().then(|| self.expr(expr));
+        self.in_fallback = false;
+        Some((format!("(|| -> Option<XeNum> {{ Some({}) }})()", numbers?), general?))
+    }
+
+    fn as_numbers(&mut self, expr: &TypedExpression) -> Option<String> {
+        match &expr.kind {
+            TypedExpressionKind::Wrap(inner) if inner.ty.is_number() => self.as_numbers(inner),
+            TypedExpressionKind::Unwrap(inner, XeType::Number) => self.as_numbers(inner),
+            TypedExpressionKind::BinaryOp { left, op, right }
+                if matches!(expr.ty, XeType::Unknown | XeType::Number)
+                    && matches!(op, BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply | BinaryOperator::Divide) =>
+            {
+                let left = self.as_numbers(left)?;
+                let right = self.as_numbers(right)?;
+                Some(match op {
+                    BinaryOperator::Divide => format!("xe_div({left}, {right})"),
+                    _ => format!("({left} {} {right})", op.symbol()),
+                })
+            }
+            _ if expr.ty.is_number() => Some(self.expr_as(expr, &XeType::Number)),
+            TypedExpressionKind::Index { object, index } if expr.ty == XeType::Unknown && is_place(expr) => {
+                let index = numeric_index(index)?;
+                let code = self.with_operands(
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
+                    |_, r| format!("xe_item_number(&{}, {})", r[0], r[1]),
+                );
+                Some(format!("({code}?)"))
+            }
+            TypedExpressionKind::Identifier(_) | TypedExpressionKind::Index { .. } | TypedExpressionKind::FieldAccess { .. }
+                if expr.ty == XeType::Unknown =>
+            {
+                let code = self.with_operands(&[(expr, XeType::Unknown, Pass::Peek)], |_, r| format!("xe_number(&{})", r[0]));
+                Some(format!("({code}?)"))
+            }
+            _ => None,
+        }
+    }
+
+    fn peek(&mut self, expr: &TypedExpression) -> (String, String, String) {
+        let (object, read) = match &expr.kind {
+            TypedExpressionKind::Index { object, index } => {
+                let index = numeric_index(index).expect("a place has a number index");
+                (object, Some(index))
+            }
+            TypedExpressionKind::FieldAccess { object, .. } => (object, None),
+            _ => unreachable!("only list items and fields are places"),
+        };
+        let (mut open, close, object) = if is_place(object) {
+            self.peek(object)
+        } else {
+            match self.borrowable(object, &XeType::Unknown, Pass::Ref, true) {
+                Some(Borrow::Place(place)) => (String::new(), String::new(), place),
+                Some(Borrow::Global { key, name }) => {
+                    self.temp_counter += 1;
+                    let reference = format!("__xe_ref{}", self.temp_counter);
+                    let open = format!("xe_gref(&{key}, {name:?}, |{reference}| {{ ");
+                    (open, " })".to_string(), format!("(*{reference})"))
+                }
+                _ => {
+                    let code = self.expr_as(object, &XeType::Unknown);
+                    (String::new(), String::new(), format!("({code})"))
+                }
+            }
+        };
+        let step = match (read, &expr.kind) {
+            (Some(index), _) => format!("xe_peek_index(&{object}, {}", self.expr_as(index, &XeType::Number)),
+            (None, TypedExpressionKind::FieldAccess { object: owner, field }) => match self.field_position(owner, field) {
+                Some(position) => format!("xe_peek_field_at(&{object}, {field:?}, {position}"),
+                None => format!("xe_peek_field(&{object}, {field:?}"),
+            },
+            _ => unreachable!("only fields have no index"),
+        };
+        self.temp_counter += 1;
+        let reference = format!("__xe_ref{}", self.temp_counter);
+        open.push_str(&format!("{step}, |{reference}| {{ "));
+        (open, format!(" }}){close}"), format!("(*{reference})"))
     }
 
     fn borrowable(
@@ -1078,6 +1387,11 @@ impl CodeGenerator {
             self.line(bindings.trim_end());
             let scope = self.scope_for(variables);
             self.scopes.push(scope);
+            if self.debug {
+                let names = variables.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+                let code = self.debug_scope(&names);
+                self.line(&code);
+            }
         }
         for s in body {
             self.generate_statement(s);
@@ -1114,6 +1428,9 @@ impl CodeGenerator {
             "let {flow}: XeFlow<{result_type}> = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> XeFlow<{result_type}> {{"
         ));
         self.try_depth += 1;
+        if self.debug {
+            self.line("    let __xe_try = xe_debug_try();");
+        }
         self.generate_block(body);
         self.try_depth -= 1;
         self.line("    XeFlow::Normal");
@@ -1220,6 +1537,9 @@ impl CodeGenerator {
 
     /// Generates a Rust expression whose type is `expr.ty.to_rust_type()`.
     fn expr(&mut self, expr: &TypedExpression) -> String {
+        if let Some(code) = self.numbers_first(expr).or_else(|| self.compare_numbers_first(expr)) {
+            return code;
+        }
         match &expr.kind {
             TypedExpressionKind::Number(NumberLiteral::Int(n)) => format!("{n}i64"),
             TypedExpressionKind::Number(NumberLiteral::Float(n)) => format!("XeNum::Float({n:?}f64)"),
@@ -1352,6 +1672,12 @@ impl CodeGenerator {
                 let args = self.dynamic_args(args);
                 let keywords = self.keyword_args(keywords);
                 let fallback = match fallback {
+                    Some(function)
+                        if !self.uses_tasks
+                            && matches!(&function.kind, TypedExpressionKind::BuiltinRef(builtin) if builtin.module() == Some(StdModule::Task)) =>
+                    {
+                        "None".to_string()
+                    }
                     Some(function) => format!("Some({})", self.expr_as(function, &XeType::Unknown)),
                     None => "None".to_string(),
                 };
@@ -1400,7 +1726,7 @@ impl CodeGenerator {
             {
                 let index = numeric_index(index).expect("checked by the guard");
                 let code = self.with_operands(
-                    &[(object, XeType::Unknown, Pass::Ref), (index, XeType::Number, Pass::Owned)],
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
                     |_, r| format!("xe_index_num(&{}, {})", r[0], r[1]),
                 );
                 convert(&code, &XeType::Unknown, &expr.ty)
@@ -1413,7 +1739,10 @@ impl CodeGenerator {
                 };
                 let code = self.with_operands(
                     &[(object, target, Pass::Ref), (index, XeType::Unknown, Pass::Ref)],
-                    |_, r| format!("{}(&{}, &{})", function, r[0], r[1]),
+                    |_, r| match short_items(short_list(index), &r[1]) {
+                        Some(items) if function == "xe_index" => format!("xe_index_list(&{}, &[{items}])", r[0]),
+                        _ => format!("{}(&{}, &{})", function, r[0], r[1]),
+                    },
                 );
                 convert(&code, &XeType::Unknown, &expr.ty)
             }
@@ -1446,7 +1775,7 @@ impl CodeGenerator {
             }
             TypedExpressionKind::FieldAccess { object, field } => {
                 let position = self.field_position(object, field);
-                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Ref)], |_, r| {
+                let code = self.with_operands(&[(object, XeType::Unknown, Pass::Peek)], |_, r| {
                     field_read(&format!("&{}", r[0]), field, position)
                 });
                 convert(&code, &XeType::Unknown, &expr.ty)
@@ -1466,7 +1795,31 @@ impl CodeGenerator {
                 }
             }
             TypedExpressionKind::Wrap(inner) => self.expr_as(inner, &expr.ty),
+            TypedExpressionKind::Unwrap(inner, XeType::Number)
+                if inner.ty == XeType::Unknown
+                    && matches!(inner.kind, TypedExpressionKind::Index { .. })
+                    && is_place(inner)
+                    && only_reads(inner) =>
+            {
+                let TypedExpressionKind::Index { object, index } = &inner.kind else {
+                    unreachable!("checked by the guard");
+                };
+                let index = numeric_index(index).expect("a place has a number index");
+                self.with_operands(
+                    &[(object, XeType::Unknown, Pass::Peek), (index, XeType::Number, Pass::Owned)],
+                    |_, r| format!("xe_item_as_number(&{}, {})", r[0], r[1]),
+                )
+            }
+            TypedExpressionKind::Unwrap(inner, ty)
+                if ty.is_scalar_copy() && inner.ty == XeType::Unknown && is_place(inner) && only_reads(inner) =>
+            {
+                self.with_operands(&[(inner, XeType::Unknown, Pass::Peek)], |_, r| convert(&r[0], &XeType::Unknown, ty))
+            }
             TypedExpressionKind::Unwrap(inner, ty) => self.expr_as(inner, ty),
+            TypedExpressionKind::Check(check) => {
+                let code = self.expr(&check.value);
+                checked_value(&code, &check.value.ty, &check.wanted, &check.what)
+            }
         }
     }
 
@@ -1568,6 +1921,7 @@ impl CodeGenerator {
         cells: &[String],
         body: &TypedExpression,
     ) -> String {
+        let captured = self.captured_locals(params, captures);
         let (copies, mut binds, mut scope) = self.capture_environment(params, captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         for (i, param) in params.iter().enumerate() {
@@ -1577,18 +1931,24 @@ impl CodeGenerator {
         }
 
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+        if self.debug {
+            let names = captures.iter().filter(|name| !params.contains(name)).chain(params).cloned().collect::<Vec<_>>();
+            binds.push_str(&self.debug_frame("<lambda>", &names));
+            binds.push_str(&format!(" xe_debug_lambda({}); ", self.current_location));
+        }
         let body = self.expr_as(body, &XeType::Unknown);
         self.scopes = saved_scopes;
         self.cells = saved_cells;
 
-        format!(
+        let function = format!(
             "{{ {}xe_function(\"<lambda>\", {n}, Some({n}), Box::new(move |__xe_args: Vec<XeValue>| -> XeValue {{ xe_loc({}); {}{} }})) }}",
             copies,
             self.current_location,
             binds,
             body,
             n = params.len()
-        )
+        );
+        self.rebuildable(function, &captured, Vec::new())
     }
 
     fn binary_op(
@@ -1628,15 +1988,15 @@ impl CodeGenerator {
             ),
             BinaryOperator::Add if !both(&Number) => {
                 let code = self.with_operands(
-                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
-                    |_, r| format!("xe_add({}, {})", r[0], r[1]),
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
+                    |_, r| format!("xe_add(&{}, &{})", r[0], r[1]),
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
             BinaryOperator::Multiply if !both(&Number) => {
                 let code = self.with_operands(
-                    &[(left, Unknown, Pass::Owned), (right, Unknown, Pass::Owned)],
-                    |_, r| format!("xe_mul({}, {})", r[0], r[1]),
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
+                    |_, r| format!("xe_mul(&{}, &{})", r[0], r[1]),
                 );
                 convert(&code, &Unknown, &expr.ty)
             }
@@ -1658,7 +2018,7 @@ impl CodeGenerator {
                 if !both(&Number) =>
             {
                 self.with_operands(
-                    &[(left, Unknown, Pass::Ref), (right, Unknown, Pass::Ref)],
+                    &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
                     |_, r| format!("xe_compare(&{}, &{}, {:?})", r[0], r[1], symbol),
                 )
             }
@@ -1671,16 +2031,20 @@ impl CodeGenerator {
                     )
                 } else {
                     self.with_operands(
-                        &[(left, Unknown, Pass::Ref), (right, Unknown, Pass::Ref)],
+                        &[(left, Unknown, Pass::Peek), (right, Unknown, Pass::Peek)],
                         |_, r| format!("({}xe_eq(&{}, &{}))", negate, r[0], r[1]),
                     )
                 }
             }
             BinaryOperator::In | BinaryOperator::NotIn => {
                 let negate = if op == BinaryOperator::NotIn { "!" } else { "" };
+                let short = short_list(left);
                 self.with_operands(
                     &[(left, left.ty.clone(), Pass::Ref), (right, right.ty.clone(), Pass::Ref)],
-                    |_, r| format!("({}xe_in(&{}, &{}))", negate, r[0], r[1]),
+                    |_, r| match short_items(short, &r[0]) {
+                        Some(items) => format!("({negate}xe_in_list(&[{items}], &{}))", r[1]),
+                        None => format!("({negate}xe_in(&{}, &{}))", r[0], r[1]),
+                    },
                 )
             }
             _ => {
@@ -1750,7 +2114,9 @@ impl CodeGenerator {
             })
             .collect();
         let returns_text = builtin_result_type(builtin, &signature.return_type) == XeType::Text;
+        let short = args.get(1).is_some_and(short_list);
         self.with_operands(&operands, |_, a| {
+            let items = a.get(1).and_then(|code| short_items(short, code));
             let optional = |i: usize| match a.get(i) {
                 Some(code) => format!("Some({code})"),
                 None => "None".to_string(),
@@ -1762,6 +2128,11 @@ impl CodeGenerator {
                     format!("xe_builtin_{}(vec![{}])", name, a.join(", "))
                 }
                 Builtin::Items => format!("xe_builtin_items(&{})", a[0]),
+                Builtin::Add if items.is_some() => format!("xe_add_list(&{}, &[{}])", a[0], items.unwrap_or("")),
+                Builtin::Get if items.is_some() => {
+                    let default = a.get(2).map_or("None".to_string(), |default| format!("Some(&{default})"));
+                    format!("xe_get_list(&{}, &[{}], {default})", a[0], items.unwrap_or(""))
+                }
                 Builtin::Get => match a.get(2) {
                     Some(default) => format!("xe_builtin_get(&{}, &{}, Some(&{default}))", a[0], a[1]),
                     None => format!("xe_builtin_get(&{}, &{}, None)", a[0], a[1]),
@@ -1882,10 +2253,14 @@ impl CodeGenerator {
     }
 
     fn use_module(&mut self, builtin: Builtin) {
-        if let Some(module) = builtin.module()
-            && !self.std_modules.contains(&module) {
-                self.std_modules.push(module);
+        let Some(module) = builtin.module() else {
+            return;
+        };
+        for module in module.needs().iter().chain([&module]) {
+            if !self.std_modules.contains(module) {
+                self.std_modules.push(*module);
             }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1901,10 +2276,12 @@ impl CodeGenerator {
         cells: &[String],
         body: &[TypedStatement],
     ) -> String {
-        let default_values = defaults
+        let thunks: Vec<String> = defaults.iter().map(|default| self.expr_as(default, &XeType::Unknown)).collect();
+        let default_values = thunks
             .iter()
-            .map(|default| {
-                let thunk = self.expr_as(default, &XeType::Unknown);
+            .enumerate()
+            .map(|(index, thunk)| {
+                let thunk = if self.uses_tasks { format!("__xe_t{index}.clone()") } else { thunk.clone() };
                 format!(
                     "{{ let __xe_d = {thunk}; Rc::new(move || xe_call(&__xe_d, Vec::new())) as Rc<dyn Fn() -> XeValue> }}"
                 )
@@ -1916,6 +2293,7 @@ impl CodeGenerator {
             .filter(|captured| Some(captured.as_str()) != self_name)
             .cloned()
             .collect::<Vec<_>>();
+        let captured = self.captured_locals(params, &outer_captures);
         let (copies, mut header, mut scope) = self.capture_environment(params, &outer_captures);
         let saved_cells = std::mem::replace(&mut self.cells, cells.iter().cloned().collect());
         if let Some(own) = self_name
@@ -1941,6 +2319,13 @@ impl CodeGenerator {
         let saved_loops = std::mem::take(&mut self.loop_try_depths);
         let saved_output = std::mem::take(&mut self.output);
         let saved_indent = std::mem::replace(&mut self.indent_level, 1);
+        if self.debug {
+            let mut names = outer_captures.clone();
+            names.extend(params.iter().cloned());
+            names.extend(locals.iter().map(|(name, _)| name.clone()));
+            let code = self.debug_frame(name, &names);
+            self.line(&code);
+        }
         for statement in body {
             self.generate_statement(statement);
         }
@@ -1964,11 +2349,96 @@ impl CodeGenerator {
         );
         let function = if variadic { format!("xe_variadic({function})") } else { function };
         let defaults = format!("let __xe_defaults: Vec<Rc<dyn Fn() -> XeValue>> = vec![{default_values}]; ");
-        if self_name.is_some() {
+        let function = if self_name.is_some() {
             format!("{{ {copies}{defaults}xe_recursive_function(move |__xe_self: XeSelf| {function}) }}")
         } else {
             format!("{{ {copies}{defaults}{function} }}")
+        };
+        self.rebuildable(function, &captured, thunks)
+    }
+
+    fn captured_locals(&self, params: &[String], captures: &[String]) -> Vec<(String, Local)> {
+        captures
+            .iter()
+            .filter(|name| !params.contains(name))
+            .map(|name| {
+                let local = self.local(name).unwrap_or(Local {
+                    ty: XeType::Unknown,
+                    cell: false,
+                });
+                (name.clone(), local)
+            })
+            .collect()
+    }
+
+    fn rebuildable(&mut self, function: String, captured: &[(String, Local)], thunks: Vec<String>) -> String {
+        if !self.uses_tasks {
+            return function;
         }
+        let id = self.rebuilt_count;
+        self.rebuilt_count += 1;
+        let mut params = Vec::new();
+        let mut arguments = Vec::new();
+        let mut saved = Vec::new();
+        let mut restored = Vec::new();
+        for (index, thunk) in thunks.iter().enumerate() {
+            params.push(format!("__xe_t{index}: XeValue"));
+            arguments.push(thunk.clone());
+            saved.push(format!("XeSaved::Value(__xe_t{index}.clone())"));
+            restored.push("saved.value()".to_string());
+        }
+        for (name, Local { ty, cell }) in captured {
+            let local = local_name(name);
+            let rust_type = ty.to_rust_type();
+            arguments.push(format!("{local}.clone()"));
+            let back = convert("value", &XeType::Unknown, ty);
+            if *cell {
+                params.push(format!("{local}: XeCell<{rust_type}>"));
+                let value = convert("value", ty, &XeType::Unknown);
+                saved.push(format!(
+                    "XeSaved::Variable(Rc::as_ptr(&{local}) as usize, {local}.borrow().clone().map(|value| {value}))"
+                ));
+                restored.push(format!("saved.variable(|value| {back})"));
+            } else {
+                params.push(format!("{local}: {rust_type}"));
+                let value = convert(&format!("{local}.clone()"), ty, &XeType::Unknown);
+                saved.push(format!("XeSaved::Value({value})"));
+                restored.push(format!("{{ let value = saved.value(); {back} }}"));
+            }
+        }
+        self.rebuilt.push_str(&format!(
+            "\nfn xe_make_{id}({}) -> XeValue {{\n    let function = {function};\n    xe_with_origin(function, XeOrigin::Closure(xe_rebuild_{id}, Box::new(move || vec![{}])))\n}}\n\nfn xe_rebuild_{id}(saved: &mut XeRebuilder) -> XeValue {{\n    xe_make_{id}({})\n}}\n",
+            params.join(", "),
+            saved.join(", "),
+            restored.join(", ")
+        ));
+        format!("xe_make_{id}({})", arguments.join(", "))
+    }
+
+    fn generate_task_globals(&mut self, globals: &[(String, XeType)]) {
+        let mut save = String::new();
+        let mut load = String::new();
+        for (name, ty) in globals {
+            let key = global_key(name);
+            let read = if ty.is_scalar_copy() {
+                format!("{key}.get()")
+            } else {
+                format!("{key}.with(|cell| cell.borrow().clone())")
+            };
+            save.push_str(&format!(
+                "        {read}.map(|value| {}),\n",
+                convert("value", ty, &XeType::Unknown)
+            ));
+            let write = if ty.is_scalar_copy() { "xe_gcset" } else { "xe_gset" };
+            load.push_str(&format!(
+                "    if let Some(value) = values.next().flatten() {{ {write}(&{key}, {}); }}\n",
+                convert("value", &XeType::Unknown, ty)
+            ));
+        }
+        self.emit(&format!("fn xe_task_globals() -> Vec<Option<XeValue>> {{\n    vec![\n{save}    ]\n}}\n\n"));
+        self.emit(&format!(
+            "fn xe_set_task_globals(values: Vec<Option<XeValue>>) {{\n    let mut values = values.into_iter();\n{load}    drop(values);\n}}\n\n"
+        ));
     }
 
     fn local(&self, name: &str) -> Option<Local> {
@@ -1978,7 +2448,7 @@ impl CodeGenerator {
     fn local_for(&self, name: &str, ty: &XeType) -> Local {
         Local {
             ty: ty.clone(),
-            cell: self.cells.contains(name),
+            cell: self.is_cell(name),
         }
     }
 
@@ -1990,7 +2460,7 @@ impl CodeGenerator {
     }
 
     fn binding(&self, name: &str, ty: &XeType, value: &str) -> String {
-        if self.cells.contains(name) {
+        if self.is_cell(name) {
             format!(
                 "let {}: XeCell<{}> = xe_cell_of({});",
                 local_name(name),
@@ -2003,7 +2473,7 @@ impl CodeGenerator {
     }
 
     fn declaration(&self, name: &str, ty: &XeType) -> String {
-        if self.cells.contains(name) {
+        if self.is_cell(name) {
             format!("let {}: XeCell<{}> = xe_cell();", local_name(name), ty.to_rust_type())
         } else {
             format!(
@@ -2013,6 +2483,88 @@ impl CodeGenerator {
                 default_value(ty)
             )
         }
+    }
+
+    fn is_cell(&self, name: &str) -> bool {
+        self.debug || self.cells.contains(name)
+    }
+
+    fn debug_scope(&self, names: &[String]) -> String {
+        let mut copies = String::new();
+        let mut items = Vec::new();
+        for name in names {
+            let Some(local) = self.local(name).filter(|local| local.cell) else {
+                continue;
+            };
+            let shown = display_name(name);
+            if shown.contains("__xe") || !shown.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                continue;
+            }
+            let variable = local_name(name);
+            copies.push_str(&format!("let {variable} = {variable}.clone(); "));
+            let value = convert("value", &local.ty, &XeType::Unknown);
+            items.push(format!("({shown:?}, xe_debug_read(&{variable}, |value| {value}))"));
+        }
+        format!(
+            "let __xe_scope = {{ {copies}xe_debug_scope(Rc::new(move || vec![{}])) }};",
+            items.join(", ")
+        )
+    }
+
+    fn debug_frame(&self, name: &str, names: &[String]) -> String {
+        format!("let __xe_frame = xe_debug_enter({name:?}); {}", self.debug_scope(names))
+    }
+
+    fn debug_stop(&mut self, stmt: &TypedStatement) -> String {
+        if !self.debug || self.quiet || self.current_location == 0 {
+            return String::new();
+        }
+        if let TypedStatementKind::Assignment { name, .. } = &stmt.kind {
+            if name == crate::compiler::MAIN_RAN {
+                return String::new();
+            }
+            if let Some(file) = &stmt.span.source_name
+                && self.local(name).is_none()
+            {
+                self.global_files.entry(name.clone()).or_insert_with(|| file.to_string());
+            }
+        }
+        if !self.unpack_stack.is_empty() {
+            return String::new();
+        }
+        let id = self.current_location;
+        self.stops.resize(self.stops.len().max(id + 1), None);
+        self.stops[id] = stmt.span.source_name.as_ref().map(|file| (PathBuf::from(file.to_string()), stmt.span.line));
+        format!("xe_debug({id}); ")
+    }
+
+    fn generate_debug_support(&mut self, globals: &[(String, XeType)]) {
+        self.std_modules.push(StdModule::Debug);
+        let mut items = String::new();
+        for (name, ty) in globals {
+            let shown = display_name(name);
+            if !shown.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                continue;
+            }
+            let key = global_key(name);
+            let read = if ty.is_scalar_copy() {
+                format!("{key}.get()")
+            } else {
+                format!("{key}.with(|cell| xe_debug_peek(cell).clone())")
+            };
+            let file = self.global_files.get(name).cloned().unwrap_or_default();
+            items.push_str(&format!(
+                "        ({file:?}, {shown:?}, {read}.map(|value| {})),\n",
+                convert("value", ty, &XeType::Unknown)
+            ));
+        }
+        self.emit(&format!(
+            "static XE_DEBUG_BREAKS: [std::sync::atomic::AtomicBool; {count}] = [const {{ std::sync::atomic::AtomicBool::new(false) }}; {count}];\n\n",
+            count = self.locations.len()
+        ));
+        self.emit(&format!(
+            "fn xe_debug_globals() -> Vec<(&'static str, &'static str, Option<XeValue>)> {{\n    vec![\n{items}    ]\n}}\n\n"
+        ));
     }
 
     fn line(&mut self, s: &str) {
@@ -2028,10 +2580,134 @@ impl CodeGenerator {
     }
 }
 
+fn reads_main_flag(condition: &TypedExpression) -> bool {
+    match &condition.kind {
+        TypedExpressionKind::Identifier(name) => name == crate::compiler::MAIN_RAN,
+        TypedExpressionKind::UnaryOp { operand, .. } => reads_main_flag(operand),
+        _ => false,
+    }
+}
+
+fn short_list(expr: &TypedExpression) -> bool {
+    matches!(&expr.kind, TypedExpressionKind::List(items) if (1..=8).contains(&items.len()))
+}
+
+fn short_items(short: bool, code: &str) -> Option<&str> {
+    let code = code.strip_prefix('(').and_then(|code| code.strip_suffix(')')).unwrap_or(code);
+    code.strip_prefix("xe_list(vec![")?.strip_suffix("])").filter(|_| short)
+}
+
 #[derive(Clone)]
 struct Local {
     ty: XeType,
     cell: bool,
+}
+
+fn updated(op: BinaryOperator, read: &str, number: &str, any: &str) -> String {
+    let symbol = op.symbol();
+    let general = format!("let __xe_v = xe_binary({symbol:?}, __xe_old, __xe_v); {any}");
+    let math = match op {
+        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => format!("__xe_a {symbol} __xe_b"),
+        BinaryOperator::Divide => "xe_div(__xe_a, __xe_b)".to_string(),
+        _ => return format!("let __xe_old = {read}; {general}"),
+    };
+    format!(
+        "let __xe_old = {read}; if let (XeValue::Number(__xe_a), XeValue::Number(__xe_b)) = (&__xe_old, &__xe_v) {{ let (__xe_a, __xe_b) = (*__xe_a, *__xe_b); let __xe_n = {math}; {number} }} else {{ {general} }}"
+    )
+}
+
+fn type_test(wanted: &CheckedType) -> String {
+    let tests: Vec<String> = wanted
+        .options
+        .iter()
+        .map(|option| match option {
+            CheckedOption::Struct(name) => format!("xe_match_struct(v, {name:?})"),
+            CheckedOption::Enum(_, variants) => {
+                let variants: Vec<String> = variants
+                    .iter()
+                    .map(|variant| format!("xe_match_struct(v, {variant:?})"))
+                    .collect();
+                format!("({})", variants.join(" || "))
+            }
+            CheckedOption::Plain(plain) => match plain {
+                PlainType::Any => "true".to_string(),
+                PlainType::Int => "xe_is_whole(v)".to_string(),
+                PlainType::Float | PlainType::Number => "matches!(v, XeValue::Number(_))".to_string(),
+                PlainType::Text => "matches!(v, XeValue::Text(_))".to_string(),
+                PlainType::Boolean => "matches!(v, XeValue::Boolean(_))".to_string(),
+                PlainType::List => "matches!(v, XeValue::List(_))".to_string(),
+                PlainType::Map => "matches!(v, XeValue::Map(_))".to_string(),
+                PlainType::Set => "matches!(v, XeValue::Set(_))".to_string(),
+                PlainType::Function => "matches!(v, XeValue::Function(_))".to_string(),
+                PlainType::None => "matches!(v, XeValue::None)".to_string(),
+            },
+        })
+        .collect();
+    tests.join(" || ")
+}
+
+fn type_check(place: &str, wanted: &CheckedType, what: &str) -> String {
+    format!(
+        "{{ let v: &XeValue = &{place}; if !({}) {{ xe_wrong_type({what:?}, {:?}, v) }} }}",
+        type_test(wanted),
+        wanted.text
+    )
+}
+
+fn checked_value(code: &str, from: &XeType, wanted: &CheckedType, what: &str) -> String {
+    let storage = wanted.storage();
+    let text = &wanted.text;
+    match storage {
+        XeType::Int if from.is_number() => format!("xe_typed_whole({code}, {what:?})"),
+        XeType::Int => format!("xe_typed_int(&{code}, {what:?})"),
+        XeType::Number => format!("xe_typed_number(&{code}, {what:?}, {text:?})"),
+        XeType::Text => format!("xe_typed_text(&{code}, {what:?})"),
+        XeType::Boolean => format!("xe_typed_boolean(&{code}, {what:?})"),
+        _ => format!(
+            "{{ let __xe_typed = {}; {} {} }}",
+            convert(code, from, &XeType::Unknown),
+            type_check("__xe_typed", wanted, what),
+            if wanted.stores_integers() { "xe_as_integer(__xe_typed)" } else { "__xe_typed" }
+        ),
+    }
+}
+
+fn field_checks(display: &str, fields: &[String], types: &FieldTypes) -> String {
+    let arms: Vec<String> = fields
+        .iter()
+        .zip(types)
+        .enumerate()
+        .filter_map(|(index, (field, wanted))| {
+            let wanted = wanted.as_ref().filter(|wanted| !wanted.has(PlainType::Any))?;
+            let what = format!("field '{field}' of '{display}'");
+            let check = type_check("*__xe_value", wanted, &what);
+            Some(match wanted.stores_integers() {
+                true => format!("{index} => {{ {check} *__xe_value = xe_as_integer(std::mem::replace(__xe_value, XeValue::None)); }}"),
+                false => format!("{index} => {check}"),
+            })
+        })
+        .collect();
+    if arms.is_empty() {
+        return "None".to_string();
+    }
+    format!(
+        "Some(|__xe_index: usize, __xe_value: &mut XeValue| match __xe_index {{ {}, _ => {{}} }})",
+        arms.join(", ")
+    )
+}
+
+fn make_object(
+    display: &str,
+    id: &str,
+    fields: &str,
+    methods: &str,
+    is_enum: bool,
+    check: &str,
+    values: &str,
+) -> String {
+    format!(
+        "{{ static SHAPE: XeShape = XeShape {{ name: {display:?}, id: {id:?}, fields: &[{fields}], methods: {methods}, is_enum: {is_enum}, check: {check} }}; xe_make_object(&SHAPE, vec![{values}]) }}"
+    )
 }
 
 fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
@@ -2045,12 +2721,14 @@ fn field_read(object: &str, field: &str, position: Option<usize>) -> String {
 enum Pass {
     Owned,
     Ref,
+    Peek,
     RefOrStr,
 }
 
 enum Borrow {
     Place(String),
     Global { key: String, name: String },
+    Inside,
 }
 
 fn numeric_index(index: &TypedExpression) -> Option<&TypedExpression> {
@@ -2058,6 +2736,39 @@ fn numeric_index(index: &TypedExpression) -> Option<&TypedExpression> {
         _ if index.ty.is_number() => Some(index),
         TypedExpressionKind::Wrap(inner) if inner.ty.is_number() => Some(inner),
         _ => None,
+    }
+}
+
+fn is_place(expr: &TypedExpression) -> bool {
+    match &expr.kind {
+        TypedExpressionKind::Index { object, index } => object.ty != XeType::Text && numeric_index(index).is_some(),
+        TypedExpressionKind::FieldAccess { .. } => true,
+        _ => false,
+    }
+}
+
+fn has_dynamic_math(expr: &TypedExpression) -> bool {
+    match &expr.kind {
+        TypedExpressionKind::BinaryOp { left, right, .. } => {
+            expr.ty == XeType::Unknown || has_dynamic_math(left) || has_dynamic_math(right)
+        }
+        TypedExpressionKind::Wrap(inner) | TypedExpressionKind::Unwrap(inner, _) => has_dynamic_math(inner),
+        _ => false,
+    }
+}
+
+fn only_reads(expr: &TypedExpression) -> bool {
+    use TypedExpressionKind as K;
+    match &expr.kind {
+        K::Number(_) | K::String(_) | K::Boolean(_) | K::None | K::Identifier(_) => true,
+        K::BinaryOp { left, right, .. } => only_reads(left) && only_reads(right),
+        K::Index { object, index } => only_reads(object) && only_reads(index),
+        K::UnaryOp { operand: inner, .. }
+        | K::FieldAccess { object: inner, .. }
+        | K::Truthy(inner)
+        | K::Wrap(inner)
+        | K::Unwrap(inner, _) => only_reads(inner),
+        _ => false,
     }
 }
 
@@ -2113,6 +2824,7 @@ fn has_user_calls(expr: &TypedExpression) -> bool {
         | K::Truthy(inner)
         | K::Wrap(inner)
         | K::Unwrap(inner, _) => has_user_calls(inner),
+        K::Check(check) => has_user_calls(&check.value),
     }
 }
 
@@ -2156,7 +2868,9 @@ fn convert(code: &str, from: &XeType, to: &XeType) -> String {
 }
 
 /// A function returning the same function value every time, so `f == f` holds.
-fn cached_function_value(name: &str, value: &str) -> String {
+fn cached_function_value(name: &str, value: &str, uses_tasks: bool) -> String {
+    let named = format!("xe_with_origin({value}, XeOrigin::Named({name}))");
+    let value = if uses_tasks { &named } else { value };
     format!(
         "fn {name}() -> XeValue {{ thread_local! {{ static VALUE: XeValue = {value}; }} VALUE.with(|v| v.clone()) }}"
     )
@@ -2354,6 +3068,7 @@ impl AssignmentFlow {
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::Nop => {}
         }
     }
@@ -2477,6 +3192,7 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
             | TypedStatementKind::Continue
+            | TypedStatementKind::Checks(_)
             | TypedStatementKind::Nop => {}
         }
     }
@@ -2623,5 +3339,6 @@ fn for_each_child(expression: &TypedExpression, visit: &mut dyn FnMut(&TypedExpr
             }
         }
         K::Truthy(inner) | K::Wrap(inner) | K::Unwrap(inner, _) => visit(inner),
+        K::Check(check) => visit(&check.value),
     }
 }

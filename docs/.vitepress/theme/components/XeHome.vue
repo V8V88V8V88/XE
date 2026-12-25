@@ -72,7 +72,7 @@ fib 20 = 6765</span>
           <a href="https://github.com/V8V88V8V88/XE/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and double-click it.
         </p>
         <p v-else class="xe-install-note">
-          Works on Linux, macOS, and FreeBSD. Then run <code>xe setup</code>.
+          Works on Linux (x86-64, ARM64 and RISC-V), macOS, and FreeBSD. Then run <code>xe setup</code>.
         </p>
       </div>
     </section>

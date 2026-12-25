@@ -2,11 +2,13 @@ mod ast;
 mod builtins;
 mod codegen;
 mod compiler;
+mod debug;
 mod error;
 mod formatter;
 mod lexer;
 mod lsp;
 mod nesting;
+mod optional;
 mod parser;
 mod semantic;
 
@@ -33,11 +35,13 @@ fn print_usage() {
         "  xe install [-y] [--to <dir>]   Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
+    eprintln!("  xe debug <file.xe> [args...]   Run the program step by step and look at its variables");
     eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
     eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
     eprintln!("  xe fmt -                       Format standard input and print the result");
     eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
     eprintln!("  xe lsp                         Start the language server for editors (talks over standard input and output)");
+    eprintln!("  xe debug-adapter               Start the debugger for editors (talks over standard input and output)");
     eprintln!("  xe update                      Check for updates and install the latest version");
     eprintln!("  xe help                        Show this help message");
     eprintln!("  xe --version, -v               Show the version of the compiler");
@@ -47,24 +51,30 @@ const MAX_SHOWN_ERRORS: usize = 10;
 const MAX_REPEATED_LINES: usize = 5;
 
 fn print_compile_error(failure: &CompilationFailure) {
+    eprintln!("{}", compile_error_text(failure));
+}
+
+fn compile_error_text(failure: &CompilationFailure) -> String {
     let total = failure.errors.len();
+    let mut lines = Vec::new();
     for (index, reported) in failure.errors.iter().take(MAX_SHOWN_ERRORS).enumerate() {
         if index > 0 {
-            eprintln!();
+            lines.push(String::new());
         }
-        match failure.source_of(&reported.error) {
-            Some(source) if !source.is_empty() => eprintln!("{}", reported.error.render_with_source(source)),
-            _ => eprintln!("{}", reported.error),
-        }
+        lines.push(match failure.source_of(&reported.error) {
+            Some(source) if !source.is_empty() => reported.error.render_with_source(source),
+            _ => reported.error.to_string(),
+        });
         if !reported.also_on.is_empty() {
-            eprintln!("{}", repeated_lines(&reported.also_on));
+            lines.push(repeated_lines(&reported.also_on));
         }
     }
     if total > MAX_SHOWN_ERRORS {
-        eprintln!("\n{total} errors found, showing the first {MAX_SHOWN_ERRORS}");
+        lines.push(format!("\n{total} errors found, showing the first {MAX_SHOWN_ERRORS}"));
     } else if total > 1 {
-        eprintln!("\n{total} errors found");
+        lines.push(format!("\n{total} errors found"));
     }
+    lines.join("\n")
 }
 
 fn repeated_lines(lines: &[usize]) -> String {
@@ -514,7 +524,7 @@ fn check_test_build(rustc: &Path) -> Result<(), String> {
             .map_err(|e| format!("cannot write the test program: {e}"))?;
         let compiled = compile_in_thread(&source, CompileMode::Program)
             .map_err(|_| "the test program did not compile".to_string())?;
-        build_binary(rustc, &compiled.code, &program)?;
+        build_binary(rustc, &compiled.code, &program, "3")?;
         let output = Command::new(&program)
             .output()
             .map_err(|e| format!("cannot run the test program: {e}"))?;
@@ -1058,7 +1068,7 @@ fn compile_or_exit(input_file: &Path) -> String {
 /// Compiles generated Rust code into a native executable at `output`.
 /// rustc runs in a private directory because it writes intermediate files next to its
 /// output, which would collide between concurrent builds.
-fn build_binary(rustc: &Path, rust_code: &str, output: &Path) -> Result<(), String> {
+fn build_binary(rustc: &Path, rust_code: &str, output: &Path, level: &str) -> Result<(), String> {
     let temp_dir = create_private_temp_dir("xe_build")?;
     let source = temp_dir.join("main.rs");
     let executable = temp_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
@@ -1071,7 +1081,7 @@ fn build_binary(rustc: &Path, rust_code: &str, output: &Path) -> Result<(), Stri
             .arg("-o")
             .arg(&executable)
             .arg("-C")
-            .arg("opt-level=3")
+            .arg(format!("opt-level={level}"))
             .arg("--edition")
             .arg("2024")
             .stderr(Stdio::piped())
@@ -1163,7 +1173,7 @@ fn cache_key(rustc: &Path, rust_code: &str) -> String {
 }
 
 /// Builds the program, reusing a cached executable when the same code was built before.
-fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String> {
+fn cached_binary(rustc: &Path, rust_code: &str, level: &str) -> Result<ProgramBinary, String> {
     let executable_name = |stem: &str| {
         if cfg!(windows) {
             format!("{stem}.exe")
@@ -1179,7 +1189,7 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
             return Ok(ProgramBinary::Cached(cached));
         }
         let staging = dir.join(executable_name(&format!("{}.tmp{}", key, std::process::id())));
-        build_binary(rustc, rust_code, &staging)?;
+        build_binary(rustc, rust_code, &staging, level)?;
         if fs::rename(&staging, &cached).is_ok() {
             prune_cache(&dir);
             return Ok(ProgramBinary::Cached(cached));
@@ -1191,8 +1201,20 @@ fn cached_binary(rustc: &Path, rust_code: &str) -> Result<ProgramBinary, String>
     let dir = create_private_temp_dir("xe_run")?;
     let path = dir.join(executable_name("main"));
     let program = ProgramBinary::Temporary { dir, path };
-    build_binary(rustc, rust_code, program.path())?;
+    build_binary(rustc, rust_code, program.path(), level)?;
     Ok(program)
+}
+
+fn name_program(command: &mut Command, binary: &Path, file: &Path) {
+    let Some(name) = file.file_stem() else {
+        return;
+    };
+    let exe = fs::canonicalize(binary).unwrap_or_else(|_| binary.to_path_buf());
+    command.env("XE_PROGRAM_NAME", name).env("XE_PROGRAM_EXE", exe);
+    #[cfg(unix)]
+    if let Some(file) = file.file_name() {
+        std::os::unix::process::CommandExt::arg0(command, file);
+    }
 }
 
 /// Keeps only the most recently built executables in the cache.
@@ -1487,7 +1509,7 @@ fn run_tests(root: PathBuf) -> i32 {
         if whole_file && !file.to_string_lossy().ends_with("_test.xe") {
             continue;
         }
-        let program = match cached_binary(&rustc, &compiled.code) {
+        let program = match cached_binary(&rustc, &compiled.code, "3") {
             Ok(program) => program,
             Err(message) => {
                 println!("test {file_label} ... FAILED");
@@ -1557,6 +1579,8 @@ fn main() {
         "setup" => {
             std::process::exit(run_setup(&args[2..]));
         }
+        "debug" => std::process::exit(debug::run_terminal(&args[2..])),
+        "debug-adapter" => std::process::exit(debug::run_adapter()),
         "lsp" => {
             if let Err(error) = lsp::run() {
                 eprintln!("xe lsp: {error}");
@@ -1575,7 +1599,7 @@ fn main() {
                 print!("{rust_code}");
             } else if args.len() == 5 && args[3] == "-o" {
                 let rustc = ensure_rustc_available();
-                match build_binary(&rustc, &rust_code, Path::new(&args[4])) {
+                match build_binary(&rustc, &rust_code, Path::new(&args[4]), "3") {
                     Ok(()) => eprintln!("Successfully compiled to binary: {}", args[4]),
                     Err(message) => {
                         eprintln!("{message}");
@@ -1603,7 +1627,7 @@ fn main() {
 
             let rust_code = compile_or_exit(Path::new(&args[2]));
             let rustc = ensure_rustc_available();
-            let program = match cached_binary(&rustc, &rust_code) {
+            let program = match cached_binary(&rustc, &rust_code, "3") {
                 Ok(program) => program,
                 Err(message) => {
                     eprintln!("{message}");
@@ -1612,16 +1636,15 @@ fn main() {
             };
 
             let mut command = Command::new(program.path());
-            if let Some(name) = Path::new(&args[2]).file_stem() {
-                let exe = fs::canonicalize(program.path()).unwrap_or_else(|_| program.path().to_path_buf());
-                command.env("XE_PROGRAM_NAME", name).env("XE_PROGRAM_EXE", exe);
-                #[cfg(unix)]
-                if let Some(file) = Path::new(&args[2]).file_name() {
-                    std::os::unix::process::CommandExt::arg0(&mut command, file);
-                }
+            name_program(&mut command, program.path(), Path::new(&args[2]));
+            command.args(&args[3..]);
+            #[cfg(unix)]
+            if matches!(program, ProgramBinary::Cached(_)) {
+                let problem = std::os::unix::process::CommandExt::exec(&mut command);
+                eprintln!("Failed to run program: {problem}");
+                std::process::exit(1);
             }
             let run_result = command
-                .args(&args[3..])
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())
@@ -1656,6 +1679,27 @@ RURvzb3yqc419XiPYzUn7dYGou5+9V9O8MEcPw1vln0vbxYAbbY1VWckuX3PWf0JGSL85GBN+dAyu/RL
 trusted comment: xe v9.9.9
 o6XE4M0t4xKQXfFLHNwqJOkr7r4Q3PsxYY6SChl7S65cAAjIgDaSDf14p7NauadCkOlmw5da3uIBAaAnWXBaCQ==
 ";
+
+    #[test]
+    fn xe_update_finds_the_file_for_every_platform() {
+        let workflow = include_str!("../.github/workflows/release.yml");
+        let values = |key: &str| -> Vec<&str> {
+            workflow.lines().filter_map(|line| line.trim().strip_prefix(key)).map(str::trim).collect()
+        };
+        let (targets, names) = (values("target: "), values("asset_name: "));
+        assert_eq!((targets.len(), names.len()), (7, 7));
+        let assets = names.iter().chain(&["xe.exe", "sha256sums.txt", "sha256sums.txt.minisig"]);
+        let release = self_update::update::Release::builder()
+            .version("1.0.0")
+            .assets(assets.map(|name| self_update::update::ReleaseAsset::new(*name, "https://host/file")))
+            .build()
+            .unwrap();
+        for (target, name) in targets.iter().zip(&names) {
+            assert_eq!(release.asset_for(target, None).unwrap().name(), *name);
+        }
+        let msvc = release.asset_for("x86_64-pc-windows-msvc", None).unwrap();
+        assert_eq!(msvc.name(), "xe-x86_64-windows.zip");
+    }
 
     #[test]
     fn reads_rustc_versions() {

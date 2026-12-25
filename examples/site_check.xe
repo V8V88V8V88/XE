@@ -1,0 +1,20 @@
+opts, urls = flags({"tasks": 10})
+if length(urls) == 0:
+    log_error("give one or more addresses, such as https://example.com")
+    exit(2)
+
+fun check(url):
+    started = clock()
+    try:
+        status = http_get(url)["status"]
+        return {"url": url, "ok": status < 400, "result": f"status {status}", "seconds": clock() - started}
+    catch IOError as problem:
+        return {"url": url, "ok": false, "result": problem, "seconds": clock() - started}
+
+failed = 0
+for site in parallel(check, urls, opts.tasks):
+    if not site["ok"]:
+        failed += 1
+    print("ok  " if site["ok"] else "FAIL", site["url"], site["result"], f"({round(site["seconds"], 2)} s)")
+print(failed, "of", length(urls), "failed")
+exit(1 if failed > 0 else 0)

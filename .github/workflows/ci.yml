@@ -26,10 +26,41 @@ jobs:
         run: cargo test --locked
 
   windows:
-    name: Windows
-    runs-on: windows-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+          - name: Windows on ARM64
+            runner: windows-11-arm
     env:
       AWS_LC_SYS_PREBUILT_NASM: 1
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked --test lsp --test debugger
+
+      - name: Install and run programs without Visual C++
+        shell: pwsh
+        run: .github/scripts/windows-install.ps1
+
+  linux-arm64:
+    name: Linux on ARM64
+    runs-on: ubuntu-22.04-arm
 
     steps:
       - name: Check out repository
@@ -42,8 +73,43 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --locked --test lsp
+        run: cargo test --locked
 
-      - name: Install and run programs without Visual C++
-        shell: pwsh
-        run: .github/scripts/windows-install.ps1
+      - name: Install and run programs
+        run: |
+          tar -C target/debug -czf xe-aarch64-linux.tar.gz xe
+          docker run --rm -v "$PWD:/xe" -w /xe debian:12 sh -c '
+            apt-get update -q && apt-get install -y -q curl ca-certificates gcc libc6-dev &&
+            .github/scripts/linux-install.sh xe-aarch64-linux.tar.gz'
+
+  linux-riscv64:
+    name: Linux on RISC-V
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: riscv64gc-unknown-linux-gnu
+
+      - name: Install cross
+        uses: taiki-e/install-action@cross
+
+      - name: Build
+        run: cross build --release --target riscv64gc-unknown-linux-gnu
+
+      - name: Set up RISC-V emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: riscv64
+
+      - name: Install and run programs
+        run: |
+          tar -C target/riscv64gc-unknown-linux-gnu/release -czf xe-riscv64gc-linux.tar.gz xe
+          docker run --rm --platform linux/riscv64 -v "$PWD:/xe" -w /xe ubuntu:24.04 sh -c '
+            apt-get update -q && apt-get install -y -q curl ca-certificates gcc libc6-dev &&
+            .github/scripts/linux-install.sh xe-riscv64gc-linux.tar.gz \
+              fraction_math.xe number_lists.xe struct_fields.xe tasks.xe list_keys.xe index_out_of_range.xe'

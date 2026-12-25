@@ -22,7 +22,6 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -43,6 +42,25 @@ const XE_I64_MIN_F: f64 = -9_223_372_036_854_775_808.0;
 const XE_I64_END_F: f64 = 9_223_372_036_854_775_808.0;
 
 impl XeNum {
+    #[inline(always)]
+    fn to_words(self) -> (u64, u64) {
+        match self {
+            XeNum::Int(n) => (0, n as u64),
+            XeNum::Float(n) => (1, n.to_bits()),
+            XeNum::Frac(n, d) => ((d as u64) << 2 | 2, n as u64),
+        }
+    }
+
+    #[inline(always)]
+    fn from_words((kind, value): (u64, u64)) -> XeNum {
+        match kind & 3 {
+            0 => XeNum::Int(value as i64),
+            1 => XeNum::Float(f64::from_bits(value)),
+            _ => XeNum::Frac(value as i64, (kind >> 2) as u32),
+        }
+    }
+
+    #[inline(always)]
     fn f(self) -> f64 {
         match self {
             XeNum::Int(i) => i as f64,
@@ -191,6 +209,12 @@ fn xe_frac_op(a: XeNum, b: XeNum, op: &str) -> Option<XeNum> {
     })
 }
 
+#[cold]
+#[inline(never)]
+fn xe_frac_words(a: (u64, u64), b: (u64, u64), op: &str) -> (u64, u64) {
+    xe_frac_arith(XeNum::from_words(a), XeNum::from_words(b), op).to_words()
+}
+
 #[inline(never)]
 fn xe_frac_arith(a: XeNum, b: XeNum, op: &str) -> XeNum {
     xe_frac_op(a, b, op).unwrap_or_else(|| {
@@ -200,7 +224,7 @@ fn xe_frac_arith(a: XeNum, b: XeNum, op: &str) -> XeNum {
             "-" => x - y,
             "*" => x * y,
             "/" => x / y,
-            _ => (x / y).floor(),
+            _ => xe_float_floor_div(x, y),
         })
     })
 }
@@ -373,39 +397,42 @@ fn xe_num_to_int(n: XeNum) -> i64 {
 
 impl std::ops::Add for XeNum {
     type Output = XeNum;
+    #[inline(always)]
     fn add(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_add(a, b)),
             (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
                 XeNum::Float(a.f() + b.f())
             }
-            (a, b) => xe_frac_arith(a, b, "+"),
+            (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "+")),
         }
     }
 }
 
 impl std::ops::Sub for XeNum {
     type Output = XeNum;
+    #[inline(always)]
     fn sub(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_sub(a, b)),
             (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
                 XeNum::Float(a.f() - b.f())
             }
-            (a, b) => xe_frac_arith(a, b, "-"),
+            (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "-")),
         }
     }
 }
 
 impl std::ops::Mul for XeNum {
     type Output = XeNum;
+    #[inline(always)]
     fn mul(self, other: XeNum) -> XeNum {
         match (self, other) {
             (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_mul(a, b)),
             (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
                 XeNum::Float(a.f() * b.f())
             }
-            (a, b) => xe_frac_arith(a, b, "*"),
+            (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "*")),
         }
     }
 }
@@ -744,7 +771,9 @@ enum XeKey {
     Frac(i64, u32),
     Text(String),
     Boolean(bool),
-    List(Vec<XeKey>),
+    Pair(i64, i64),
+    Whole(Box<[i64]>),
+    List(Box<[XeKey]>),
     Enum(XeEnumKey),
 }
 
@@ -820,24 +849,29 @@ impl XeKey {
                     return Err("a list that contains itself cannot be used as a map key or set item".to_string());
                 }
                 open.push(address);
-                let keys = items
-                    .borrow()
-                    .iter()
-                    .map(|item| XeKey::build(item, open))
-                    .collect::<Result<Vec<_>, _>>();
+                let items = items.borrow();
+                let whole = match &*items {
+                    XeItems::Ints(numbers) => XeKey::whole(numbers.len(), numbers.iter().map(|n| Some(*n))),
+                    items => XeKey::whole(items.len(), items.iter().map(|item| xe_as_whole(&item))),
+                };
+                if let Some(key) = whole {
+                    open.pop();
+                    return Ok(key);
+                }
+                let keys = items.iter().map(|item| XeKey::build(&item, open)).collect::<Result<_, _>>();
                 open.pop();
                 Ok(XeKey::List(keys?))
             }
-            XeValue::Struct(object) if object.borrow().is_enum => {
+            XeValue::Struct(object) if object.borrow().shape.is_enum => {
                 let object = object.borrow();
-                if !object.fields.is_empty() {
+                if !object.values.is_empty() {
                     return Err(format!(
                         "{} has fields, so it cannot be used as a map key or set item",
-                        object.name
+                        object.shape.name
                     ));
                 }
                 Ok(XeKey::Enum(XeEnumKey {
-                    id: object.id,
+                    id: object.shape.id,
                     value: value.clone(),
                 }))
             }
@@ -848,8 +882,21 @@ impl XeKey {
         }
     }
 
+    fn whole(count: usize, mut numbers: impl Iterator<Item = Option<i64>>) -> Option<XeKey> {
+        if count == 2 {
+            return Some(XeKey::Pair(numbers.next()??, numbers.next()??));
+        }
+        numbers.collect::<Option<_>>().map(XeKey::Whole)
+    }
+
+    fn of_items(items: &[XeValue]) -> Option<XeKey> {
+        XeKey::whole(items.len(), items.iter().map(xe_as_whole))
+    }
+
     fn to_value(&self) -> XeValue {
         match self {
+            XeKey::Pair(a, b) => xe_list_of(XeItems::Ints([*a, *b].into())),
+            XeKey::Whole(numbers) => xe_list_of(XeItems::Ints(numbers.iter().copied().collect())),
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
             XeKey::Float(key) => XeValue::Number(key.number),
             XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
@@ -858,6 +905,13 @@ impl XeKey {
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
             XeKey::Enum(key) => key.value.clone(),
         }
+    }
+}
+
+fn xe_as_whole(value: &XeValue) -> Option<i64> {
+    match value {
+        XeValue::Number(number) => number.as_whole(),
+        _ => None,
     }
 }
 
@@ -981,6 +1035,14 @@ impl<V> Default for XeMap<V> {
             operations: 0,
             probes: 0,
         }
+    }
+}
+
+impl XeMap<()> {
+    fn add(&mut self, key: XeKey) -> bool {
+        let before = self.live;
+        self.insert(key, ());
+        self.live > before
     }
 }
 
@@ -1119,13 +1181,19 @@ impl<V> XeMap<V> {
     }
 }
 
-#[derive(Clone)]
-struct XeStruct {
+struct XeShape {
     name: &'static str,
     id: &'static str,
-    fields: Vec<(&'static str, XeValue)>,
+    fields: &'static [&'static str],
     methods: fn(&str) -> Option<XeValue>,
     is_enum: bool,
+    check: Option<fn(usize, &mut XeValue)>,
+}
+
+#[derive(Clone)]
+struct XeStruct {
+    shape: &'static XeShape,
+    values: Box<[XeValue]>,
 }
 
 fn xe_no_methods(_: &str) -> Option<XeValue> {
@@ -1133,15 +1201,28 @@ fn xe_no_methods(_: &str) -> Option<XeValue> {
 }
 
 impl XeStruct {
+    fn position(&self, field: &str) -> Option<usize> {
+        self.shape.fields.iter().position(|name| *name == field)
+    }
+
     fn get(&self, field: &str) -> Option<&XeValue> {
-        self.fields.iter().find(|(name, _)| *name == field).map(|(_, v)| v)
+        self.position(field).map(|position| &self.values[position])
     }
 
     fn get_mut(&mut self, field: &str) -> Option<&mut XeValue> {
-        self.fields
-            .iter_mut()
-            .find(|(name, _)| *name == field)
-            .map(|(_, v)| v)
+        self.position(field).map(|position| &mut self.values[position])
+    }
+
+    #[inline(always)]
+    fn at(&self, field: &'static str, position: usize) -> Option<&XeValue> {
+        match self.shape.fields.get(position) {
+            Some(name) if std::ptr::eq(*name, field) || *name == field => self.values.get(position),
+            _ => None,
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (&'static str, &XeValue)> {
+        self.shape.fields.iter().copied().zip(self.values.iter())
     }
 }
 
@@ -1153,6 +1234,7 @@ struct XeFunction {
     defaults: Vec<Rc<dyn Fn() -> XeValue>>,
     variadic: bool,
     call: Box<dyn Fn(Vec<XeValue>) -> XeValue>,
+    origin: std::cell::OnceCell<Box<dyn std::any::Any>>,
 }
 
 /// A dynamic XE value. Lists, maps, structs and functions are shared references:
@@ -1228,16 +1310,24 @@ impl XeValue {
             XeValue::Boolean(_) => "boolean",
             XeValue::List(_) => "list",
             XeValue::Map(_) => "map",
-            XeValue::Struct(object) if object.borrow().is_enum => "enum",
+            XeValue::Struct(object) if object.borrow().shape.is_enum => "enum",
             XeValue::Set(_) => "set",
             XeValue::Struct(_) => "struct",
             XeValue::Function(_) => "function",
         }
     }
 
+    #[inline(always)]
     fn as_num(&self) -> XeNum {
         match self {
             XeValue::Number(n) => *n,
+            _ => self.other_as_num(),
+        }
+    }
+
+    #[inline(never)]
+    fn other_as_num(&self) -> XeNum {
+        match self {
             XeValue::Boolean(b) => XeNum::Int(*b as i64),
             other => xe_raise("TypeError", &format!("expected a number, got {}", other.type_name())),
         }
@@ -1277,10 +1367,216 @@ impl XeValue {
     }
 }
 
-type XeItems = VecDeque<XeValue>;
+#[derive(Clone)]
+enum XeItems {
+    Ints(VecDeque<i64>),
+    Floats(VecDeque<f64>),
+    Any(VecDeque<XeValue>),
+}
+
+enum XeItemRef<'a> {
+    Shared(&'a XeValue),
+    Own(XeValue),
+}
+
+impl std::ops::Deref for XeItemRef<'_> {
+    type Target = XeValue;
+
+    #[inline(always)]
+    fn deref(&self) -> &XeValue {
+        match self {
+            XeItemRef::Shared(value) => value,
+            XeItemRef::Own(value) => value,
+        }
+    }
+}
+
+macro_rules! xe_each_kind {
+    ($items:expr, $list:ident => $body:expr) => {
+        match $items {
+            XeItems::Ints($list) => $body,
+            XeItems::Floats($list) => $body,
+            XeItems::Any($list) => $body,
+        }
+    };
+}
+
+impl XeItems {
+    fn from_vec(items: Vec<XeValue>) -> XeItems {
+        if items.len() >= 8 {
+            match items[0] {
+                XeValue::Number(XeNum::Int(_)) => {
+                    let ints = items.iter().map(|item| match item {
+                        XeValue::Number(XeNum::Int(n)) => Some(*n),
+                        _ => None,
+                    });
+                    if let Some(ints) = ints.collect() {
+                        return XeItems::Ints(ints);
+                    }
+                }
+                XeValue::Number(XeNum::Float(_)) => {
+                    let floats = items.iter().map(|item| match item {
+                        XeValue::Number(XeNum::Float(n)) => Some(*n),
+                        _ => None,
+                    });
+                    if let Some(floats) = floats.collect() {
+                        return XeItems::Floats(floats);
+                    }
+                }
+                _ => {}
+            }
+        }
+        XeItems::Any(items.into())
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        xe_each_kind!(self, items => items.len())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline(always)]
+    fn at(&self, position: usize) -> XeItemRef<'_> {
+        match self {
+            XeItems::Ints(items) => XeItemRef::Own(XeValue::Number(XeNum::Int(items[position]))),
+            XeItems::Floats(items) => XeItemRef::Own(XeValue::Number(XeNum::Float(items[position]))),
+            XeItems::Any(items) => XeItemRef::Shared(&items[position]),
+        }
+    }
+
+    #[inline(always)]
+    fn value(&self, position: usize) -> XeValue {
+        match self {
+            XeItems::Ints(items) => XeValue::Number(XeNum::Int(items[position])),
+            XeItems::Floats(items) => XeValue::Number(XeNum::Float(items[position])),
+            XeItems::Any(items) => items[position].clone(),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = XeItemRef<'_>> {
+        (0..self.len()).map(|position| self.at(position))
+    }
+
+    fn to_vec(&self) -> Vec<XeValue> {
+        (0..self.len()).map(|position| self.value(position)).collect()
+    }
+
+    #[inline(never)]
+    fn any(&mut self) -> &mut VecDeque<XeValue> {
+        if !matches!(self, XeItems::Any(_)) {
+            *self = XeItems::Any(self.to_vec().into());
+        }
+        match self {
+            XeItems::Any(items) => items,
+            _ => unreachable!(),
+        }
+    }
+
+    #[inline(always)]
+    fn set(&mut self, position: usize, value: XeValue) {
+        match (&mut *self, &value) {
+            (XeItems::Any(items), _) => items[position] = value,
+            (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => items[position] = *n,
+            (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => items[position] = *n,
+            _ => self.any()[position] = value,
+        }
+    }
+
+    #[inline(always)]
+    fn set_number(&mut self, position: usize, value: XeNum) {
+        match (&mut *self, value) {
+            (XeItems::Ints(items), XeNum::Int(n)) => items[position] = n,
+            (XeItems::Floats(items), XeNum::Float(n)) => items[position] = n,
+            (XeItems::Any(items), _) => xe_store_number(&mut items[position], value),
+            _ => self.any()[position] = XeValue::Number(value),
+        }
+    }
+
+    #[inline]
+    fn push_back(&mut self, value: XeValue) {
+        match (&mut *self, &value) {
+            (XeItems::Any(items), _) if !items.is_empty() => return items.push_back(value),
+            (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => return items.push_back(*n),
+            (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => return items.push_back(*n),
+            _ => {}
+        }
+        if !self.is_empty() {
+            return self.any().push_back(value);
+        }
+        *self = match value {
+            XeValue::Number(XeNum::Int(n)) => XeItems::Ints(VecDeque::from([n])),
+            XeValue::Number(XeNum::Float(n)) => XeItems::Floats(VecDeque::from([n])),
+            value => XeItems::Any(VecDeque::from([value])),
+        };
+    }
+
+    fn pop_back(&mut self) -> Option<XeValue> {
+        match self {
+            XeItems::Ints(items) => items.pop_back().map(XeValue::from),
+            XeItems::Floats(items) => items.pop_back().map(XeValue::from),
+            XeItems::Any(items) => items.pop_back(),
+        }
+    }
+
+    fn insert(&mut self, position: usize, value: XeValue) {
+        match (&mut *self, &value) {
+            (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => items.insert(position, *n),
+            (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => items.insert(position, *n),
+            _ => self.any().insert(position, value),
+        }
+    }
+
+    fn remove(&mut self, position: usize) -> Option<XeValue> {
+        match self {
+            XeItems::Ints(items) => items.remove(position).map(XeValue::from),
+            XeItems::Floats(items) => items.remove(position).map(XeValue::from),
+            XeItems::Any(items) => items.remove(position),
+        }
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        xe_each_kind!(self, items => items.swap(a, b))
+    }
+
+    fn reverse(&mut self) {
+        xe_each_kind!(self, items => items.make_contiguous().reverse())
+    }
+
+    fn slice(&self, start: usize, end: usize) -> XeItems {
+        match self {
+            XeItems::Ints(items) => XeItems::Ints(items.range(start..end).copied().collect()),
+            XeItems::Floats(items) => XeItems::Floats(items.range(start..end).copied().collect()),
+            XeItems::Any(items) => XeItems::Any(items.range(start..end).cloned().collect()),
+        }
+    }
+
+    fn extend(&mut self, other: &XeItems) {
+        if self.is_empty() {
+            *self = other.clone();
+            return;
+        }
+        match (&mut *self, other) {
+            (XeItems::Ints(items), XeItems::Ints(more)) => items.extend(more),
+            (XeItems::Floats(items), XeItems::Floats(more)) => items.extend(more),
+            (XeItems::Any(items), XeItems::Any(more)) => items.extend(more.iter().cloned()),
+            _ if other.is_empty() => {}
+            _ => self.any().extend(other.to_vec()),
+        }
+    }
+
+    fn find(&self, item: &XeValue) -> Option<usize> {
+        if let (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) = (self, item) {
+            return items.iter().position(|other| other == n);
+        }
+        self.iter().position(|other| xe_eq(&other, item))
+    }
+}
 
 fn xe_list(items: Vec<XeValue>) -> XeValue {
-    xe_list_of(VecDeque::from(items))
+    xe_list_of(XeItems::from_vec(items))
 }
 
 fn xe_list_of(items: XeItems) -> XeValue {
@@ -1295,37 +1591,13 @@ fn xe_make_map(pairs: Vec<(XeValue, XeValue)>) -> XeValue {
     XeValue::Map(Rc::new(RefCell::new(map)))
 }
 
-fn xe_make_struct(
-    name: &'static str,
-    id: &'static str,
-    field_names: &[&'static str],
-    values: Vec<XeValue>,
-    methods: fn(&str) -> Option<XeValue>,
-) -> XeValue {
-    let fields = field_names.iter().copied().zip(values).collect();
+fn xe_make_object(shape: &'static XeShape, mut values: Vec<XeValue>) -> XeValue {
+    if let Some(check) = shape.check {
+        values.iter_mut().enumerate().for_each(|(index, value)| check(index, value));
+    }
     XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name,
-        id,
-        fields,
-        methods,
-        is_enum: false,
-    })))
-}
-
-fn xe_make_enum(
-    name: &'static str,
-    id: &'static str,
-    field_names: &[&'static str],
-    values: Vec<XeValue>,
-    methods: fn(&str) -> Option<XeValue>,
-) -> XeValue {
-    let fields = field_names.iter().copied().zip(values).collect();
-    XeValue::Struct(Rc::new(RefCell::new(XeStruct {
-        name,
-        id,
-        fields,
-        methods,
-        is_enum: true,
+        shape,
+        values: values.into_boxed_slice(),
     })))
 }
 
@@ -1343,6 +1615,7 @@ fn xe_function(
         defaults: Vec::new(),
         variadic: false,
         call,
+        origin: std::cell::OnceCell::new(),
     }))
 }
 
@@ -1361,6 +1634,7 @@ fn xe_user_function(
         defaults,
         variadic: false,
         call,
+        origin: std::cell::OnceCell::new(),
     }))
 }
 
@@ -1516,7 +1790,7 @@ fn xe_call_method(
     field_first: bool,
 ) -> XeValue {
     let method = match &object {
-        XeValue::Struct(value) => (value.borrow().methods)(name),
+        XeValue::Struct(value) => (value.borrow().shape.methods)(name),
         _ => None,
     };
     let field = match &object {
@@ -1611,7 +1885,7 @@ impl fmt::Display for XeValue {
                     if i > 0 {
                         write!(f, ", ")?;
                     }
-                    write!(f, "{}", XeItem(item))?;
+                    write!(f, "{}", XeItem(&item))?;
                 }
                 write!(f, "]")
             }),
@@ -1639,15 +1913,15 @@ impl fmt::Display for XeValue {
                 }
                 write!(f, "}}")
             }
-            XeValue::Struct(object) if object.borrow().is_enum => {
+            XeValue::Struct(object) if object.borrow().shape.is_enum => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
                     let object = object.borrow();
-                    write!(f, "{}", object.name)?;
-                    if object.fields.is_empty() {
+                    write!(f, "{}", object.shape.name)?;
+                    if object.values.is_empty() {
                         return Ok(());
                     }
                     write!(f, "(")?;
-                    for (i, (name, value)) in object.fields.iter().enumerate() {
+                    for (i, (name, value)) in object.entries().enumerate() {
                         if i > 0 {
                             write!(f, ", ")?;
                         }
@@ -1659,8 +1933,8 @@ impl fmt::Display for XeValue {
             XeValue::Struct(object) => {
                 xe_display_once(f, Rc::as_ptr(object) as usize, "...", |f| {
                     let object = object.borrow();
-                    write!(f, "{} {{ ", object.name)?;
-                    for (i, (name, value)) in object.fields.iter().enumerate() {
+                    write!(f, "{} {{ ", object.shape.name)?;
+                    for (i, (name, value)) in object.entries().enumerate() {
                         if i > 0 {
                             write!(f, ", ")?;
                         }
@@ -1734,16 +2008,10 @@ enum XeFlow<R> {
     Return(R),
 }
 
-/// Index into `XE_LOCATIONS` of the statement currently executing.
-static XE_LOCATION: AtomicUsize = AtomicUsize::new(0);
+type XePanic = Box<dyn std::any::Any + Send>;
 
-#[inline(always)]
-fn xe_loc(id: usize) {
-    XE_LOCATION.store(id, Ordering::Relaxed);
-}
-
-fn xe_current_location() -> usize {
-    XE_LOCATION.load(Ordering::Relaxed)
+fn xe_guarded(program: fn()) -> Result<(), (XePanic, usize)> {
+    std::panic::catch_unwind(program).map_err(|payload| (payload, xe_current_location()))
 }
 
 fn xe_start(program: fn()) {
@@ -1752,20 +2020,23 @@ fn xe_start(program: fn()) {
     // A large stack so deeply recursive XE programs work.
     let outcome = std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
-        .spawn(move || std::panic::catch_unwind(program))
-        .map(|handle| handle.join().unwrap_or_else(Err))
-        .unwrap_or_else(|_| std::panic::catch_unwind(program));
+        .spawn(move || xe_guarded(program))
+        .map(|handle| handle.join().unwrap_or_else(|payload| Err((payload, 0))))
+        .unwrap_or_else(|_| xe_guarded(program));
     let _ = io::stdout().flush();
-    if let Err(payload) = outcome {
-        let message = xe_panic_message(payload);
-        match XE_LOCATIONS.get(XE_LOCATION.load(Ordering::Relaxed)) {
-            Some((file, line, text)) if *line > 0 => {
-                eprintln!("Runtime error in {} at line {}: {}", file, line, message);
-                eprintln!("    {}", text.trim());
-            }
-            _ => eprintln!("Runtime error: {}", message),
-        }
+    if let Err((payload, location)) = outcome {
+        xe_report(&xe_panic_message(payload), location);
         std::process::exit(1);
+    }
+}
+
+fn xe_report(message: &str, location: usize) {
+    match XE_LOCATIONS.get(location) {
+        Some((file, line, text)) if *line > 0 => {
+            eprintln!("Runtime error in {} at line {}: {}", file, line, message);
+            eprintln!("    {}", text.trim());
+        }
+        _ => eprintln!("Runtime error: {}", message),
     }
 }
 
@@ -1839,6 +2110,7 @@ fn xe_cset<T>(cell: &XeCell<T>, value: T) {
 // Operators
 // ---------------------------------------------------------------------------
 
+#[inline]
 fn xe_div(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
         xe_raise("ZeroDivisionError", "division by zero");
@@ -1852,10 +2124,21 @@ fn xe_div(left: XeNum, right: XeNum) -> XeNum {
         (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
             XeNum::Float(a.f() / b.f())
         }
-        (a, b) => xe_frac_arith(a, b, "/"),
+        (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "/")),
     }
 }
 
+fn xe_float_floor_div(a: f64, b: f64) -> f64 {
+    let remainder = a % b;
+    let mut quotient = (a - remainder) / b;
+    if remainder != 0.0 && ((remainder < 0.0) != (b < 0.0)) {
+        quotient -= 1.0;
+    }
+    let floor = quotient.floor();
+    if quotient - floor > 0.5 { floor + 1.0 } else { floor }
+}
+
+#[inline]
 fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     if right.is_zero() {
         xe_raise("ZeroDivisionError", "division by zero");
@@ -1863,9 +2146,9 @@ fn xe_floor_div(left: XeNum, right: XeNum) -> XeNum {
     match (left, right) {
         (XeNum::Int(a), XeNum::Int(b)) => XeNum::Int(xe_int_floor_div(a, b)),
         (a @ (XeNum::Int(_) | XeNum::Float(_)), b @ (XeNum::Int(_) | XeNum::Float(_))) => {
-            XeNum::Float((a.f() / b.f()).floor())
+            XeNum::Float(xe_float_floor_div(a.f(), b.f()))
         }
-        (a, b) => xe_frac_arith(a, b, "//"),
+        (a, b) => XeNum::from_words(xe_frac_words(a.to_words(), b.to_words(), "//")),
     }
 }
 
@@ -1934,9 +2217,17 @@ fn xe_operator_error(op: &str, left: &XeValue, right: &XeValue) -> ! {
     ))
 }
 
-fn xe_add(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+#[inline(always)]
+fn xe_add(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a + *b),
+        _ => xe_join(left, right),
+    }
+}
+
+#[inline(never)]
+fn xe_join(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Boolean(_), XeValue::Number(_) | XeValue::Boolean(_)) | (XeValue::Number(_), XeValue::Boolean(_)) => {
             XeValue::Number(left.as_num() + right.as_num())
         }
@@ -1944,10 +2235,10 @@ fn xe_add(left: XeValue, right: XeValue) -> XeValue {
         (_, XeValue::Text(b)) => XeValue::from(format!("{}{}", left, b)),
         (XeValue::List(a), XeValue::List(b)) => {
             let mut items = a.borrow().clone();
-            items.extend(b.borrow().iter().cloned());
+            items.extend(&b.borrow());
             xe_list_of(items)
         }
-        _ => xe_operator_error("+", &left, &right),
+        _ => xe_operator_error("+", left, right),
     }
 }
 
@@ -1957,16 +2248,27 @@ fn xe_repeat_len(len: usize, times: usize) -> usize {
 }
 
 fn xe_repeat_list(items: &Rc<RefCell<XeItems>>, times: XeNum) -> XeValue {
+    fn repeat<T: Clone>(items: &VecDeque<T>, times: usize) -> VecDeque<T> {
+        let mut repeated = VecDeque::new();
+        if repeated.try_reserve_exact(xe_repeat_len(items.len(), times)).is_err() {
+            xe_raise("OverflowError", "out of memory while repeating a list");
+        }
+        for _ in 0..times {
+            repeated.extend(items.iter().cloned());
+        }
+        repeated
+    }
     let times = times.count("repeat count");
-    let items = items.borrow();
-    let mut repeated = Vec::new();
-    if repeated.try_reserve_exact(xe_repeat_len(items.len(), times)).is_err() {
-        xe_raise("OverflowError", "out of memory while repeating a list");
-    }
-    for _ in 0..times {
-        repeated.extend(items.iter().cloned());
-    }
-    xe_list(repeated)
+    xe_list_of(match &*items.borrow() {
+        XeItems::Ints(items) => XeItems::Ints(repeat(items, times)),
+        XeItems::Floats(items) => XeItems::Floats(repeat(items, times)),
+        XeItems::Any(items) if items.len() == 1 => match &items[0] {
+            XeValue::Number(XeNum::Int(n)) => XeItems::Ints(repeat(&VecDeque::from([*n]), times)),
+            XeValue::Number(XeNum::Float(n)) => XeItems::Floats(repeat(&VecDeque::from([*n]), times)),
+            _ => XeItems::Any(repeat(items, times)),
+        },
+        XeItems::Any(items) => XeItems::Any(repeat(items, times)),
+    })
 }
 
 fn xe_repeat_text(text: &str, times: XeNum) -> String {
@@ -1981,36 +2283,36 @@ fn xe_repeat_text(text: &str, times: XeNum) -> String {
     repeated
 }
 
-#[inline]
-fn xe_mul(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+#[inline(always)]
+fn xe_mul(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
         (XeValue::Number(a), XeValue::Number(b)) => XeValue::Number(*a * *b),
-        (XeValue::Boolean(_), _) => xe_mul(XeValue::Number(left.as_num()), right),
-        (_, XeValue::Boolean(_)) => xe_mul(left, XeValue::Number(right.as_num())),
         _ => xe_repeat(left, right),
     }
 }
 
 #[inline(never)]
-fn xe_repeat(left: XeValue, right: XeValue) -> XeValue {
-    match (&left, &right) {
+fn xe_repeat(left: &XeValue, right: &XeValue) -> XeValue {
+    match (left, right) {
+        (XeValue::Boolean(_), _) => xe_mul(&XeValue::Number(left.as_num()), right),
+        (_, XeValue::Boolean(_)) => xe_mul(left, &XeValue::Number(right.as_num())),
         (XeValue::List(items), XeValue::Number(n)) | (XeValue::Number(n), XeValue::List(items)) => {
             xe_repeat_list(items, *n)
         }
         (XeValue::Text(text), XeValue::Number(n)) | (XeValue::Number(n), XeValue::Text(text)) => {
             XeValue::from(xe_repeat_text(text, *n))
         }
-        _ => xe_operator_error("*", &left, &right),
+        _ => xe_operator_error("*", left, right),
     }
 }
 
 /// A binary arithmetic operator on dynamic values, used by `x[i] op= v` and `x.f op= v`.
 fn xe_binary(op: &str, left: XeValue, right: XeValue) -> XeValue {
     if op == "+" {
-        return xe_add(left, right);
+        return xe_add(&left, &right);
     }
     if op == "*" {
-        return xe_mul(left, right);
+        return xe_mul(&left, &right);
     }
     let (a, b) = match (&left, &right) {
         (XeValue::Number(a), XeValue::Number(b)) => (*a, *b),
@@ -2069,7 +2371,10 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
             }
             xe_eq_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, || {
                 let (a, b) = (a.borrow(), b.borrow());
-                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| xe_eq(x, y))
+                if let (XeItems::Ints(a), XeItems::Ints(b)) = (&*a, &*b) {
+                    return a == b;
+                }
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| xe_eq(&x, &y))
             })
         }
         (XeValue::Set(a), XeValue::Set(b)) => {
@@ -2094,10 +2399,9 @@ fn xe_eq(left: &XeValue, right: &XeValue) -> bool {
             }
             xe_eq_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, || {
                 let (a, b) = (a.borrow(), b.borrow());
-                a.id == b.id
-                    && a.fields.len() == b.fields.len()
-                    && a.fields
-                        .iter()
+                a.shape.id == b.shape.id
+                    && a.values.len() == b.values.len()
+                    && a.entries()
                         .all(|(name, value)| b.get(name).is_some_and(|other| xe_eq(value, other)))
             })
         }
@@ -2118,7 +2422,7 @@ fn xe_ordering(left: &XeValue, right: &XeValue, op: &str) -> Option<std::cmp::Or
             xe_compare_once(Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize, equal, || {
                 let (a, b) = (a.borrow(), b.borrow());
                 for (x, y) in a.iter().zip(b.iter()) {
-                    match xe_ordering(x, y, op)? {
+                    match xe_ordering(&x, &y, op)? {
                         std::cmp::Ordering::Equal => {}
                         order => return Some(order),
                     }
@@ -2130,7 +2434,21 @@ fn xe_ordering(left: &XeValue, right: &XeValue, op: &str) -> Option<std::cmp::Or
     }
 }
 
+#[inline(always)]
 fn xe_compare(left: &XeValue, right: &XeValue, op: &str) -> bool {
+    match (left, right) {
+        (XeValue::Number(a), XeValue::Number(b)) => match op {
+            "<" => a < b,
+            ">" => a > b,
+            "<=" => a <= b,
+            _ => a >= b,
+        },
+        _ => xe_compare_any(left, right, op),
+    }
+}
+
+#[inline(never)]
+fn xe_compare_any(left: &XeValue, right: &XeValue, op: &str) -> bool {
     use std::cmp::Ordering::*;
     match xe_ordering(left, right, op) {
         // NaN compares false with everything.
@@ -2154,6 +2472,55 @@ fn xe_truthy(value: &XeValue) -> bool {
         XeValue::Map(map) => map.borrow().len() > 0,
         XeValue::Set(set) => set.borrow().len() > 0,
         XeValue::Struct(_) | XeValue::Function(_) => true,
+    }
+}
+
+fn xe_in_list(items: &[XeValue], container: &XeValue) -> bool {
+    let key = match container {
+        XeValue::Set(_) | XeValue::Map(_) => XeKey::of_items(items),
+        _ => None,
+    };
+    match (key, container) {
+        (Some(key), XeValue::Set(set)) => set.borrow().get(&key).is_some(),
+        (Some(key), XeValue::Map(map)) => map.borrow().get(&key).is_some(),
+        _ => xe_in(&xe_list(items.to_vec()), container),
+    }
+}
+
+fn xe_index_list(object: &XeValue, items: &[XeValue]) -> XeValue {
+    if let XeValue::Map(map) = object
+        && let Some(key) = XeKey::of_items(items)
+        && let Some(value) = map.borrow().get(&key)
+    {
+        return value.clone();
+    }
+    xe_index(object, &xe_list(items.to_vec()))
+}
+
+fn xe_set_index_list(object: &XeValue, items: &[XeValue], value: XeValue) {
+    if let XeValue::Map(map) = object
+        && let Some(key) = XeKey::of_items(items)
+    {
+        map.borrow_mut().insert(key, value);
+        return;
+    }
+    xe_set_index(object, xe_list(items.to_vec()), value)
+}
+
+fn xe_get_list(target: &XeValue, items: &[XeValue], default: Option<&XeValue>) -> XeValue {
+    if let XeValue::Map(map) = target
+        && let Some(key) = XeKey::of_items(items)
+    {
+        let found = map.borrow().get(&key).cloned();
+        return found.unwrap_or_else(|| default.cloned().unwrap_or(XeValue::None));
+    }
+    xe_builtin_get(target, &xe_list(items.to_vec()), default)
+}
+
+fn xe_add_list(set: &XeValue, items: &[XeValue]) -> bool {
+    match (set, XeKey::of_items(items)) {
+        (XeValue::Set(set), Some(key)) => set.borrow_mut().add(key),
+        _ => xe_builtin_add(set, &xe_list(items.to_vec())),
     }
 }
 
@@ -2198,7 +2565,7 @@ fn xe_index(object: &XeValue, index: &XeValue) -> XeValue {
         XeValue::List(items) => {
             let items = items.borrow();
             let position = xe_position(items.len(), xe_index_number(index, "list"), "list");
-            items[position].clone()
+            items.value(position)
         }
         XeValue::Text(text) => xe_text_index(text, index),
         XeValue::Map(map) => {
@@ -2212,7 +2579,7 @@ fn xe_index(object: &XeValue, index: &XeValue) -> XeValue {
             let field = index.to_string();
             let object = object.borrow();
             object.get(&field).cloned().unwrap_or_else(|| {
-                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.shape.name, field))
             })
         }
         other => xe_raise("TypeError", &format!("cannot index into a {} value", other.type_name())),
@@ -2247,21 +2614,102 @@ fn xe_index_num(object: &XeValue, index: XeNum) -> XeValue {
         XeValue::List(items) => {
             let items = items.borrow();
             let position = xe_list_slot(items.len(), index, "list");
-            items[position].clone()
+            items.value(position)
         }
         _ => xe_index(object, &XeValue::Number(index)),
     }
 }
 
-#[inline]
+#[inline(always)]
+fn xe_number(value: &XeValue) -> Option<XeNum> {
+    match value {
+        XeValue::Number(n) => Some(*n),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+fn xe_item_number(object: &XeValue, index: XeNum) -> Option<XeNum> {
+    match object {
+        XeValue::List(items) => {
+            let items = items.borrow();
+            let position = xe_list_slot(items.len(), index, "list");
+            match &*items {
+                XeItems::Ints(items) => Some(XeNum::Int(items[position])),
+                XeItems::Floats(items) => Some(XeNum::Float(items[position])),
+                XeItems::Any(items) => xe_number(&items[position]),
+            }
+        }
+        _ => xe_number(&xe_index(object, &XeValue::Number(index))),
+    }
+}
+
+#[inline(always)]
+fn xe_item_as_number(object: &XeValue, index: XeNum) -> XeNum {
+    match xe_item_number(object, index) {
+        Some(number) => number,
+        None => xe_index_num(object, index).as_num(),
+    }
+}
+
+#[inline(always)]
+fn xe_peek_index<R>(object: &XeValue, index: XeNum, read: impl FnOnce(&XeValue) -> R) -> R {
+    if let XeValue::List(items) = object {
+        let items = items.borrow();
+        let position = xe_list_slot(items.len(), index, "list");
+        let number;
+        let item = match &*items {
+            XeItems::Any(items) => &items[position],
+            XeItems::Ints(items) => {
+                number = std::mem::ManuallyDrop::new(XeValue::Number(XeNum::Int(items[position])));
+                &*number
+            }
+            XeItems::Floats(items) => {
+                number = std::mem::ManuallyDrop::new(XeValue::Number(XeNum::Float(items[position])));
+                &*number
+            }
+        };
+        return read(item);
+    }
+    read(&xe_index(object, &XeValue::Number(index)))
+}
+
+#[inline(always)]
+fn xe_peek_field_at<R>(object: &XeValue, field: &'static str, position: usize, read: impl FnOnce(&XeValue) -> R) -> R {
+    if let XeValue::Struct(shared) = object {
+        let shared = shared.borrow();
+        if let Some(value) = shared.at(field, position) {
+            return read(value);
+        }
+    }
+    read(&xe_get_field(object, field))
+}
+
+fn xe_peek_field<R>(object: &XeValue, field: &str, read: impl FnOnce(&XeValue) -> R) -> R {
+    read(&xe_get_field(object, field))
+}
+
+#[inline(always)]
 fn xe_set_index_num(object: &XeValue, index: XeNum, value: XeValue) {
     match object {
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             let position = xe_list_slot(items.len(), index, "list");
-            items[position] = value;
+            items.set(position, value);
         }
         _ => xe_set_index(object, XeValue::Number(index), value),
+    }
+}
+
+#[inline(always)]
+fn xe_set_index_number(object: &XeValue, index: XeNum, value: XeNum) {
+    match object {
+        XeValue::List(items) => {
+            let mut items = items.borrow_mut();
+            let position = xe_list_slot(items.len(), index, "list");
+            items.set_number(position, value);
+        }
+        _ => xe_set_index(object, XeValue::Number(index), XeValue::Number(value)),
     }
 }
 
@@ -2270,7 +2718,7 @@ fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
             let position = xe_position(items.len(), xe_index_number(&index, "list"), "list");
-            items[position] = value;
+            items.set(position, value);
         }
         XeValue::Map(map) => map.borrow_mut().insert(XeKey::from_value(&index), value),
         XeValue::Struct(_) => xe_set_field(object, &index.to_string(), value),
@@ -2287,23 +2735,58 @@ fn xe_set_index(object: &XeValue, index: XeValue, value: XeValue) {
 #[inline]
 fn xe_get_field_at(object: &XeValue, field: &'static str, position: usize) -> XeValue {
     if let XeValue::Struct(object) = object
-        && let Some((name, value)) = object.borrow().fields.get(position)
-        && (std::ptr::eq(*name, field) || *name == field)
+        && let Some(value) = object.borrow().at(field, position)
     {
         return value.clone();
     }
     xe_get_field(object, field)
 }
 
-#[inline]
-fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, value: XeValue) {
+#[inline(always)]
+fn xe_store_number(slot: &mut XeValue, value: XeNum) {
+    match slot {
+        XeValue::Number(old) => *old = value,
+        _ => *slot = XeValue::Number(value),
+    }
+}
+
+#[inline(always)]
+fn xe_set_field_number_at(object: &XeValue, field: &'static str, position: usize, value: XeNum) {
     if let XeValue::Struct(object) = object {
         let mut object = object.borrow_mut();
-        if !object.is_enum
-            && let Some((name, slot)) = object.fields.get_mut(position)
-            && (std::ptr::eq(*name, field) || *name == field)
+        if !object.shape.is_enum
+            && object.at(field, position).is_some()
         {
-            *slot = value;
+            let mut value = value;
+            if let Some(check) = object.shape.check {
+                let mut checked = XeValue::Number(value);
+                check(position, &mut checked);
+                value = checked.as_num();
+            }
+            if let Some(slot) = object.values.get_mut(position) {
+                xe_store_number(slot, value);
+            }
+            return;
+        }
+    }
+    xe_set_field(object, field, XeValue::Number(value))
+}
+
+#[inline(always)]
+fn xe_set_field_at(object: &XeValue, field: &'static str, position: usize, mut value: XeValue) {
+    if let XeValue::Struct(target) = object {
+        let mut object = target.borrow_mut();
+        if !object.shape.is_enum
+            && object.at(field, position).is_some()
+        {
+            if let Some(check) = object.shape.check {
+                drop(object);
+                check(position, &mut value);
+                object = target.borrow_mut();
+            }
+            if let Some(slot) = object.values.get_mut(position) {
+                *slot = value;
+            }
             return;
         }
     }
@@ -2315,10 +2798,10 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
         XeValue::Struct(object) => {
             let object = object.borrow();
             object.get(field).cloned().unwrap_or_else(|| {
-                if object.is_enum {
-                    xe_raise("AttributeError", &format!("{} has no field '{}'", object.name, field))
+                if object.shape.is_enum {
+                    xe_raise("AttributeError", &format!("{} has no field '{}'", object.shape.name, field))
                 }
-                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.name, field))
+                xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", object.shape.name, field))
             })
         }
         XeValue::Map(map) => map
@@ -2334,19 +2817,25 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
     }
 }
 
-fn xe_set_field(object: &XeValue, field: &str, value: XeValue) {
+fn xe_set_field(object: &XeValue, field: &str, mut value: XeValue) {
     match object {
-        XeValue::Struct(object) if object.borrow().is_enum => {
+        XeValue::Struct(object) if object.borrow().shape.is_enum => {
             xe_raise("TypeError", &format!(
                 "cannot set field '{}' of {}: enum values cannot be changed",
                 field,
-                object.borrow().name
+                object.borrow().shape.name
             ))
         }
         XeValue::Struct(object) => {
-            let mut object = object.borrow_mut();
-            let name = object.name;
-            match object.get_mut(field) {
+            let shape = object.borrow().shape;
+            let name = shape.name;
+            if let Some(check) = shape.check {
+                let position = object.borrow().position(field);
+                if let Some(position) = position {
+                    check(position, &mut value);
+                }
+            }
+            match object.borrow_mut().get_mut(field) {
                 Some(slot) => *slot = value,
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
             }
@@ -2407,7 +2896,7 @@ fn xe_slice_step(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>, ste
         XeValue::List(items) => {
             let items = items.borrow();
             let positions = xe_slice_positions(items.len(), start, end, step);
-            xe_list_of(positions.into_iter().map(|position| items[position].clone()).collect())
+            xe_list(positions.into_iter().map(|position| items.value(position)).collect())
         }
         XeValue::Text(text) => {
             let positions = xe_slice_positions(text.char_count(), start, end, step);
@@ -2426,16 +2915,78 @@ fn xe_slice(object: &XeValue, start: Option<XeNum>, end: Option<XeNum>) -> XeVal
         XeValue::List(items) => {
             let items = items.borrow();
             let (start, end) = xe_slice_range(items.len(), start, end);
-            xe_list_of(items.range(start..end).cloned().collect())
+            xe_list_of(items.slice(start, end))
         }
         XeValue::Text(text) => XeValue::Text(xe_text_slice(text, start, end)),
         other => xe_raise("TypeError", &format!("cannot slice a {} value", other.type_name())),
     }
 }
 
+fn xe_is_whole(value: &XeValue) -> bool {
+    matches!(value, XeValue::Number(number) if number.as_whole().is_some())
+}
+
+fn xe_as_integer(value: XeValue) -> XeValue {
+    match value {
+        XeValue::Number(number) => XeValue::Number(number.as_whole().map_or(number, XeNum::Int)),
+        value => value,
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn xe_wrong_type(what: &str, wanted: &str, value: &XeValue) -> ! {
+    let got = match value {
+        XeValue::Number(number) if wanted != "text" => number.to_string(),
+        XeValue::Struct(object) => object.borrow().shape.name.to_string(),
+        other => other.type_name().to_string(),
+    };
+    xe_raise("TypeError", &format!("{what} must be {wanted}, got {got}"))
+}
+
+#[inline]
+fn xe_typed_whole(value: XeNum, what: &str) -> i64 {
+    match value.as_whole() {
+        Some(whole) => whole,
+        None => xe_wrong_type(what, "int", &XeValue::Number(value)),
+    }
+}
+
+#[inline]
+fn xe_typed_int(value: &XeValue, what: &str) -> i64 {
+    match value {
+        XeValue::Number(number) => xe_typed_whole(*number, what),
+        other => xe_wrong_type(what, "int", other),
+    }
+}
+
+#[inline]
+fn xe_typed_number(value: &XeValue, what: &str, wanted: &str) -> XeNum {
+    match value {
+        XeValue::Number(number) => *number,
+        other => xe_wrong_type(what, wanted, other),
+    }
+}
+
+#[inline]
+fn xe_typed_text(value: &XeValue, what: &str) -> XeStr {
+    match value {
+        XeValue::Text(text) => text.clone(),
+        other => xe_wrong_type(what, "text", other),
+    }
+}
+
+#[inline]
+fn xe_typed_boolean(value: &XeValue, what: &str) -> bool {
+    match value {
+        XeValue::Boolean(boolean) => *boolean,
+        other => xe_wrong_type(what, "boolean", other),
+    }
+}
+
 fn xe_match_struct(value: &XeValue, id: &str) -> bool {
     match value {
-        XeValue::Struct(object) => object.borrow().id == id,
+        XeValue::Struct(object) => object.borrow().shape.id == id,
         _ => false,
     }
 }
@@ -2444,9 +2995,10 @@ fn xe_match_field(value: &XeValue, index: usize) -> XeValue {
     match value {
         XeValue::Struct(object) => object
             .borrow()
-            .fields
+            .values
             .get(index)
-            .map_or(XeValue::None, |(_, value)| value.clone()),
+            .cloned()
+            .unwrap_or(XeValue::None),
         _ => XeValue::None,
     }
 }
@@ -2465,13 +3017,13 @@ fn xe_match_item(value: &XeValue, index: usize, from_end: bool) -> XeValue {
     let items = value.list("match");
     let items = items.borrow();
     let position = if from_end { items.len() - index } else { index };
-    items[position].clone()
+    items.value(position)
 }
 
 fn xe_match_rest(value: &XeValue, start: usize, end_count: usize) -> XeValue {
     let items = value.list("match");
     let items = items.borrow();
-    xe_list(items.range(start..items.len() - end_count).cloned().collect())
+    xe_list_of(items.slice(start, items.len() - end_count))
 }
 
 // ---------------------------------------------------------------------------
@@ -2481,15 +3033,16 @@ fn xe_match_rest(value: &XeValue, start: usize, end_count: usize) -> XeValue {
 /// Values a `for` loop visits: list items, text characters, map keys or struct field names.
 fn xe_iter(value: &XeValue) -> Vec<XeValue> {
     match value {
-        XeValue::List(items) => items.borrow().iter().cloned().collect(),
+        XeValue::List(items) => items.borrow().to_vec(),
         XeValue::Text(s) => s.chars().map(|c| XeValue::from(c.to_string())).collect(),
         XeValue::Map(map) => map.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Set(set) => set.borrow().iter().map(|(k, _)| k.to_value()).collect(),
         XeValue::Struct(object) => object
             .borrow()
+            .shape
             .fields
             .iter()
-            .map(|(name, _)| XeValue::from(*name))
+            .map(|name| XeValue::from(*name))
             .collect(),
         other => xe_raise("TypeError", &format!("cannot loop over a {} value", other.type_name())),
     }
@@ -2508,9 +3061,10 @@ impl Iterator for XeLoop {
     fn next(&mut self) -> Option<XeValue> {
         match self {
             XeLoop::List { items, next } => {
-                let item = items.borrow().get(*next).cloned();
+                let items = items.borrow();
+                let position = *next;
                 *next += 1;
-                item
+                (position < items.len()).then(|| items.value(position))
             }
             XeLoop::Text { text, offset } => {
                 let c = text.as_str()[*offset..].chars().next()?;
@@ -2615,7 +3169,7 @@ fn xe_builtin_length(value: &XeValue) -> XeNum {
         XeValue::List(items) => XeNum::from(items.borrow().len()),
         XeValue::Map(map) => XeNum::from(map.borrow().len()),
         XeValue::Set(set) => XeNum::from(set.borrow().len()),
-        XeValue::Struct(object) => XeNum::from(object.borrow().fields.len()),
+        XeValue::Struct(object) => XeNum::from(object.borrow().values.len()),
         other => xe_raise("TypeError", &format!(
             "length() expected text, list, map, or struct, got {}",
             other.type_name()
@@ -2689,7 +3243,7 @@ fn xe_builtin_remove(target: &XeValue, key: &XeValue) -> XeValue {
         }
         XeValue::List(items) => {
             let mut items = items.borrow_mut();
-            match items.iter().position(|item| xe_eq(item, key)) {
+            match items.find(key) {
                 Some(position) => items.remove(position).unwrap_or(XeValue::None),
                 None => xe_raise("ValueError", &format!("remove(): {} is not in the list", key)),
             }
@@ -2709,7 +3263,7 @@ fn xe_builtin_values(value: &XeValue) -> XeValue {
     match value {
         XeValue::Map(map) => xe_list(map.borrow().iter().map(|(_, v)| v.clone()).collect()),
         XeValue::Struct(object) => {
-            xe_list(object.borrow().fields.iter().map(|(_, v)| v.clone()).collect())
+            xe_list(object.borrow().values.iter().cloned().collect())
         }
         other => xe_raise("TypeError", &format!("values() expected a map or struct, got {}", other.type_name())),
     }
@@ -2727,7 +3281,7 @@ fn xe_builtin_has_key(target: &XeValue, key: &XeValue) -> bool {
 
 fn xe_builtin_contains(container: &XeValue, item: &XeValue) -> bool {
     match container {
-        XeValue::List(items) => items.borrow().iter().any(|v| xe_eq(v, item)),
+        XeValue::List(items) => items.borrow().find(item).is_some(),
         XeValue::Text(s) => s.contains(&item.to_string()),
         XeValue::Map(_) | XeValue::Struct(_) => xe_builtin_has_key(container, item),
         XeValue::Set(set) => XeKey::try_from_value(item).is_ok_and(|item| set.borrow().get(&item).is_some()),
@@ -2954,21 +3508,21 @@ fn xe_builtin_setdefault(target: &XeValue, key: &XeValue, default: &XeValue) -> 
 
 fn xe_builtin_any(items: &XeValue) -> bool {
     match items {
-        XeValue::List(items) => items.borrow().iter().any(xe_truthy),
+        XeValue::List(items) => items.borrow().iter().any(|item| xe_truthy(&item)),
         other => xe_iter(other).iter().any(xe_truthy),
     }
 }
 
 fn xe_builtin_all(items: &XeValue) -> bool {
     match items {
-        XeValue::List(items) => items.borrow().iter().all(xe_truthy),
+        XeValue::List(items) => items.borrow().iter().all(|item| xe_truthy(&item)),
         other => xe_iter(other).iter().all(xe_truthy),
     }
 }
 
 fn xe_int_args(args: Vec<XeValue>, name: &str) -> Vec<i64> {
     let items = match args.as_slice() {
-        [XeValue::List(items)] => items.borrow().iter().cloned().collect(),
+        [XeValue::List(items)] => items.borrow().to_vec(),
         _ => args,
     };
     items
@@ -3019,7 +3573,10 @@ fn xe_builtin_sum(items: &XeValue) -> XeNum {
         other => xe_raise("TypeError", &format!("sum() expected numbers, got {}", other.type_name())),
     };
     match items {
-        XeValue::List(list) => list.borrow().iter().fold(XeNum::Int(0), add),
+        XeValue::List(list) => match &*list.borrow() {
+            XeItems::Ints(items) => XeNum::Int(items.iter().fold(0, |total, n| xe_int_add(total, *n))),
+            items => items.iter().fold(XeNum::Int(0), |total, item| add(total, &item)),
+        },
         XeValue::Set(_) => xe_iter(items).iter().fold(XeNum::Int(0), add),
         other => xe_raise("TypeError", &format!("sum() expected a list or a set, got {}", other.type_name())),
     }
@@ -3028,18 +3585,29 @@ fn xe_builtin_sum(items: &XeValue) -> XeNum {
 /// Sorts a list in place and returns it; the items must be all numbers, all text or all lists.
 fn xe_builtin_sort(list: &XeValue) -> XeValue {
     let items = list.list("sort()");
-    let mut sorted: Vec<XeValue> = items.borrow().iter().cloned().collect();
+    match &mut *items.borrow_mut() {
+        XeItems::Ints(items) => {
+            items.make_contiguous().sort_unstable();
+            return list.clone();
+        }
+        XeItems::Floats(items) => {
+            items.make_contiguous().sort_by(|a, b| XeNum::Float(*a).total_cmp(XeNum::Float(*b)));
+            return list.clone();
+        }
+        XeItems::Any(_) => {}
+    }
+    let mut sorted = items.borrow().to_vec();
     let mut failed = None;
     sorted.sort_by(|a, b| xe_sort_cmp(a, b, &mut failed));
     xe_sort_check(failed);
-    *items.borrow_mut() = sorted.into();
+    *items.borrow_mut() = XeItems::from_vec(sorted);
     list.clone()
 }
 
 /// Sorts a list in place by the value `key` returns for each item, and returns it.
 fn xe_builtin_sort_by(list: &XeValue, key: &XeValue) -> XeValue {
     let items = list.list("sort()");
-    let snapshot = items.borrow().clone();
+    let snapshot = items.borrow().to_vec();
     let mut keyed: Vec<(XeValue, XeValue)> = snapshot
         .into_iter()
         .map(|item| (xe_call(key, vec![item.clone()]), item))
@@ -3047,7 +3615,7 @@ fn xe_builtin_sort_by(list: &XeValue, key: &XeValue) -> XeValue {
     let mut failed = None;
     keyed.sort_by(|a, b| xe_sort_cmp(&a.0, &b.0, &mut failed));
     xe_sort_check(failed);
-    *items.borrow_mut() = keyed.into_iter().map(|(_, item)| item).collect();
+    *items.borrow_mut() = XeItems::from_vec(keyed.into_iter().map(|(_, item)| item).collect());
     list.clone()
 }
 
@@ -3060,7 +3628,7 @@ fn xe_builtin_list(items: Option<&XeValue>) -> XeValue {
 
 fn xe_builtin_index_of(container: &XeValue, item: &XeValue) -> XeNum {
     match container {
-        XeValue::List(items) => match items.borrow().iter().position(|v| xe_eq(v, item)) {
+        XeValue::List(items) => match items.borrow().find(item) {
             Some(index) => XeNum::from(index),
             None => XeNum::Int(-1),
         },
@@ -3094,7 +3662,7 @@ fn xe_builtin_heap_push(heap: &XeValue, item: &XeValue) {
     let mut child = items.len() - 1;
     while child > 0 {
         let parent = (child - 1) / 2;
-        if !xe_heap_less(&items[child], &items[parent], "heap_push") {
+        if !xe_heap_less(&items.at(child), &items.at(parent), "heap_push") {
             break;
         }
         items.swap(child, parent);
@@ -3111,13 +3679,14 @@ fn xe_builtin_heap_pop(heap: &XeValue) -> XeValue {
     if items.is_empty() {
         return last;
     }
-    let top = std::mem::replace(&mut items[0], last);
+    let top = items.value(0);
+    items.set(0, last);
     let len = items.len();
     let mut parent = 0;
     loop {
         let mut smallest = parent;
         for child in [2 * parent + 1, 2 * parent + 2] {
-            if child < len && xe_heap_less(&items[child], &items[smallest], "heap_pop") {
+            if child < len && xe_heap_less(&items.at(child), &items.at(smallest), "heap_pop") {
                 smallest = child;
             }
         }
@@ -3162,7 +3731,7 @@ fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'stat
                 let (x, y) = (x.borrow(), y.borrow());
                 let mut flat = true;
                 for (p, q) in x.iter().zip(y.iter()) {
-                    let order = match (p, q) {
+                    let order = match (&*p, &*q) {
                         (XeValue::Number(p), XeValue::Number(q)) => p.total_cmp(*q),
                         (XeValue::Text(p), XeValue::Text(q)) => p.cmp(q),
                         _ => {
@@ -3182,7 +3751,7 @@ fn xe_sort_order(a: &XeValue, b: &XeValue) -> Result<std::cmp::Ordering, (&'stat
             xe_compare_once(Rc::as_ptr(x) as usize, Rc::as_ptr(y) as usize, equal, || {
                 let (x, y) = (x.borrow(), y.borrow());
                 for (p, q) in x.iter().zip(y.iter()) {
-                    match xe_sort_order(p, q)? {
+                    match xe_sort_order(&p, &q)? {
                         std::cmp::Ordering::Equal => {}
                         order => return Ok(order),
                     }
@@ -3231,12 +3800,7 @@ fn xe_builtin_add(set: &XeValue, item: &XeValue) -> bool {
         xe_raise("TypeError", &format!("add() expected a set, got {}{}", set.type_name(), hint));
     };
     let item = XeKey::from_value(item);
-    let mut set = set.borrow_mut();
-    if set.get(&item).is_some() {
-        return false;
-    }
-    set.insert(item, ());
-    true
+    set.borrow_mut().add(item)
 }
 
 fn xe_builtin_union(a: &XeValue, b: &XeValue) -> XeValue {
@@ -3269,7 +3833,7 @@ fn xe_builtin_difference(a: &XeValue, b: &XeValue) -> XeValue {
 
 /// Reverses a list in place and returns it.
 fn xe_builtin_reverse(list: &XeValue) -> XeValue {
-    list.list("reverse()").borrow_mut().make_contiguous().reverse();
+    list.list("reverse()").borrow_mut().reverse();
     list.clone()
 }
 
@@ -3350,9 +3914,8 @@ fn xe_builtin_items(value: &XeValue) -> XeValue {
         XeValue::Struct(object) => xe_list(
             object
                 .borrow()
-                .fields
-                .iter()
-                .map(|(name, v)| pair(XeValue::from(*name), v.clone()))
+                .entries()
+                .map(|(name, v)| pair(XeValue::from(name), v.clone()))
                 .collect(),
         ),
         other => xe_raise("TypeError", &format!("items() expected a map or struct, got {}", other.type_name())),

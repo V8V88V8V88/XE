@@ -93,6 +93,8 @@ export default defineConfig({
             { text: "Control Flow", link: "/guide/control-flow" },
             { text: "Functions and Scope", link: "/guide/functions-and-scope" },
             { text: "Runtime Behavior and Errors", link: "/guide/runtime-and-errors" },
+            { text: "Concurrency", link: "/guide/concurrency" },
+            { text: "Debugging", link: "/guide/debugging" },
           ],
         },
         {

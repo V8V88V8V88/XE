@@ -1,0 +1,6 @@
+["front closed", ["front", 1, 2], "front closed!", true, 3, "parallel"]
+front closed front closed! 5
+8
+12
+map closed
+cannot access field 'close' on a number value

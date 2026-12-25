@@ -1,0 +1,21 @@
+enum Shape:
+    Circle(r)
+    Rect(w, h)
+    Empty
+fun area(s):
+    match s:
+        case Shape.Circle(r):
+            return 3 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+        case Shape.Empty:
+            return 0
+l = [Shape.Circle(2), Shape.Rect(2, 3.5), Shape.Empty]
+for s in l:
+    print(s, area(s))
+print(l[0].r + 1, l[0] == Shape.Circle(2), {Shape.Empty: 1})
+try:
+    l[0].r = 5
+catch e:
+    print(e)
+l[0].q = 1

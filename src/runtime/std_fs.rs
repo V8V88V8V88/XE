@@ -19,7 +19,7 @@ fn xe_fs_bytes(name: &str, value: &XeValue) -> Vec<u8> {
     let items = items.borrow();
     let mut bytes = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        match item {
+        match &*item {
             XeValue::Number(n) if n.as_whole().is_some_and(|b| (0..=255).contains(&b)) => {
                 bytes.push(n.as_whole().unwrap() as u8)
             }

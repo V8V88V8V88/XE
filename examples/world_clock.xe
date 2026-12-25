@@ -1,0 +1,24 @@
+opts, _ = flags({"at": "now", "zone": "UTC"})
+
+offices = {
+    "São Paulo": "-03:00",
+    "Nairobi": "+03:00",
+    "Bengaluru": "+05:30",
+    "Tokyo": "+09:00",
+}
+
+fun moment(text, zone):
+    if text == "now":
+        return time()
+    parts = regex_find(text, "^(\\d+)-(\\d+)-(\\d+) (\\d+):(\\d+)$")
+    if parts == none:
+        log_error("write --at like \"2026-12-25 09:00\"")
+        exit(2)
+    year, month, day, hour, minute = [convert(part, "number") for part in parts[1:]]
+    return timestamp(year, month, day, hour, minute, 0, zone)
+
+now = moment(opts.at, opts.zone)
+for city, offset in items(offices):
+    hour = date(now, offset)["hour"]
+    state = "open" if 9 <= hour < 17 else "closed"
+    print(pad_right(city, 14), format_date(now, "%a %d %b %H:%M %z", offset), state)

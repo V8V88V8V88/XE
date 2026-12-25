@@ -94,6 +94,7 @@ detect_arch() {
   case "$(uname -m)" in
     x86_64|amd64) printf 'x86_64' ;;
     arm64|aarch64) printf 'aarch64' ;;
+    riscv64) printf 'riscv64gc' ;;
     *)
       fail "unsupported CPU architecture. Use GitHub Releases for manual installation."
       ;;
@@ -105,13 +106,22 @@ asset_name_for() {
   local arch="$2"
 
   case "${os}:${arch}" in
-    linux:x86_64) printf 'xe-x86_64-unknown-linux-gnu.tar.gz' ;;
+    linux:x86_64) printf 'xe-x86_64-linux.tar.gz' ;;
+    linux:aarch64) printf 'xe-aarch64-linux.tar.gz' ;;
+    linux:riscv64gc) printf 'xe-riscv64gc-linux.tar.gz' ;;
     darwin:x86_64) printf 'xe-x86_64-apple-darwin.tar.gz' ;;
     darwin:aarch64) printf 'xe-aarch64-apple-darwin.tar.gz' ;;
-    freebsd:x86_64) printf 'xe-x86_64-unknown-freebsd.tar.gz' ;;
+    freebsd:x86_64) printf 'xe-x86_64-freebsd.tar.gz' ;;
     *)
       fail "no prebuilt XE binary is published for ${os}/${arch} yet."
       ;;
+  esac
+}
+
+old_asset_name_for() {
+  case "$1" in
+    xe-x86_64-linux.tar.gz) printf 'xe-x86_64-unknown-linux-gnu.tar.gz' ;;
+    xe-x86_64-freebsd.tar.gz) printf 'xe-x86_64-unknown-freebsd.tar.gz' ;;
   esac
 }
 
@@ -203,6 +213,7 @@ main() {
   local os
   local arch
   local asset
+  local old_asset
   local base_url
   local archive_path
 
@@ -218,11 +229,15 @@ main() {
 
   TMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
-  archive_path="${TMP_DIR}/${asset}"
 
+  download "${base_url}/${SUMS_NAME}" "${TMP_DIR}/${SUMS_NAME}"
+  old_asset="$(old_asset_name_for "$asset")"
+  if [ -n "$old_asset" ] && ! grep -Fq "$asset" "${TMP_DIR}/${SUMS_NAME}"; then
+    asset="$old_asset"
+  fi
+  archive_path="${TMP_DIR}/${asset}"
   log "Downloading ${asset} (${VERSION})..."
   download "${base_url}/${asset}" "$archive_path"
-  download "${base_url}/${SUMS_NAME}" "${TMP_DIR}/${SUMS_NAME}"
   if need_cmd minisign && ! try_download "${base_url}/${SUMS_NAME}.minisig" "${TMP_DIR}/${SUMS_NAME}.minisig" 2>/dev/null; then
     rm -f "${TMP_DIR}/${SUMS_NAME}.minisig"
     [ "${XE_ALLOW_UNSIGNED:-}" = "1" ] \

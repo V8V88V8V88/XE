@@ -1,0 +1,32 @@
+fun outer():
+    fun inc(n: int):
+        return n + 1
+    fun counter(n: int or text = 2.0):
+        fun up():
+            nonlocal n
+            n += 1
+            return n
+        return up
+    big = [9007199254740992.0]
+    print(inc(big[0]), counter(big[0])(), counter()())
+outer()
+fun top(n: int or text):
+    return n + 1
+struct S:
+    k: int
+    m: int or none = none
+enum E:
+    A(v: int)
+l = [4.0, 9007199254740992.0]
+s = S(l[0])
+s.k = l[1]
+s.m = l[1]
+s["m"] = s.m
+x: int or text = l[1]
+print(top(l[1]), s.k + 1, s.m + 1, x + 1, E.A(l[1]).v + 1)
+s.k = 9007199254740992.0
+print(s.k + 1)
+try:
+    s.k = l[0] / 8
+catch e:
+    print(e)

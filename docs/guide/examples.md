@@ -74,6 +74,9 @@ fruits = ["apple", "banana", "cherry"]
 print("First fruit: " + fruits[0])
 print("Second fruit: " + fruits[1])
 print("List length: " + convert(length(fruits), "text"))
+
+numbers = [10, 20, 30]
+print(numbers[0] + numbers[1])
 ```
 
 ## Input demo
@@ -96,7 +99,11 @@ Source: `examples/builtins.xe`
 
 ```xe
 print("length of 'hello':", length("hello"))
+print("length of [1, 2, 3]:", length([1, 2, 3]))
 print("type of 42:", type(42))
+print("type of 'hello':", type("hello"))
+print("type of true:", type(true))
+
 x = convert("100", "number")
 print("converted:", x + 5)
 ```
@@ -206,26 +213,37 @@ Source: `examples/hashing.xe`
 ```xe
 message = "hello, XE"
 print("sha256:", sha256(message))
+print("sha384:", sha384(message))
 print("md5:   ", md5(message))
 
 encoded = base64_encode(message)
 print("base64:", encoded, "->", base64_decode(encoded))
 
+bytes = to_bytes("Hi")
+print("bytes", bytes, "as base64:", base64_encode(bytes))
+
 saved = sha256("file contents v1")
+print("unchanged?", sha256("file contents v1") == saved)
 print("changed?", sha256("file contents v2") != saved)
 
 token = base64_encode(random_bytes(24))
 print("new token has", length(token), "characters")
+pin = floor(secure_random() * 9000) + 1000
+print("pin is 4 digits?", pin >= 1000 and pin <= 9999)
 ```
 
-Output (the token is different on every run):
+Output:
 
 ```text
 sha256: 5672a5eebbe5cd6bde754f8dc2f3826c788c62b3a8f8e45021e4229844b92226
+sha384: dabbb7fc767b73829afa1988300603f0dedf743f7b21610e1eb4e06ec29de5d287683b98d99b8c4abef2beebb872ae2c
 md5:    27859ef31c4e578e8ba8b87f5b2c3689
 base64: aGVsbG8sIFhF -> hello, XE
+bytes [72, 105] as base64: SGk=
+unchanged? true
 changed? true
 new token has 32 characters
+pin is 4 digits? true
 ```
 
 ## A program with its tests
@@ -332,20 +350,21 @@ running = true
 while running:
     print("")
     print("You have " + convert(length(tasks), "text") + " task(s):")
-    
+
     if length(tasks) == 0:
         print("(None)")
     else:
         for t in tasks:
             print("- " + t)
-    
+
     print("")
     print("1. Add task")
     print("2. Clear all")
     print("3. Exit")
-    
-    choice = input("Choose an option: ")
-    
+
+    write("Choose an option: ")
+    choice = read_line()
+
     if choice == "1":
         new_task = input("What needs to be done? ")
         tasks = tasks + [new_task]
@@ -353,10 +372,12 @@ while running:
     elif choice == "2":
         tasks = []
         print("List cleared.")
-    elif choice == "3":
+    elif choice == "3" or choice == none:
         running = false
     else:
         print("Invalid choice, try again.")
+
+print("Goodbye!")
 ```
 
 ### Dark Forest Adventure
@@ -380,10 +401,10 @@ while playing:
     print("2. Go South towards the whispering river")
     print("3. Check your pockets")
     print("4. Give up and go home")
-    
+
     write("> ")
     choice = read_line()
-    
+
     if choice == none:
         print("")
         playing = false
@@ -395,26 +416,28 @@ while playing:
             playing = false
         else:
             print("You have nothing to defend yourself with. You retreat.")
-            
+
     elif choice == "2":
         if has_coin:
             print("The river is beautiful, but you've already found what it hides.")
         else:
             print("You find a shiny gold coin at the riverbank!")
             has_coin = true
-            
+
     elif choice == "3":
         if has_coin:
             print("You have a shiny gold coin.")
         else:
             print("Your pockets are empty.")
-            
+
     elif choice == "4":
         print("The forest wins this time. Goodbye!")
         playing = false
-        
+
     else:
         print("You wander in circles...")
+
+print("--- Game Over ---")
 ```
 
 ### Unit Converter
@@ -432,10 +455,10 @@ while running:
     print("1. Celsius to Fahrenheit")
     print("2. Kilometers to Miles")
     print("3. Quit")
-    
+
     write("Select a conversion: ")
     choice = read_line()
-    
+
     if choice == none:
         print("")
         running = false
@@ -444,18 +467,20 @@ while running:
         c = convert(c_text, "number")
         f = (c * 9 / 5) + 32
         print(c_text + " C is " + convert(f, "text") + " F")
-        
+
     elif choice == "2":
         km_text = input("Enter distance in Kilometers: ")
         km = convert(km_text, "number")
         mi = km * 0.621371
         print(km_text + " km is approximately " + convert(mi, "text") + " miles")
-        
+
     elif choice == "3":
         running = false
-        
+
     else:
         print("Invalid option.")
+
+print("Goodbye!")
 ```
 
 ### Palindrome Checker
@@ -494,24 +519,33 @@ Collects grades for multiple subjects, calculates the average, and determines pa
 print("--- XE Grade System ---")
 
 student_name = input("Student Name: ")
-num_subjects = convert(input("Number of subjects: "), "number")
+num_subjects_text = input("Number of subjects: ")
+num_subjects = convert(num_subjects_text, "number")
 
+grades = []
 total = 0
+
 i = 0
 while i < num_subjects:
     prompt = "Grade for subject " + convert(i + 1, "text") + ": "
-    grade = convert(input(prompt), "number")
+    grade_text = input(prompt)
+    grade = convert(grade_text, "number")
+    grades = grades + [grade]
     total = total + grade
     i = i + 1
 
 if num_subjects > 0:
     average = total / num_subjects
+    print("")
     print("Student: " + student_name)
     print("Average: " + convert(average, "text"))
+
     if average >= 50:
         print("Status: PASSED")
     else:
         print("Status: FAILED")
+else:
+    print("No subjects entered.")
 ```
 
 ### Prime Numbers
@@ -521,7 +555,11 @@ Source: `examples/prime_numbers.xe`
 Finds all prime numbers up to a user-specified limit using nested loops.
 
 ```xe
-limit = convert(input("Enter a limit: "), "number")
+limit_text = input("Enter a limit to find primes: ")
+limit = convert(limit_text, "number")
+
+print("Prime numbers up to " + limit_text + ":")
+
 n = 2
 while n <= limit:
     is_prime = true
@@ -530,8 +568,10 @@ while n <= limit:
         if n % d == 0:
             is_prime = false
         d = d + 1
+
     if is_prime:
         print(n)
+
     n = n + 1
 ```
 
@@ -542,13 +582,18 @@ Source: `examples/multiplication_table.xe`
 Generates a multiplication grid of a given size.
 
 ```xe
-size = convert(input("Enter table size: "), "number")
+size_text = input("Enter table size (e.g., 10): ")
+size = convert(size_text, "number")
+
+print("--- Multiplication Table ---")
+
 y = 1
 while y <= size:
     row = ""
     x = 1
     while x <= size:
-        row = row + convert(x * y, "text") + " "
+        val = x * y
+        row = row + convert(val, "text") + " "
         x = x + 1
     print(row)
     y = y + 1
@@ -556,7 +601,7 @@ while y <= size:
 
 ## Language Features in Action
 
-These examples show the features added in XE 0.2.0.
+These longer examples put several language features to work together.
 
 ### Word Counter
 
@@ -1058,10 +1103,237 @@ first is a circle, then 3 more
 ```
 
 
+### Inventory
+
+Source: `examples/inventory.xe`
+
+Written types on struct fields, enum variants and functions. A value that does not fit raises a `TypeError`, and running out of stock raises an error kind of its own.
+
+```xe
+enum Change:
+    Add(count: int)
+    Remove(count: int)
+    Rename(name: text)
+
+struct Item:
+    name: text
+    price: number
+    count: int = 0
+    note: text or none = none
+
+    fun value(self) -> number:
+        return self.price * self.count
+
+fun apply(item: Item, change: Change) -> text:
+    match change:
+        case Change.Add(count):
+            item.count += count
+            return f"added {count}, now {item.count}"
+        case Change.Remove(count) if count > item.count:
+            error(f"only {item.count} left", "StockError")
+        case Change.Remove(count):
+            item.count -= count
+            return f"removed {count}, now {item.count}"
+        case Change.Rename(name):
+            old = item.name
+            item.name = name
+            return f"{old} is now {name}"
+
+lamp = Item("lamp", 19.5, note="by the window")
+steps = [Change.Add(10), Change.Remove(3), Change.Remove(50), Change.Rename("desk lamp")]
+for step in steps:
+    try:
+        print(apply(lamp, step))
+    catch StockError as problem:
+        print("not possible:", problem)
+
+print(f"{lamp.name}: {lamp.count} pieces worth {lamp.value()}")
+
+for count in from_json("[12, \"twelve\", 2.5]"):
+    try:
+        lamp.count = count
+        print("count is", lamp.count)
+    catch TypeError as problem:
+        print(problem)
+```
+
+Output:
+
+```text
+added 10, now 10
+removed 3, now 7
+not possible: only 7 left
+lamp is now desk lamp
+desk lamp: 7 pieces worth 136.5
+count is 12
+field 'count' of 'Item' must be int, got text
+field 'count' of 'Item' must be int, got 2.5
+```
+
+### Maze
+
+Source: `examples/maze.xe`
+
+Finds the shortest way through a maze. Places are `[row, column]` lists, used directly as map keys and set items.
+
+```xe
+maze = [
+    "#########",
+    "#S..#...#",
+    "#.#.#.#.#",
+    "#.#...#.#",
+    "#.#####.#",
+    "#......E#",
+    "#########",
+]
+
+fun find(mark):
+    for row, line in enumerate(maze):
+        for column, cell in enumerate(line):
+            if cell == mark:
+                return [row, column]
+
+fun shortest_path(start, goal):
+    came_from = {start: none}
+    waiting = [start]
+    for place in waiting:
+        if place == goal:
+            break
+        row, column = place
+        for next in [[row - 1, column], [row + 1, column], [row, column - 1], [row, column + 1]]:
+            if maze[next[0]][next[1]] != "#" and next not in came_from:
+                came_from[next] = place
+                append(waiting, next)
+    path = []
+    place = goal
+    while place != none:
+        append(path, place)
+        place = came_from[place]
+    return path[::-1]
+
+path = shortest_path(find("S"), find("E"))
+on_path = set(path)
+for row, line in enumerate(maze):
+    shown = ["o" if [row, column] in on_path and cell == "." else cell for column, cell in enumerate(line)]
+    print(join(shown, ""))
+print("steps:", length(path) - 1)
+```
+
+Output:
+
+```text
+#########
+#S..#...#
+#o#.#.#.#
+#o#...#.#
+#o#####.#
+#ooooooE#
+#########
+steps: 10
+```
+
+### Primes in Parallel
+
+Source: `examples/parallel_primes.xe`
+
+Splits a long calculation into blocks and counts the primes of several blocks at the same time with `parallel`.
+
+```xe
+fun is_prime(n: int) -> boolean:
+    if n < 2:
+        return false
+    for d in range(2, isqrt(n) + 1):
+        if n % d == 0:
+            return false
+    return true
+
+fun count_primes(block):
+    start, stop = block
+    return length([n for n in range(start, stop) if is_prime(n)])
+
+size = 50000
+blocks = [[start, start + size] for start in range(0, 400000, size)]
+counts = parallel(count_primes, blocks)
+
+for block, count in zip(blocks, counts):
+    print(f"{block[0]:>6} to {block[1]:>6} {count:>6}")
+print("primes below 400000:", sum(counts))
+```
+
+The results come back in the order of the blocks:
+
+```text
+     0 to  50000   5133
+ 50000 to 100000   4459
+100000 to 150000   4256
+150000 to 200000   4136
+200000 to 250000   4060
+250000 to 300000   3953
+300000 to 350000   3980
+350000 to 400000   3883
+primes below 400000: 33860
+```
+
+### Worker Pool
+
+Source: `examples/worker_pool.xe`
+
+Three cooks take orders from one channel and put the finished dishes into another. Closing the first channel tells them to go home.
+
+```xe
+orders = channel(4)
+results = channel()
+
+fun cook(name):
+    while true:
+        order = receive(orders)
+        if order == none:
+            return f"{name} is finished"
+        dish, minutes = order
+        if minutes <= 0:
+            send(results, {"dish": dish, "problem": "no cooking time"})
+            continue
+        sleep(minutes / 100)
+        send(results, {"dish": dish, "minutes": minutes})
+
+menu = [["soup", 4], ["bread", 6], ["salad", 0], ["pasta", 5], ["cake", 9]]
+cooks = [spawn(cook, name) for name in ["Ada", "Bob", "Cleo"]]
+for order in menu:
+    send(orders, order)
+close(orders)
+for line in wait(cooks):
+    print(line)
+close(results)
+
+ready = []
+result = receive(results)
+while result != none:
+    append(ready, result)
+    result = receive(results)
+for result in sorted(ready, key=lambda r: r["dish"]):
+    if "problem" in result:
+        print(result["dish"], "failed:", result["problem"])
+    else:
+        print(result["dish"], "took", result["minutes"], "minutes")
+```
+
+The dishes are sorted at the end, because the order in which they finish can change:
+
+```text
+Ada is finished
+Bob is finished
+Cleo is finished
+bread took 6 minutes
+cake took 9 minutes
+pasta took 5 minutes
+salad failed: no cooking time
+soup took 4 minutes
+```
+
 ## Command-line tools
 
-These two tools read flags with `flags`, write progress with the log functions, and read
-CSV and log files. Run either one with `--help` to see its flags.
+These programs are meant to be run from a terminal. The ones that read flags with `flags`
+list them when you add `--help`.
 
 ### Sales Report
 
@@ -1222,3 +1494,124 @@ from 2026-12-18T10:01:00Z to 2026-12-18T10:02:00Z
 WARN   1
 ERROR  1
 ```
+
+### World Clock
+
+Source: `examples/world_clock.xe`
+
+Shows a moment at several offices and whether they are open. Without `--at` it shows the current time.
+
+```xe
+opts, _ = flags({"at": "now", "zone": "UTC"})
+
+offices = {
+    "São Paulo": "-03:00",
+    "Nairobi": "+03:00",
+    "Bengaluru": "+05:30",
+    "Tokyo": "+09:00",
+}
+
+fun moment(text, zone):
+    if text == "now":
+        return time()
+    parts = regex_find(text, "^(\\d+)-(\\d+)-(\\d+) (\\d+):(\\d+)$")
+    if parts == none:
+        log_error("write --at like \"2026-12-25 09:00\"")
+        exit(2)
+    year, month, day, hour, minute = [convert(part, "number") for part in parts[1:]]
+    return timestamp(year, month, day, hour, minute, 0, zone)
+
+now = moment(opts.at, opts.zone)
+for city, offset in items(offices):
+    hour = date(now, offset)["hour"]
+    state = "open" if 9 <= hour < 17 else "closed"
+    print(pad_right(city, 14), format_date(now, "%a %d %b %H:%M %z", offset), state)
+```
+
+`xe run examples/world_clock.xe --at "2026-12-25 09:00" --zone +05:30` prints:
+
+```text
+São Paulo      Fri 25 Dec 00:30 -0300 closed
+Nairobi        Fri 25 Dec 06:30 +0300 closed
+Bengaluru      Fri 25 Dec 09:00 +0530 open
+Tokyo          Fri 25 Dec 12:30 +0900 open
+```
+
+### Site Check
+
+Source: `examples/site_check.xe`
+
+Asks for several web pages at the same time and exits with code 1 if one of them fails, so it can be used in scripts.
+
+```xe
+opts, urls = flags({"tasks": 10})
+if length(urls) == 0:
+    log_error("give one or more addresses, such as https://example.com")
+    exit(2)
+
+fun check(url):
+    started = clock()
+    try:
+        status = http_get(url)["status"]
+        return {"url": url, "ok": status < 400, "result": f"status {status}", "seconds": clock() - started}
+    catch IOError as problem:
+        return {"url": url, "ok": false, "result": problem, "seconds": clock() - started}
+
+failed = 0
+for site in parallel(check, urls, opts.tasks):
+    if not site["ok"]:
+        failed += 1
+    print("ok  " if site["ok"] else "FAIL", site["url"], site["result"], f"({round(site["seconds"], 2)} s)")
+print(failed, "of", length(urls), "failed")
+exit(1 if failed > 0 else 0)
+```
+
+With the notes server from the next example running, `xe run examples/site_check.xe http://localhost:8080/ http://localhost:8080/nope` prints:
+
+```text
+ok   http://localhost:8080/ status 200 (0 s)
+FAIL http://localhost:8080/nope status 404 (0 s)
+1 of 2 failed
+```
+
+### Notes Server
+
+Source: `examples/notes_server.xe`
+
+A web page with a form that adds notes, and a JSON address for each note.
+
+```xe
+notes = {}
+next_id = 1
+
+fun home(request):
+    items = join([f"<li>{html_escape(note)}</li>" for note in values(notes)], "")
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": f"<h1>Notes</h1><ul>{items}</ul><form method=post action=/add><input name=note></form>",
+    }
+
+fun add(request):
+    global next_id
+    notes[next_id] = trim(get(request["form"], "note", ""))
+    next_id += 1
+    return {"status": 303, "headers": {"Location": "/"}}
+
+fun show(request):
+    id = request["params"]["id"]
+    for key, note in items(notes):
+        if convert(key, "text") == id:
+            return {"id": key, "note": note}
+    return {"status": 404, "body": {"error": "no such note"}}
+
+print("Open http://localhost:8080 and press Ctrl+C to stop")
+http_serve(8080, {
+    "GET /": home,
+    "POST /add": add,
+    "GET /notes/{id}": show,
+})
+```
+
+Run it, open `http://localhost:8080` and add a note. The first one is then also at
+`/notes/1`, as `{"id":1,"note":"buy milk"}`.

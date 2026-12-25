@@ -61,17 +61,19 @@ struct ImportScope {
 pub enum CompileMode {
     Program,
     Tests,
+    Debug,
 }
 
 pub struct CompiledProgram {
     pub code: String,
     pub tests: Vec<String>,
+    pub stops: Vec<Option<(PathBuf, usize)>>,
 }
 
 pub const TEST_BLOCK_VARIABLE: &str = "XE_TEST_BLOCK";
 pub const TEST_DONE_EXIT_CODE: i32 = 86;
 pub const TEST_DONE_VARIABLE: &str = "XE_TEST_DONE";
-const MAIN_RAN: &str = "0main_ran";
+pub const MAIN_RAN: &str = "0main_ran";
 
 pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProgram, Box<CompilationFailure>> {
     let mut compiler = ModuleCompiler::new(mode == CompileMode::Tests);
@@ -90,9 +92,11 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
     })?;
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
+    codegen.debug = mode == CompileMode::Debug;
     Ok(CompiledProgram {
         code: codegen.generate(&typed_program),
         tests,
+        stops: codegen.stops,
     })
 }
 
@@ -348,11 +352,13 @@ impl ModuleCompiler {
                     StatementKind::StructDef {
                         name,
                         fields,
+                        types,
                         defaults,
                         methods,
                     } => StatementKind::StructDef {
                         name: module.exports[name].clone(),
                         fields: fields.clone(),
+                        types: self.rewrite_types(types, &resolver)?,
                         defaults: self.rewrite_defaults(defaults, &resolver)?,
                         methods: methods
                             .iter()
@@ -381,6 +387,7 @@ impl ModuleCompiler {
                                 params: Vec::new(),
                                 defaults: Vec::new(),
                                 variadic: false,
+                                types: Signature::default(),
                                 body: body.clone(),
                             },
                             span: statement.span.clone(),
@@ -394,7 +401,15 @@ impl ModuleCompiler {
                         methods,
                     } => StatementKind::EnumDef {
                         name: module.exports[name].clone(),
-                        variants: variants.clone(),
+                        variants: variants
+                            .iter()
+                            .map(|variant| {
+                                Ok(EnumVariant {
+                                    types: self.rewrite_types(&variant.types, &resolver)?,
+                                    ..variant.clone()
+                                })
+                            })
+                            .collect::<Result<_, XeError>>()?,
                         methods: methods
                             .iter()
                             .map(|method| {
@@ -457,13 +472,14 @@ impl ModuleCompiler {
             span: end.clone(),
         };
         match mode {
-            CompileMode::Program => {
+            CompileMode::Program | CompileMode::Debug => {
                 if let Some(main) = entry_main(&entry.program)? {
                     let symbol = &entry.exports[main];
                     let statement = |kind: StatementKind| Statement { kind, span: end.clone() };
                     let flag = |value: bool| {
                         statement(StatementKind::Assignment {
                             name: MAIN_RAN.to_string(),
+                            annotation: None,
                             value: Expression {
                                 kind: ExpressionKind::Boolean(value),
                                 span: end.clone(),
@@ -682,6 +698,7 @@ impl ModuleCompiler {
             params,
             defaults,
             variadic,
+            types,
             body,
         } = &statement.kind
         else {
@@ -698,6 +715,7 @@ impl ModuleCompiler {
             params: params.clone(),
             defaults,
             variadic: *variadic,
+            types: self.rewrite_signature(types, resolver)?,
             body: rewritten_body,
         })
     }
@@ -954,19 +972,21 @@ impl ModuleCompiler {
                         .collect(),
                 }
             }
-            StatementKind::Assignment { name, value } => {
+            StatementKind::Assignment { name, value, annotation } => {
                 self.check_not_constant(name, resolver, scopes, &statement.span)?;
                 let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
                 StatementKind::Assignment {
                     name: self.resolve_target(name, resolver, scopes, ctx),
                     value,
+                    annotation: self.rewrite_type(annotation, resolver)?,
                 }
             }
-            StatementKind::Const { name, value } => {
+            StatementKind::Const { name, value, annotation } => {
                 let value = self.rewrite_expression(value, resolver, scopes, ctx)?;
                 StatementKind::Assignment {
                     name: self.resolve_target(name, resolver, scopes, ctx),
                     value,
+                    annotation: self.rewrite_type(annotation, resolver)?,
                 }
             }
             StatementKind::If {
@@ -1083,6 +1103,7 @@ impl ModuleCompiler {
                 params,
                 defaults,
                 variadic,
+                types,
                 body,
             } => {
                 let Some(outer) = ctx else {
@@ -1104,6 +1125,7 @@ impl ModuleCompiler {
                     params: params.clone(),
                     defaults,
                     variadic: *variadic,
+                    types: self.rewrite_signature(types, resolver)?,
                     body: body?,
                 }
             }
@@ -1163,6 +1185,7 @@ impl ModuleCompiler {
                             kind: StatementKind::Assignment {
                                 name: symbol,
                                 value,
+                                annotation: None,
                             },
                             span: statement.span.clone(),
                         });
@@ -1281,6 +1304,47 @@ impl ModuleCompiler {
         Ok(Expression {
             kind,
             span: target.span.clone(),
+        })
+    }
+
+    fn rewrite_type(
+        &self,
+        annotation: &Option<TypeAnnotation>,
+        resolver: &Resolver,
+    ) -> Result<Option<TypeAnnotation>, XeError> {
+        let Some(annotation) = annotation else {
+            return Ok(None);
+        };
+        let options = annotation
+            .options
+            .iter()
+            .map(|option| {
+                Ok(match option {
+                    TypeOption::Plain(plain) => TypeOption::Plain(*plain),
+                    TypeOption::Named(name) => {
+                        TypeOption::Named(self.rewrite_expression(name, resolver, &[HashSet::new()], None)?)
+                    }
+                })
+            })
+            .collect::<Result<_, XeError>>()?;
+        Ok(Some(TypeAnnotation {
+            options,
+            span: annotation.span.clone(),
+        }))
+    }
+
+    fn rewrite_types(
+        &self,
+        types: &[Option<TypeAnnotation>],
+        resolver: &Resolver,
+    ) -> Result<Vec<Option<TypeAnnotation>>, XeError> {
+        types.iter().map(|annotation| self.rewrite_type(annotation, resolver)).collect()
+    }
+
+    fn rewrite_signature(&self, types: &Signature, resolver: &Resolver) -> Result<Signature, XeError> {
+        Ok(Signature {
+            params: self.rewrite_types(&types.params, resolver)?,
+            returns: self.rewrite_type(&types.returns, resolver)?,
         })
     }
 

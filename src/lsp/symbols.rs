@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::ast::{Program, Statement, StatementKind};
+use crate::ast::{Program, Statement, StatementKind, TypeAnnotation};
 use crate::builtins::Builtin;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
@@ -39,6 +39,8 @@ pub struct Symbol {
     pub owner: Option<String>,
     pub end_line: usize,
     pub params: Vec<String>,
+    pub types: Vec<Option<String>>,
+    pub returns: Option<String>,
     pub assigned: bool,
 }
 
@@ -142,6 +144,8 @@ impl<'a> Walker<'a> {
             owner: owner.map(str::to_string),
             end_line: line,
             params: Vec::new(),
+            types: Vec::new(),
+            returns: None,
             assigned: false,
         });
         self.outline.symbols.len() - 1
@@ -216,7 +220,7 @@ impl<'a> Walker<'a> {
         let line = statement.span.line.saturating_sub(1);
         let column = statement.span.column.saturating_sub(1);
         match &statement.kind {
-            StatementKind::FunctionDef { name, params, body, variadic, .. } => {
+            StatementKind::FunctionDef { name, params, body, variadic, types, .. } => {
                 let mut detail = self.header(line);
                 if !self.line(line).trim_end().ends_with(':') {
                     let mut shown = params.clone();
@@ -230,25 +234,29 @@ impl<'a> Walker<'a> {
                 let end = self.block_end(line);
                 self.outline.symbols[index].end_line = end;
                 self.outline.symbols[index].params = params.clone();
+                self.outline.symbols[index].types = written(&types.params);
+                self.outline.symbols[index].returns = types.returns.as_ref().map(crate::parser::annotation_text);
                 let inner = Some((line, end));
                 self.statements(body, inner, None);
             }
-            StatementKind::StructDef { name, fields, methods, .. } => {
+            StatementKind::StructDef { name, fields, types, methods, .. } => {
+                let typed: Vec<String> = fields.iter().zip(types).map(|(field, ty)| with_type(field, ty)).collect();
                 let end = self.block_end(line);
                 let detail = if fields.is_empty() {
                     format!("struct {name}")
                 } else {
-                    format!("struct {name}:\n{}", fields.iter().map(|f| format!("    {f}")).collect::<Vec<_>>().join("\n"))
+                    format!("struct {name}:\n{}", typed.iter().map(|f| format!("    {f}")).collect::<Vec<_>>().join("\n"))
                 };
                 let index = self.push(name, Kind::Struct, (line, column), scope, owner, detail);
                 self.outline.symbols[index].end_line = end;
                 self.outline.symbols[index].params = fields.clone();
-                for field in fields {
+                self.outline.symbols[index].types = written(types);
+                for (field, typed) in fields.iter().zip(&typed) {
                     let at = (line + 1..=end)
                         .find(|&index| starts_with_word(self.line(index).trim_start(), field))
                         .unwrap_or(line);
                     let from = if at == line { column } else { 0 };
-                    self.push(field, Kind::Field, (at, from), None, Some(name), format!("{name}.{field}"));
+                    self.push(field, Kind::Field, (at, from), None, Some(name), format!("{name}.{typed}"));
                 }
                 self.statements(methods, scope, Some(name));
             }
@@ -263,11 +271,16 @@ impl<'a> Walker<'a> {
                     let at = variant.span.line.saturating_sub(1);
                     let from = variant.span.column.saturating_sub(1);
                     let detail = match &variant.fields {
-                        Some(fields) => format!("{name}.{}({})", variant.name, fields.join(", ")),
+                        Some(fields) => {
+                            let fields: Vec<String> =
+                                fields.iter().zip(&variant.types).map(|(field, ty)| with_type(field, ty)).collect();
+                            format!("{name}.{}({})", variant.name, fields.join(", "))
+                        }
                         None => format!("{name}.{}", variant.name),
                     };
                     let index = self.push(&variant.name, Kind::Variant, (at, from), None, Some(name), detail);
                     self.outline.symbols[index].params = variant.fields.clone().unwrap_or_default();
+                    self.outline.symbols[index].types = written(&variant.types);
                 }
                 self.statements(methods, scope, Some(name));
             }
@@ -617,6 +630,8 @@ impl<'a> Workspace<'a> {
                         owner: None,
                         end_line: 0,
                         params: Vec::new(),
+                        types: Vec::new(),
+                        returns: None,
                         assigned: false,
                     };
                     return Some((target, symbol));
@@ -788,5 +803,16 @@ fn shown_type(kind: &crate::ast::XeType) -> String {
     match kind {
         crate::ast::XeType::Unknown => "value".to_string(),
         other => other.to_string(),
+    }
+}
+
+fn written(types: &[Option<TypeAnnotation>]) -> Vec<Option<String>> {
+    types.iter().map(|ty| ty.as_ref().map(crate::parser::annotation_text)).collect()
+}
+
+fn with_type(name: &str, annotation: &Option<TypeAnnotation>) -> String {
+    match annotation {
+        Some(annotation) => format!("{name}: {}", crate::parser::annotation_text(annotation)),
+        None => name.to_string(),
     }
 }

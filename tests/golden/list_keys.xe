@@ -1,0 +1,86 @@
+m = {}
+m[[1, 2]] = "a"
+m[[1.0, 2.0]] = "b"
+m[[2, 1]] = "c"
+m[[1, 2, 3]] = "d"
+m[[]] = "empty"
+m[[7]] = "one"
+m[[1.5, 2]] = "half"
+m[[[1, 2], 3]] = "nested"
+m[["x", 1]] = "text"
+m[[true, 1]] = "bool"
+m[[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]] = "long"
+print(m)
+print(length(m))
+
+pair = [1, 2]
+floats = [1.0, 2.0]
+mixed = [4 / 4, 2]
+grown = ["x"]
+pop(grown)
+append(grown, 1)
+append(grown, 2)
+print(m[pair], m[floats], m[mixed], m[grown], m[[1, 2]], m[[8 / 8, 2]])
+print(pair in m, [1, 2] in m, [1, 3] in m, [2.5, 1] in m, [1.5, 2] in m, [[1, 2], 3] in m)
+print(get(m, [1, 2]), get(m, [9, 9]), get(m, [9, 9], "none here"), get(m, ["x", 1], 0))
+
+m[[1, 2]] += "!"
+m[["x", 1]] += "!"
+print(m[pair], m[["x", 1]])
+try:
+    m[[5, 5]] += 1
+catch KeyError as e:
+    print(e)
+try:
+    print(m[["y", 5]])
+catch KeyError as e:
+    print(e)
+
+s = set()
+print(add(s, [3, 4]), add(s, [3.0, 4]), add(s, [3, 4.5]), add(s, ["a"]), add(s, ["a"]))
+print(s, length(s), [3, 4] in s, ["a"] in s, ["b"] in s)
+pair[0] = 50
+print(pair in m, [50, 2] in m)
+print(sorted([key for key in m if length(key) == 2 and all([type(part) == "number" for part in key])]))
+
+big = [9007199254740993, -9223372036854775807 - 1]
+s2 = {big}
+print(big in s2, [9007199254740992, -9223372036854775807 - 1] in s2)
+
+words = [[1, 2], [3, 4]]
+print([3, 4] in words, [3, 5] in words, 3 in [3, 4])
+fun hide(value):
+    return value
+grid = hide([[10, 20], [30, 40]])
+try:
+    print(grid[[0, 1]])
+catch e:
+    print(e)
+try:
+    grid[[0, 1]] = 5
+catch e:
+    print(e)
+try:
+    add([1], [1, 2])
+catch e:
+    print(e)
+try:
+    get([1], [1, 2])
+catch e:
+    print(e)
+try:
+    print(m[[{1: 2}, 1]])
+catch e:
+    print(e)
+try:
+    print([1, 2] in "text 12", [1, 2] in hide(5))
+catch e:
+    print(e)
+
+fun count(points):
+    seen = {}
+    for x, y in points:
+        seen[[x, y]] = get(seen, [x, y], 0) + 1
+    return seen
+print(count([[1, 1], [2, 2], [1, 1.0]]))
+print(count([["a", 1], ["a", 1]]))

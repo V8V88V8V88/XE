@@ -1,0 +1,54 @@
+fun bad(n):
+    if n == 3:
+        error("boom", "MyError")
+    return n
+try:
+    print(parallel(bad, range(10)))
+catch MyError as e:
+    print("caught", e)
+t = spawn(bad, 3)
+try:
+    wait(t)
+catch e:
+    print("again", e)
+try:
+    wait(t)
+catch e:
+    print(e)
+for v in ["a", 99, 0, none, 1.5]:
+    try:
+        wait(v)
+    catch e:
+        print(e)
+print(wait(spawn(bad, 1)))
+fun maker():
+    n = 0
+    fun inc():
+        nonlocal n
+        n += 1
+        return n
+    fun get():
+        return n
+    return [inc, get]
+fun use(fs):
+    fs[0]()
+    fs[0]()
+    return fs
+fs = maker()
+fs[0]()
+moved = wait(spawn(use, fs))
+print(moved[1](), fs[1]())
+fun pair():
+    fun a(n):
+        return "even" if n == 0 else b(n - 1)
+    fun b(n):
+        return "odd" if n == 0 else a(n - 1)
+    return a
+print(wait(spawn(pair(), 3)))
+loop = []
+append(loop, loop)
+for attempt in [lambda: wait(loop), lambda: wait([1, "a"]), lambda: spawn(5), lambda: parallel(maker, [1], 0), lambda: channel(0), lambda: receive(77), lambda: parallel(maker, [1])]:
+    try:
+        attempt()
+    catch e:
+        print(e)

@@ -1,0 +1,16 @@
+vals = [1, -7, 2.5, 0, 3, -2.0, 9223372036854775807]
+fun ops(a, b):
+    out = []
+    for f in [lambda p, q: p + q, lambda p, q: p - q, lambda p, q: p * q, lambda p, q: p / q, lambda p, q: p // q, lambda p, q: p % q, lambda p, q: p < q, lambda p, q: p >= q]:
+        try:
+            append(out, f(a, b))
+        catch e:
+            append(out, e)
+    return out
+for a in vals:
+    for b in vals:
+        print(a, b, ops(a, b))
+        try:
+            print(ops(fraction(a, 3), b), ops(b, fraction(b, 7)))
+        catch e:
+            print(e)

@@ -1,0 +1,15 @@
+12 6765 2.5
+4 ["a", "b"]
+1 none
+Point { x: 6, y: 2, label: "p" }
+Point { x: 2.5, y: 3, label: "p" }
+circle 1.5 square 2 empty
+11 16
+HIHI
+4 1
+none
+x
+now text
+1.5
+true
+{"a": 1} {1, 2} 10

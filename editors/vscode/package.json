@@ -1,8 +1,8 @@
 {
   "name": "xe-language",
   "displayName": "XE Lang",
-  "description": "Syntax highlighting, errors while you type, snippets and editor support for the XE programming language.",
-  "version": "0.2.0",
+  "description": "Syntax highlighting, errors while you type, a debugger, snippets and editor support for the XE programming language.",
+  "version": "0.3.0",
   "publisher": "xe-lang",
   "license": "GPL-3.0-or-later",
   "icon": "images/icon.png",
@@ -21,18 +21,22 @@
   "categories": [
     "Programming Languages",
     "Snippets",
-    "Linters"
+    "Linters",
+    "Debuggers"
   ],
   "keywords": [
     "xe",
     "xe-lang",
     "syntax",
     "highlighting",
-    "transpiler"
+    "transpiler",
+    "debugger"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onLanguage:xe"
+    "onLanguage:xe",
+    "onDebugResolve:xe",
+    "onDebugDynamicConfigurations:xe"
   ],
   "contributes": {
     "languages": [
@@ -88,13 +92,122 @@
       {
         "command": "xe.runTests",
         "title": "XE: Run Tests in File"
+      },
+      {
+        "command": "xe.runFile",
+        "title": "XE: Run File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "xe.debugFile",
+        "title": "XE: Debug File",
+        "icon": "$(debug-alt)"
       }
     ],
     "configurationDefaults": {
       "[xe]": {
         "editor.defaultFormatter": "xe-lang.xe-language"
       }
-    }
+    },
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "xe.runFile",
+          "when": "resourceLangId == xe && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "xe.debugFile",
+          "when": "resourceLangId == xe && resourceScheme == file",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "breakpoints": [
+      {
+        "language": "xe"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "xe",
+        "label": "XE",
+        "languages": [
+          "xe"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .xe file to debug.",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments for the program.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder to run in. The folder of the program by default."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for the program."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop on the first line.",
+                "default": false
+              },
+              "console": {
+                "type": "string",
+                "enum": [
+                  "integratedTerminal",
+                  "internalConsole"
+                ],
+                "enumDescriptions": [
+                  "Run in a terminal, so input() works.",
+                  "Show the output in the debug console, without input."
+                ],
+                "description": "Where the program runs.",
+                "default": "integratedTerminal"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "xe",
+            "request": "launch",
+            "name": "Debug XE file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "XE: Debug File",
+            "description": "Debug the open .xe file",
+            "body": {
+              "type": "xe",
+              "request": "launch",
+              "name": "Debug XE file",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "build": "esbuild extension.js --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",

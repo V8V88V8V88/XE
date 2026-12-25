@@ -1,0 +1,45 @@
+enum Change:
+    Add(count: int)
+    Remove(count: int)
+    Rename(name: text)
+
+struct Item:
+    name: text
+    price: number
+    count: int = 0
+    note: text or none = none
+
+    fun value(self) -> number:
+        return self.price * self.count
+
+fun apply(item: Item, change: Change) -> text:
+    match change:
+        case Change.Add(count):
+            item.count += count
+            return f"added {count}, now {item.count}"
+        case Change.Remove(count) if count > item.count:
+            error(f"only {item.count} left", "StockError")
+        case Change.Remove(count):
+            item.count -= count
+            return f"removed {count}, now {item.count}"
+        case Change.Rename(name):
+            old = item.name
+            item.name = name
+            return f"{old} is now {name}"
+
+lamp = Item("lamp", 19.5, note="by the window")
+steps = [Change.Add(10), Change.Remove(3), Change.Remove(50), Change.Rename("desk lamp")]
+for step in steps:
+    try:
+        print(apply(lamp, step))
+    catch StockError as problem:
+        print("not possible:", problem)
+
+print(f"{lamp.name}: {lamp.count} pieces worth {lamp.value()}")
+
+for count in from_json("[12, \"twelve\", 2.5]"):
+    try:
+        lamp.count = count
+        print("count is", lamp.count)
+    catch TypeError as problem:
+        print(problem)

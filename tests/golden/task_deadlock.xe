@@ -1,0 +1,27 @@
+c = channel()
+try:
+    receive(c)
+catch DeadlockError as e:
+    print(e)
+fun stuck(c):
+    receive(c)
+t = spawn(stuck, c)
+try:
+    wait(t)
+catch e:
+    print(e)
+send(c, 1)
+print(wait(t))
+d = channel(1)
+send(d, 1)
+try:
+    send(d, 2)
+catch e:
+    print(e)
+close(d)
+print(receive(d), receive(d))
+try:
+    send(d, 2)
+catch e:
+    print(e)
+spawn(stuck, c)

@@ -1,0 +1,19 @@
+fun is_prime(n: int) -> boolean:
+    if n < 2:
+        return false
+    for d in range(2, isqrt(n) + 1):
+        if n % d == 0:
+            return false
+    return true
+
+fun count_primes(block):
+    start, stop = block
+    return length([n for n in range(start, stop) if is_prime(n)])
+
+size = 50000
+blocks = [[start, start + size] for start in range(0, 400000, size)]
+counts = parallel(count_primes, blocks)
+
+for block, count in zip(blocks, counts):
+    print(f"{block[0]:>6} to {block[1]:>6} {count:>6}")
+print("primes below 400000:", sum(counts))

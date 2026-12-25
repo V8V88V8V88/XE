@@ -48,7 +48,77 @@ score += 5
 print(score)
 ```
 
-A variable's type is fixed by its first assignment: after `score = 10`, assigning text to `score` is a compile error. There is no `const` keyword yet.
+A variable's type is fixed by its first assignment: after `score = 10`, assigning text to `score` is a compile error. A name defined with [`const`](./functions-and-scope#constants) cannot be assigned again.
+
+## Writing types
+
+You can leave types out, and most small programs do. When you want XE to hold a value to one type, write the type after a colon:
+
+```xe
+count: int = 0
+name: text = "Ada"
+best: int or none = none
+
+fun area(width: int, height: int) -> int:
+    return width * height
+```
+
+Parameters, results (after `->`), variables, constants, struct fields and the fields of enum variants can all have a type, and you can mix them with names that have none.
+
+| Type | Accepts |
+| --- | --- |
+| `int` | whole numbers |
+| `number` or `float` | any number |
+| `text` | text |
+| `boolean` | `true` and `false` |
+| `list`, `map`, `set` | that kind of collection, with any items |
+| `function` | functions and lambdas |
+| `none` | only `none` |
+| `any` | everything |
+| a struct or enum name | values of that struct or enum, such as `Point` or `shapes.Box` |
+
+Join types with `or` when a value can be one of several, as in `int or none`.
+
+### Values that may be none
+
+XE does not let you calculate with an `int or none` before you have checked it:
+
+```xe
+fun find(names: list, wanted: text) -> int or none:
+    for i, name in enumerate(names):
+        if name == wanted:
+            return i
+
+place = find(["Ada", "Bob"], "Bob")
+print(place + 1)
+```
+
+```text
+Error in main.xe at line 7, column 7: 'place' may be none here; check it first, for example with 'if place != none:'
+```
+
+After a check, the value can be used like any other:
+
+```xe
+if place != none:
+    print("number", place + 1)
+```
+
+Leaving early works too, as in `if place == none: return`, and so do `match`, `assert` and `if place:`. The last one also skips `0` and empty text. The check covers variables, parameters and function results that have a written type. Fields such as `node.next` are checked while the program runs, so put one into a typed variable first when you want the compiler to help: `next: Node or none = node.next`.
+
+A value that cannot fit is a compile error:
+
+```xe
+print(area("3", 4))
+```
+
+```text
+Error in main.xe at line 9, column 12: parameter 'width' of 'area' must be int, got text
+```
+
+When XE cannot know the type before the program runs, for example for an item of a list, it checks the value at that point and raises a `TypeError` with the same message. A whole number that came out of a calculation, such as `sqrt(16)`, counts as an `int`.
+
+The type of a variable belongs to the whole variable, so write it where the variable is first assigned. The items of a list or map have no types of their own yet: write `list`, not `list[int]`.
 
 ## Numbers
 

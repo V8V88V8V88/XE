@@ -193,8 +193,8 @@ print(convert([1, 2], "number"))
 
 ## Current limitations worth knowing
 
-- no threads or async (networking calls block until they finish)
-- structs must be defined at the top level of a module
+- no `async` functions; networking calls block the [task](/guide/concurrency) that makes them until they finish
+- enums must be defined at the top level of a module
 
 Knowing these limits makes it easier to write correct XE programs and to explain the language honestly.
 
@@ -202,7 +202,7 @@ Knowing these limits makes it easier to write correct XE programs and to explain
 
 When something goes wrong:
 
-1. start with `xe compile file.xe` and inspect the generated Rust if needed
+1. run it with the [debugger](/guide/debugging), which pauses at the line that failed and shows the variables
 2. reduce the program to the smallest failing example
 3. check scope first: a name assigned anywhere in a function is local to it unless declared `global` (or `nonlocal` in a nested function)
 4. check whether a conversion or index access is failing at runtime

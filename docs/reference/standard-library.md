@@ -162,22 +162,28 @@ it does not exist, and failing to open or write it raises an `IOError`.
 | `time()` | Seconds since 1970-01-01 UTC, with fractions |
 | `clock()` | Seconds from a clock that never goes backwards, for measuring durations |
 | `sleep(seconds)` | Pause the program |
-| `date()`, `date(timestamp)` | Parts of a moment as a map |
-| `format_date(timestamp, format)` | Format a moment as text |
-| `timestamp(year, month, day, hour, minute, second)` | Seconds since 1970 for a date (the time parts are optional) |
+| `date()`, `date(timestamp, zone)` | Parts of a moment as a map |
+| `format_date(timestamp, format, zone)` | Format a moment as text |
+| `timestamp(year, month, day, hour, minute, second, zone)` | Seconds since 1970 for a date (the time parts are optional) |
 
-Dates are in **UTC**; local time zones are not supported yet. `date` returns
+`zone` is `"local"` for the time zone of the computer, `"UTC"`, or an offset such as
+`"+05:30"`. Without it, dates are in **UTC**. `date` returns
 `{"year", "month", "day", "hour", "minute", "second", "weekday", "yearday"}`, where
 `weekday` is `0` for Monday through `6` for Sunday.
 
-`format_date` understands `%Y %y %m %d %e %H %M %S %j %a %A %b %B %F %T %s %%`:
+`format_date` understands `%Y %y %m %d %e %H %M %S %j %a %A %b %B %F %T %z %s %%`:
 
 ```xe
 start = clock()
-print(format_date(time(), "%A %d %B %Y, %H:%M UTC"))
+print(format_date(time(), "%A %d %B %Y, %H:%M", "local"))
+print(format_date(time(), "%F %T %z", "+05:30"))
 print(format_date(timestamp(2000, 2, 29), "%F"))   # 2000-02-29
 print(f"took {clock() - start:.3f} s")
 ```
+
+`"local"` follows daylight saving time. When clocks go back, an hour happens twice and
+`timestamp` picks the first one; when they go forward, a time that is skipped moves ahead by
+the same amount.
 
 ## Files and directories
 
@@ -330,6 +336,7 @@ token = base64_encode(random_bytes(24))             # for session ids, reset lin
 | `http_post(url, body, headers)` | Send a POST request with a text body |
 | `http_request(method, url, headers, body)` | Send any request |
 | `url_encode(text)`, `url_decode(text)` | Percent-encoding for URLs |
+| `html_escape(text)` | Text that is safe to put into an HTML page |
 
 `headers` is an optional map. Every request returns `{"status": ..., "headers": ..., "body": ...}`
 with header names in lower case. A status such as 404 is not an error; failing to get a
@@ -346,6 +353,78 @@ if response["status"] == 200:
     for user in from_json(response["body"]):
         print(user["name"])
 ```
+
+## HTTP server
+
+`http_serve(port, routes, host)` answers HTTP requests until the program is stopped. `routes`
+is a map from a method and path to the function that handles it. `host` defaults to
+`"127.0.0.1"`, which accepts requests from this computer only; pass `"0.0.0.0"` to accept
+them from the network.
+
+```xe
+fun home(request):
+    return "Welcome!"
+
+fun greet(request):
+    return {"hello": request["params"]["name"]}
+
+print("Open http://localhost:8080")
+http_serve(8080, {
+    "GET /": home,
+    "GET /hello/{name}": greet,
+})
+```
+
+A route such as `"/about"` without a method matches every method. `{name}` matches one part
+of the path, and `{path...}` at the end matches everything that is left. When several routes
+match, the one with the fewest placeholders at the start wins. Instead of a map you can pass one
+function, which then gets every request.
+
+The function gets the request as a map:
+
+| Key | Value |
+| --- | --- |
+| `"method"`, `"path"` | `"GET"`, `"/hello/Ada"` (decoded, without the query) |
+| `"params"` | The parts of the path matched by `{name}` |
+| `"query"` | The values after `?` in the URL |
+| `"headers"` | The headers, with names in lower case |
+| `"form"` | The fields of a submitted HTML form |
+| `"body"` | The body as text; use `from_json(request["body"])` for JSON |
+| `"client"` | The address of the client |
+
+What it returns becomes the response:
+
+| Returned value | Response |
+| --- | --- |
+| text | The text, as `text/plain` |
+| a list, struct or other map | The value as JSON |
+| `none` | An empty response with status 204 |
+| `{"status": 200, "headers": ..., "body": ...}` | Exactly that; `headers` and `body` can be left out |
+| `{"status": 200, "file": "logo.png"}` | The contents of a file, or 404 if it does not exist |
+
+To send HTML, set the content type, or return a `file` that ends in `.html`. Pass anything
+that came from a visitor through `html_escape()` first, so it cannot add its own tags:
+
+```xe
+fun page(title):
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": f"<h1>{html_escape(title)}</h1>",
+    }
+```
+
+Unknown paths get a 404 and wrong methods a 405. If a function fails, the client gets a plain
+500, the error is printed to standard error, and the server goes on.
+
+Requests are handled one at a time, so functions can safely change top-level variables. Slow
+clients do not hold up the others, but a slow function does: use [tasks](/guide/concurrency) for
+long work. A request can have a body of up to 10 MB and has to arrive within 30 seconds, and up to
+256 clients can be connected at once.
+
+Paths that try to leave their folder, with `..`, `//` or an encoded slash (`%2F`), are rejected,
+so it is safe to pass `{path...}` to `path_join`. For HTTPS, put the server behind a reverse
+proxy such as Caddy or nginx.
 
 ## TCP sockets
 
@@ -369,6 +448,21 @@ while true:
     tcp_send(client, f"you said: {line}\n")
     tcp_close(client)
 ```
+
+## Tasks and channels
+
+| Function | Purpose |
+| --- | --- |
+| `parallel(f, items, tasks)` | Call `f` on every item, several at a time, and return the results in order; `tasks` defaults to the number of processor cores |
+| `spawn(f, ...)` | Start `f` with the other arguments in a new task; returns the task |
+| `wait(task)` | Wait for a task, or a list of tasks, and return the result; raises the task's error if it failed |
+| `channel(limit)` | A new channel, holding at most `limit` values if given |
+| `send(channel, value)` | Put a copy of a value into a channel, waiting while it is full |
+| `receive(channel)` | Take the oldest value, waiting for one; `none` once the channel is closed and empty |
+| `close(channel)` | Say that no more values will be sent |
+
+A task works on copies of its arguments and of the top-level variables. See
+[Concurrency](/guide/concurrency) for examples.
 
 ## Regular expressions
 

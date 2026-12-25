@@ -7,11 +7,13 @@ xe compile <file.xe>
 xe compile <file.xe> -o <output>
 xe install [--to <directory>]
 xe run <file.xe> [arguments...]
+xe debug [-b <line>]... <file.xe> [arguments...]
 xe setup [-y]
 xe test [path]
 xe fmt [--check] [paths...]
 xe fmt -
 xe lsp
+xe debug-adapter
 xe update
 xe help
 ```
@@ -29,6 +31,13 @@ xe help
 - Arguments after the file name are passed to the program (read them with `args()`, or with `flags()` for options like `--count 3`)
 - The program's exit code becomes `xe run`'s exit code
 - Compiled programs are cached, so running unchanged code again skips `rustc`. The cache lives in `$XE_CACHE_DIR`, or `~/.cache/xe` (`%LOCALAPPDATA%\xe\cache` on Windows), and keeps the 50 most recent builds
+
+## `debug`
+
+- Runs the program step by step and shows its variables. [Debugging](/guide/debugging) lists the commands
+- Pauses on the first line of the file that runs, or runs on until the first breakpoint when there is a `-b <line>` or `-b <file.xe>:<line>`
+- Pauses at the line that failed when an error is not caught
+- The debugger writes to standard error, so the program's own output stays separate
 
 ## `test`
 
@@ -85,6 +94,10 @@ test result: ok. 2 passed; 0 failed
 - Warns about local variables that are never read and imports that are never used
 - Also answers the editor's requests for hover, completion, parameter hints, go to definition, references, rename, quick fixes, type hints, the outline, workspace symbols and formatting
 - See [editor support](../guide/editor-support.md) for VS Code, Neovim and other editors
+
+## `debug-adapter`
+
+- Starts the debugger for editors that speak the Debug Adapter Protocol. The editor starts it, like `xe lsp`
 
 ## Rust toolchain
 

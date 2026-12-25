@@ -28,8 +28,13 @@ These come from `xe lsp`, so they need XE 0.3.7 or newer:
 - **Formatting** with `xe fmt` (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>). Set `"editor.formatOnSave": true` to format every time you save.
 - In VS Code, a **▶ Run test** button above the first `test` block, which runs `xe test` on the file.
 
+These need XE 0.3.8 or newer:
+
+- A **debugger**: click next to a line number to add a breakpoint and press <kbd>F5</kbd>. See [Debugging](/guide/debugging).
+
 These work with any XE version:
 
+- A **▶** button that runs the file in a terminal
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, and function and struct definitions
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`
