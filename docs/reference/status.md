@@ -17,6 +17,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 ## New in v0.3.8
 
+Merry XEMas! 🎄
+
 *   **A debugger**: click next to a line in VS Code and press <kbd>F5</kbd> to pause there, look at the variables and go on one line at a time. `xe debug` does the same in the terminal. When the main program fails, the debugger stops at the line that failed with every variable still there. See [debugging](../guide/debugging.md).
 *   **Tasks and channels**: `parallel(f, items)` runs a function on many items at once and uses every processor core. `spawn` and `wait` start a single task and get its result, and channels pass values between tasks. Each task works on its own copy of the data, so tasks cannot change each other's variables. A program whose tasks all wait for each other stops with a `DeadlockError` instead of hanging. See [concurrency](../guide/concurrency.md).
 *   **HTTP server**: `http_serve(8080, {"GET /hello/{name}": greet})` answers web requests. Functions get the path, query, headers, form fields and body, and return text, a list or map to send as JSON, or a map with a `status` to set the headers or send a file. `html_escape` makes text safe to put into a page. See [HTTP server](standard-library.md#http-server).
