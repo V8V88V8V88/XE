@@ -3,10 +3,12 @@
 ## Commands
 
 ```text
+xe new <name>
 xe compile <file.xe>
 xe compile <file.xe> -o <output>
 xe install [--to <directory>]
 xe run <file.xe> [arguments...]
+xe run
 xe debug [-b <line>]... <file.xe> [arguments...]
 xe setup [-y]
 xe test [path]
@@ -17,6 +19,26 @@ xe debug-adapter
 xe update
 xe help
 ```
+
+## `new`
+
+`xe new hello` makes a folder `hello` with two files: `main.xe`, a small program with a test, and `xe.toml`, which says what the project is called and where it starts.
+
+```toml
+[project]
+name = "hello"
+version = "0.1.0"
+xe = "0.3.9"
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `name` | The name of the project: letters, digits, `-` and `_` |
+| `version` | The version of your program (optional) |
+| `main` | The file to run, `main.xe` if left out |
+| `xe` | The oldest XE version the project works with (optional) |
+
+Inside the project, `xe run` and `xe compile -o hello` need no file name. They look for `xe.toml` in the current folder and the ones above it. From elsewhere, name the folder: `xe run hello --count 3`. `xe compile` and `xe debug` take a folder too. A single file needs no `xe.toml`, and `xe run file.xe` never looks for one.
 
 ## `compile`
 

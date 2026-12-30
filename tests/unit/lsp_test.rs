@@ -363,6 +363,12 @@ fn completes_names_snippets_and_imports_even_while_the_line_does_not_parse() {
         ("fun g(a, b: trip", true),
         ("fun g(a) -> int or trip", true),
         ("    Circle(radius: trip", true),
+        ("q: list[trip", true),
+        ("q: map[text, list[trip", true),
+        ("q: list[list[int]] or trip", true),
+        ("fun g(a: list[int], b: map[text, trip", true),
+        ("q = list[trip", false),
+        ("q = [q, trip", false),
         ("q = {q: trip", false),
         ("q = sorted([1], lambda a, b: trip", false),
         ("q = a or trip", false),
@@ -901,6 +907,16 @@ fn written_types_show_up_in_the_editor() {
     assert!(hover.contains("struct Box:\\n    side: int"), "{hover}");
     let help = client.request(32, "textDocument/signatureHelp", at(&main, text, 5, "area(", 5)).to_string();
     assert!(help.contains("area(b: Box, scale: int or none) -> int"), "{help}");
+    let items = "struct Box:\n    side: int\nfun widest(boxes: list[Box], names: map[text, int]) -> list[Box]:\n    return boxes\nprint(widest([], {}))\n";
+    client.change(&main, items);
+    let hover = client.request(34, "textDocument/hover", at(&main, items, 4, "widest", 1)).to_string();
+    assert!(hover.contains("widest(boxes: list[Box], names: map[text, int]) -> list[Box]"), "{hover}");
+    let places = client.request(35, "textDocument/references", {
+        let mut params = at(&main, items, 0, "Box", 1);
+        params["context"] = serde_json::json!({"includeDeclaration": true});
+        params
+    });
+    assert_eq!(places.as_array().unwrap().len(), 3, "{places}");
     let typing = "struct Box:\n    side: int\nfun area(b: ";
     client.change(&main, typing);
     let names = labels(&client.request(33, "textDocument/completion", at(&main, typing, 2, "b: ", 3)));

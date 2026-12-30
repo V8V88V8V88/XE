@@ -466,10 +466,21 @@ fn collect_pattern_names(pattern: &Pattern, span: &Option<Span>, out: &mut Vec<(
 }
 
 fn type_names(annotation: &mut Option<TypeAnnotation>) -> impl Iterator<Item = &mut Expression> {
-    annotation.iter_mut().flat_map(|annotation| &mut annotation.options).filter_map(|option| match option {
-        TypeOption::Named(name) => Some(name),
-        TypeOption::Plain(_) => None,
-    })
+    let mut names = Vec::new();
+    if let Some(annotation) = annotation {
+        written_names(annotation, &mut names);
+    }
+    names.into_iter()
+}
+
+fn written_names<'a>(annotation: &'a mut TypeAnnotation, names: &mut Vec<&'a mut Expression>) {
+    for option in &mut annotation.options {
+        match option {
+            TypeOption::Named(name) => names.push(name),
+            TypeOption::Items(_, items) => items.iter_mut().for_each(|item| written_names(item, names)),
+            TypeOption::Plain(_) => {}
+        }
+    }
 }
 
 fn signature_names(types: &mut Signature) -> impl Iterator<Item = &mut Expression> {

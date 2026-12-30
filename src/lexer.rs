@@ -129,7 +129,8 @@ pub struct Lexer {
     pos: usize,
     line: usize,
     column: usize,
-    indent_stack: Vec<usize>,
+    indent_stack: Vec<(usize, String)>,
+    allow_mixed_tabs: bool,
     pending_tokens: Vec<Token>,
     at_line_start: bool,
     delimiter_depth: usize,
@@ -138,7 +139,7 @@ pub struct Lexer {
 impl Lexer {
     #[allow(dead_code)]
     pub fn new(source: &str) -> Self {
-        Self::new_with_source(source, None)
+        Self { allow_mixed_tabs: true, ..Self::new_with_source(source, None) }
     }
 
     pub fn new_with_source(source: &str, source_name: Option<String>) -> Self {
@@ -148,7 +149,8 @@ impl Lexer {
             pos: 0,
             line: 1,
             column: 1,
-            indent_stack: vec![0],
+            indent_stack: vec![(0, String::new())],
+            allow_mixed_tabs: false,
             pending_tokens: Vec::new(),
             at_line_start: true,
             delimiter_depth: 0,
@@ -162,7 +164,8 @@ impl Lexer {
             pos: 0,
             line,
             column,
-            indent_stack: vec![0],
+            indent_stack: vec![(0, String::new())],
+            allow_mixed_tabs: false,
             pending_tokens: Vec::new(),
             at_line_start: false,
             delimiter_depth: 1,
@@ -298,6 +301,7 @@ impl Lexer {
 
     fn handle_indentation(&mut self) -> XeResult<Option<Token>> {
         let mut indent = 0;
+        let start = self.pos;
         while !self.is_at_end() {
             match self.peek() {
                 ' ' => {
@@ -317,27 +321,46 @@ impl Lexer {
             return Ok(None);
         }
 
-        let current_indent = *self.indent_stack.last().unwrap();
-
-        if indent > current_indent {
-            self.indent_stack.push(indent);
+        let written: String = self.source[start..self.pos].iter().collect();
+        let (current_indent, current) = self.indent_stack.last().expect("the first level never ends");
+        if indent > *current_indent {
+            let mixed = !written.starts_with(current.as_str());
+            self.check_tabs(mixed, &written)?;
+            self.indent_stack.push((indent, written));
             return Ok(Some(self.make_token(TokenKind::Indent, self.line, 1)));
-        } else if indent < current_indent {
-            while self.indent_stack.len() > 1 && *self.indent_stack.last().unwrap() > indent {
-                self.indent_stack.pop();
-                self.pending_tokens
-                    .push(self.make_token(TokenKind::Dedent, self.line, 1));
-            }
-            if *self.indent_stack.last().unwrap() != indent {
-                return Err(XeError::new(
-                    XeErrorKind::InvalidIndentation,
-                    Some(self.make_span(self.line, 1)),
-                ));
-            }
-            return Ok(self.pending_tokens.pop());
         }
+        if !self.indent_stack.iter().any(|(level, _)| *level == indent) {
+            let levels: Vec<String> = self.indent_stack.iter().map(|(level, _)| level.to_string()).collect();
+            let (last, others) = levels.split_last().expect("the first level never ends");
+            let around = if others.is_empty() { last.clone() } else { format!("{} or {last}", others.join(", ")) };
+            let why = format!("this line is indented by {indent}, but the blocks around it by {around}");
+            return Err(XeError::new(XeErrorKind::InvalidIndentation(why), Some(self.make_span(self.line, 1))));
+        }
+        while self.indent_stack.last().is_some_and(|(level, _)| *level > indent) {
+            self.indent_stack.pop();
+            self.pending_tokens.push(self.make_token(TokenKind::Dedent, self.line, 1));
+        }
+        let mixed = self.indent_stack.last().is_some_and(|(_, current)| *current != written);
+        self.check_tabs(mixed, &written)?;
+        Ok(self.pending_tokens.pop())
+    }
 
-        Ok(None)
+    fn check_tabs(&self, mixed: bool, written: &str) -> XeResult<()> {
+        if !mixed || self.allow_mixed_tabs {
+            return Ok(());
+        }
+        let describe = |text: &str| match (text.contains('\t'), text.contains(' ')) {
+            (true, false) => "tabs",
+            (false, _) => "spaces",
+            (true, true) => "a mix of tabs and spaces",
+        };
+        let known = self.indent_stack.last().map_or("spaces", |(_, current)| describe(current));
+        let why = match describe(written) {
+            here if here == known => "tabs and spaces are in a different order than in the lines above".to_string(),
+            here => format!("this line starts with {here}, but the block around it with {known}"),
+        };
+        let why = format!("{why}; run 'xe fmt' to use spaces everywhere");
+        Err(XeError::new(XeErrorKind::InvalidIndentation(why), Some(self.make_span(self.line, 1))))
     }
 
     fn scan_string(&mut self) -> XeResult<Token> {

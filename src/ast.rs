@@ -148,6 +148,7 @@ impl PlainType {
 #[derive(Debug, Clone)]
 pub enum TypeOption {
     Plain(PlainType),
+    Items(PlainType, Vec<TypeAnnotation>),
     Named(Expression),
 }
 
@@ -160,6 +161,7 @@ pub struct TypeAnnotation {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CheckedOption {
     Plain(PlainType),
+    Items(PlainType, Vec<CheckedType>),
     Struct(String),
     Enum(String, Vec<String>),
 }
@@ -170,6 +172,55 @@ pub struct CheckedType {
     pub text: String,
 }
 
+fn agreed(verdicts: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+    let verdicts: Vec<Option<bool>> = verdicts.collect();
+    if verdicts.iter().all(|verdict| *verdict == Some(true)) {
+        Some(true)
+    } else if verdicts.iter().all(|verdict| *verdict == Some(false)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+impl CheckedOption {
+    fn name(&self) -> String {
+        match self {
+            CheckedOption::Plain(plain) => plain.name().to_string(),
+            CheckedOption::Items(kind, items) if items.iter().any(|item| item.options.is_empty()) => {
+                kind.name().to_string()
+            }
+            CheckedOption::Items(kind, items) => {
+                let items: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+                format!("{}[{}]", kind.name(), items.join(", "))
+            }
+            CheckedOption::Struct(name) | CheckedOption::Enum(name, _) => crate::error::demangle(name),
+        }
+    }
+
+    fn fits(&self, wanted: &CheckedOption) -> Option<bool> {
+        use CheckedOption::{Items, Plain};
+        use PlainType::{Any, Float, Int, Number};
+        match (self, wanted) {
+            (_, Plain(Any)) => Some(true),
+            (Plain(Any), _) => None,
+            (Plain(Int | Number | Float), Plain(Number | Float)) => Some(true),
+            (Plain(Number | Float), Plain(Int)) => None,
+            (Plain(known) | Items(known, _), Plain(kind)) => Some(known == kind),
+            (Plain(known), Items(kind, _)) => (known != kind).then_some(false),
+            (Items(known, _), Items(kind, _)) if known != kind => Some(false),
+            (Items(_, items), Items(_, wanted)) => {
+                let verdicts: Vec<Option<bool>> = items.iter().zip(wanted).map(|(item, wanted)| item.fits(wanted)).collect();
+                match verdicts.contains(&Some(false)) {
+                    true => Some(false),
+                    false => agreed(verdicts.into_iter()),
+                }
+            }
+            (known, wanted) => Some(known == wanted),
+        }
+    }
+}
+
 impl CheckedType {
     pub fn storage(&self) -> XeType {
         let [option] = self.options.as_slice() else {
@@ -178,7 +229,7 @@ impl CheckedType {
         match option {
             CheckedOption::Struct(name) => XeType::Struct(name.clone()),
             CheckedOption::Enum(name, _) => XeType::Enum(name.clone()),
-            CheckedOption::Plain(plain) => match plain {
+            CheckedOption::Plain(plain) | CheckedOption::Items(plain, _) => match plain {
                 PlainType::Int => XeType::Int,
                 PlainType::Number | PlainType::Float => XeType::Number,
                 PlainType::Text => XeType::Text,
@@ -192,7 +243,63 @@ impl CheckedType {
     }
 
     pub fn has(&self, plain: PlainType) -> bool {
-        self.options.contains(&CheckedOption::Plain(plain))
+        self.options.iter().any(|option| {
+            matches!(option, CheckedOption::Plain(known) | CheckedOption::Items(known, _) if *known == plain)
+        })
+    }
+
+    pub fn new(options: Vec<CheckedOption>) -> Self {
+        let names: Vec<String> = options.iter().map(CheckedOption::name).collect();
+        CheckedType { options, text: names.join(" or ") }
+    }
+
+    pub fn plain(plain: PlainType) -> Self {
+        CheckedType::new(vec![CheckedOption::Plain(plain)])
+    }
+
+    pub fn collection(kind: PlainType, items: Vec<CheckedType>) -> Self {
+        CheckedType::new(vec![CheckedOption::Items(kind, items)])
+    }
+
+    pub fn has_items(&self) -> bool {
+        !self.has(PlainType::Any) && self.options.iter().any(|option| matches!(option, CheckedOption::Items(..)))
+    }
+
+    pub fn only_items(&self) -> Option<(PlainType, &[CheckedType])> {
+        let mut options = self.options.iter().filter(|option| **option != CheckedOption::Plain(PlainType::None));
+        match (options.next(), options.next()) {
+            (Some(CheckedOption::Items(kind, items)), None) => Some((*kind, items)),
+            _ => None,
+        }
+    }
+
+    pub fn outer(&self) -> CheckedType {
+        let outer = |option: &CheckedOption| match option {
+            CheckedOption::Items(kind, _) => CheckedOption::Plain(*kind),
+            option => option.clone(),
+        };
+        CheckedType { options: self.options.iter().map(outer).collect(), text: self.text.clone() }
+    }
+
+    pub fn merge(mut self, other: CheckedType) -> CheckedType {
+        for option in other.options {
+            if !self.options.contains(&option) {
+                self.options.push(option);
+            }
+        }
+        CheckedType::new(self.options)
+    }
+
+    pub fn fits(&self, wanted: &CheckedType) -> Option<bool> {
+        let verdicts = self.options.iter().map(|option| {
+            let one = wanted.options.iter().map(|wanted| option.fits(wanted));
+            one.fold(Some(false), |best, verdict| match (best, verdict) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (None, _) | (_, None) => None,
+                _ => Some(false),
+            })
+        });
+        agreed(verdicts)
     }
 
     pub fn stores_integers(&self) -> bool {
@@ -785,6 +892,7 @@ pub enum TypedStatementKind {
         index: Box<TypedExpression>,
         value: Box<TypedExpression>,
         op: Option<BinaryOperator>,
+        check: Option<(Arc<CheckedType>, String)>,
     },
     FieldAssignment {
         object: TypedExpression,

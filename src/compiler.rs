@@ -1312,25 +1312,33 @@ impl ModuleCompiler {
         annotation: &Option<TypeAnnotation>,
         resolver: &Resolver,
     ) -> Result<Option<TypeAnnotation>, XeError> {
-        let Some(annotation) = annotation else {
-            return Ok(None);
-        };
+        annotation.as_ref().map(|annotation| self.rewrite_written_type(annotation, resolver)).transpose()
+    }
+
+    fn rewrite_written_type(&self, annotation: &TypeAnnotation, resolver: &Resolver) -> Result<TypeAnnotation, XeError> {
         let options = annotation
             .options
             .iter()
             .map(|option| {
                 Ok(match option {
                     TypeOption::Plain(plain) => TypeOption::Plain(*plain),
+                    TypeOption::Items(kind, items) => TypeOption::Items(
+                        *kind,
+                        items
+                            .iter()
+                            .map(|item| self.rewrite_written_type(item, resolver))
+                            .collect::<Result<_, XeError>>()?,
+                    ),
                     TypeOption::Named(name) => {
                         TypeOption::Named(self.rewrite_expression(name, resolver, &[HashSet::new()], None)?)
                     }
                 })
             })
             .collect::<Result<_, XeError>>()?;
-        Ok(Some(TypeAnnotation {
+        Ok(TypeAnnotation {
             options,
             span: annotation.span.clone(),
-        }))
+        })
     }
 
     fn rewrite_types(

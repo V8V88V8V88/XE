@@ -221,7 +221,20 @@ xe compile hello.xe -o hello.exe
 .\hello.exe
 ```
 
-### 4. Inspect Generated Rust Code
+### 4. Start a Project with `xe new`
+
+A program with several files is easier to keep in a project folder:
+
+```bash
+xe new hello
+cd hello
+xe run
+xe test
+```
+
+`xe run` finds the file to start from in `xe.toml`. See the [`new` command](/reference/cli#new).
+
+### 5. Inspect Generated Rust Code
 
 If you want to view the typed Rust code produced by the XE compiler:
 

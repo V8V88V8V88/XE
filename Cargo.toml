@@ -13,6 +13,7 @@ minisign-verify = "0.2"
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"
 serde_json = "1.0.157"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [[test]]
 name = "integration"

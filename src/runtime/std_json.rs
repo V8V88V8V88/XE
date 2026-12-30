@@ -178,7 +178,7 @@ impl XeJsonWriter {
                         XeKey::Text(s) => self.key(top, index, s),
                         other => {
                             let name = other.to_value().to_string();
-                            if map.get(&XeKey::Text(name.clone())).is_some() {
+                            if map.get(&XeKey::Text(XeStr::from(&name))).is_some() {
                                 xe_raise("ValueError", &format!(
                                     "cannot convert a map with both {} and {:?} as keys to JSON",
                                     name, name
@@ -464,7 +464,7 @@ impl XeJsonParser<'_> {
                         }
                     }
                     Some(XeJsonPartial::Object(map, key)) => {
-                        map.insert(XeKey::Text(std::mem::take(key)), value);
+                        map.insert(XeKey::Text(XeStr::from(std::mem::take(key))), value);
                         match self.peek() {
                             Some(b',') => {
                                 self.pos += 1;

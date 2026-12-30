@@ -43,6 +43,14 @@ fn is_optional(annotation: &TypeAnnotation) -> bool {
         && !annotation.options.iter().any(|option| plain(option, PlainType::Any))
 }
 
+fn mentions_optional(annotation: &TypeAnnotation) -> bool {
+    is_optional(annotation)
+        || annotation.options.iter().any(|option| match option {
+            TypeOption::Items(_, items) => items.iter().any(mentions_optional),
+            _ => false,
+        })
+}
+
 fn is_none(expression: &Expression) -> bool {
     matches!(expression.kind, ExpressionKind::None)
 }
@@ -125,7 +133,7 @@ fn join(a: Option<Unchecked>, b: Option<Unchecked>) -> Option<Unchecked> {
 impl Checker {
     fn collect(&mut self, statements: &[Statement], top_level: bool) {
         let note = |used: &mut bool, types: &[Option<TypeAnnotation>]| {
-            *used |= types.iter().flatten().any(is_optional);
+            *used |= types.iter().flatten().any(mentions_optional);
         };
         for statement in statements {
             match &statement.kind {
@@ -144,7 +152,7 @@ impl Checker {
             match &statement.kind {
                 StatementKind::Assignment { name, annotation: Some(annotation), .. }
                 | StatementKind::Const { name, annotation: Some(annotation), .. } => {
-                    self.used |= is_optional(annotation);
+                    self.used |= mentions_optional(annotation);
                     if top_level {
                         self.types.insert(name.clone(), annotation.clone());
                     }
@@ -314,6 +322,30 @@ impl Checker {
         self.set(name, known || optional && self.may_be_none(value));
     }
 
+    fn loop_items(&self, iterable: &Expression, count: usize) -> Vec<TypeAnnotation> {
+        let items = |value: &Expression| match &value.kind {
+            ExpressionKind::Identifier(name) => match self.types.get(name)?.options.as_slice() {
+                [TypeOption::Items(_, items)] => Some(items.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let called = match &iterable.kind {
+            ExpressionKind::MethodCall { object, method, function: None, args } if args.is_empty() => {
+                Some((method.as_str(), &**object))
+            }
+            ExpressionKind::FunctionCall { name, args } if args.len() == 1 => Some((name.as_str(), &args[0])),
+            _ => None,
+        };
+        let found = match (called, count) {
+            (Some(("items", map)), 2) => items(map),
+            (Some(("values", map)), 1) => items(map).map(|items| items.into_iter().skip(1).collect()),
+            (None, 1) => items(iterable),
+            _ => None,
+        };
+        found.unwrap_or_default()
+    }
+
     fn may_be_none(&self, value: &Expression) -> bool {
         let gives_none = |name: &str, given: usize| MAY_GIVE_NONE.contains(&name) && !(name == "get" && given > 2);
         match &value.kind {
@@ -321,6 +353,15 @@ impl Checker {
             ExpressionKind::FunctionCall { name, args } => gives_none(name, args.len()),
             ExpressionKind::MethodCall { method, function: None, args, .. } => gives_none(method, args.len() + 1),
             ExpressionKind::FieldAccess { field, .. } => self.optional_fields.contains(field),
+            ExpressionKind::Index { object, .. } => match &object.kind {
+                ExpressionKind::Identifier(name) => self.types.get(name).is_some_and(|known| {
+                    known.options.iter().any(|option| match option {
+                        TypeOption::Items(_, items) => items.last().is_some_and(is_optional),
+                        _ => false,
+                    })
+                }),
+                _ => false,
+            },
             ExpressionKind::Conditional { then_value, else_value, .. } => {
                 self.may_be_none(then_value) || self.may_be_none(else_value)
             }
@@ -438,7 +479,10 @@ impl Checker {
                 self.repeated(
                     statement,
                     |checker| {
-                        variables.iter().for_each(|name| checker.set(name, false));
+                        let items = checker.loop_items(iterable, variables.len());
+                        for (index, name) in variables.iter().enumerate() {
+                            checker.set(name, items.get(index).is_some_and(is_optional));
+                        }
                         checker.block(body);
                     },
                     |_| {},
@@ -610,7 +654,11 @@ impl Checker {
     fn position(&mut self, object: &Expression, index: &Expression) {
         let sequence = |annotation: &TypeAnnotation| {
             annotation.options.iter().all(|option| {
-                matches!(option, TypeOption::Plain(PlainType::List | PlainType::Text | PlainType::None))
+                matches!(
+                    option,
+                    TypeOption::Plain(PlainType::List | PlainType::Text | PlainType::None)
+                        | TypeOption::Items(PlainType::List, _)
+                )
             })
         };
         self.need(object);

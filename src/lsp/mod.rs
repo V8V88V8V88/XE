@@ -518,9 +518,10 @@ impl Server {
         };
         let line = document.text.lines().nth(position.position.line as usize).unwrap_or("");
         let before: String = line.chars().take(start).collect();
-        let mut before = before.trim();
+        let mut before = outside_item_types(before.trim());
         while let Some(options) = before.strip_suffix("or").filter(|options| options.ends_with(' ')) {
-            before = options.trim_end().trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.').trim_end();
+            before = without_item_types(options.trim_end());
+            before = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.').trim_end();
         }
         if before.ends_with("->") {
             return true;
@@ -1326,6 +1327,48 @@ fn percent_decode(text: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+fn without_item_types(before: &str) -> &str {
+    let mut depth = 0;
+    let open = before.char_indices().rev().find(|(_, c)| {
+        match c {
+            ']' => depth += 1,
+            '[' => depth -= 1,
+            _ => {}
+        }
+        depth <= 0
+    });
+    match open {
+        Some((at, '[')) => before[..at].trim_end(),
+        _ => before,
+    }
+}
+
+fn outside_item_types(before: &str) -> &str {
+    let mut rest = before;
+    loop {
+        let mut depth = 0;
+        let open = rest.char_indices().rev().find(|(_, c)| {
+            match c {
+                ']' | ')' | '}' => depth += 1,
+                '[' | '(' | '{' if depth > 0 => depth -= 1,
+                '[' | '(' | '{' => return true,
+                _ => {}
+            }
+            false
+        });
+        let Some((at, '[')) = open else {
+            return rest;
+        };
+        let Some(outer) = ["list", "set", "map"].iter().find_map(|kind| rest[..at].strip_suffix(kind)) else {
+            return rest;
+        };
+        if outer.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.') {
+            return rest;
+        }
+        rest = outer.trim_end();
+    }
 }
 
 fn in_parameters(before: &str) -> bool {

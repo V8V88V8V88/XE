@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("Usage: xe debug [-b LINE]... <file.xe> [arguments...]");
         return 1;
     };
-    let entry = PathBuf::from(file);
+    let entry = crate::program_or_exit(Some(file)).0;
     let rustc = crate::ensure_rustc_available();
     let program = match Program::build(&rustc, &entry) {
         Ok(program) => program,

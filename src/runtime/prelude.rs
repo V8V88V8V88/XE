@@ -1,4 +1,4 @@
-// XE runtime. This file is copied verbatim to the top of every compiled XE program;
+// XE runtime. The parts of this file that a program uses go to the top of its Rust code;
 // the generated code after it defines `XE_LOCATIONS` and calls `xe_start`.
 #![recursion_limit = "4096"]
 #![allow(
@@ -550,6 +550,27 @@ impl XeStr {
         }
     }
 
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            XeStr::Inline { len, bytes } => &bytes[..*len as usize],
+            XeStr::Shared(data) => data.text.as_bytes(),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            XeStr::Inline { len, .. } => *len as usize,
+            XeStr::Shared(data) => data.text.len(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     fn into_string(self) -> String {
         match self {
             XeStr::Inline { .. } => self.as_str().to_string(),
@@ -713,8 +734,13 @@ impl From<XeStr> for String {
 }
 
 impl PartialEq for XeStr {
+    #[inline]
     fn eq(&self, other: &XeStr) -> bool {
-        self.as_str() == other.as_str()
+        match (self, other) {
+            (XeStr::Inline { len: a, bytes: left }, XeStr::Inline { len: b, bytes: right }) => a == b && left == right,
+            (XeStr::Shared(a), XeStr::Shared(b)) if Rc::ptr_eq(a, b) => true,
+            _ => self.as_bytes() == other.as_bytes(),
+        }
     }
 }
 
@@ -722,13 +748,13 @@ impl Eq for XeStr {}
 
 impl PartialEq<str> for XeStr {
     fn eq(&self, other: &str) -> bool {
-        self.as_str() == other
+        self.as_bytes() == other.as_bytes()
     }
 }
 
 impl PartialEq<&str> for XeStr {
     fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
+        self.as_bytes() == other.as_bytes()
     }
 }
 
@@ -740,13 +766,14 @@ impl PartialOrd for XeStr {
 
 impl Ord for XeStr {
     fn cmp(&self, other: &XeStr) -> std::cmp::Ordering {
-        self.as_str().cmp(other.as_str())
+        self.as_bytes().cmp(other.as_bytes())
     }
 }
 
 impl std::hash::Hash for XeStr {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state)
+        state.write(self.as_bytes());
+        state.write_u8(0xff);
     }
 }
 
@@ -769,7 +796,7 @@ enum XeKey {
     Int(i64),
     Float(XeFloatKey),
     Frac(i64, u32),
-    Text(String),
+    Text(XeStr),
     Boolean(bool),
     Pair(i64, i64),
     Whole(Box<[i64]>),
@@ -818,7 +845,11 @@ impl std::hash::Hash for XeEnumKey {
 }
 
 impl XeKey {
+    #[inline]
     fn from_value(value: &XeValue) -> XeKey {
+        if let XeValue::Text(text) = value {
+            return XeKey::Text(text.clone());
+        }
         XeKey::try_from_value(value).unwrap_or_else(|problem| xe_raise("TypeError", &problem))
     }
 
@@ -841,7 +872,7 @@ impl XeKey {
                     number: *n,
                 })),
             },
-            XeValue::Text(s) => Ok(XeKey::Text(s.as_str().to_string())),
+            XeValue::Text(s) => Ok(XeKey::Text(s.clone())),
             XeValue::Boolean(b) => Ok(XeKey::Boolean(*b)),
             XeValue::List(items) => {
                 let address = Rc::as_ptr(items) as usize;
@@ -900,7 +931,7 @@ impl XeKey {
             XeKey::Int(i) => XeValue::Number(XeNum::Int(*i)),
             XeKey::Float(key) => XeValue::Number(key.number),
             XeKey::Frac(n, d) => XeValue::Number(XeNum::Frac(*n, *d)),
-            XeKey::Text(s) => XeValue::from(s.as_str()),
+            XeKey::Text(s) => XeValue::Text(s.clone()),
             XeKey::Boolean(b) => XeValue::Boolean(*b),
             XeKey::List(keys) => xe_list(keys.iter().map(XeKey::to_value).collect()),
             XeKey::Enum(key) => key.value.clone(),
@@ -1371,6 +1402,7 @@ impl XeValue {
 enum XeItems {
     Ints(VecDeque<i64>),
     Floats(VecDeque<f64>),
+    Booleans(VecDeque<bool>),
     Any(VecDeque<XeValue>),
 }
 
@@ -1396,6 +1428,7 @@ macro_rules! xe_each_kind {
         match $items {
             XeItems::Ints($list) => $body,
             XeItems::Floats($list) => $body,
+            XeItems::Booleans($list) => $body,
             XeItems::Any($list) => $body,
         }
     };
@@ -1423,6 +1456,15 @@ impl XeItems {
                         return XeItems::Floats(floats);
                     }
                 }
+                XeValue::Boolean(_) => {
+                    let booleans = items.iter().map(|item| match item {
+                        XeValue::Boolean(b) => Some(*b),
+                        _ => None,
+                    });
+                    if let Some(booleans) = booleans.collect() {
+                        return XeItems::Booleans(booleans);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1443,6 +1485,7 @@ impl XeItems {
         match self {
             XeItems::Ints(items) => XeItemRef::Own(XeValue::Number(XeNum::Int(items[position]))),
             XeItems::Floats(items) => XeItemRef::Own(XeValue::Number(XeNum::Float(items[position]))),
+            XeItems::Booleans(items) => XeItemRef::Own(XeValue::Boolean(items[position])),
             XeItems::Any(items) => XeItemRef::Shared(&items[position]),
         }
     }
@@ -1452,6 +1495,7 @@ impl XeItems {
         match self {
             XeItems::Ints(items) => XeValue::Number(XeNum::Int(items[position])),
             XeItems::Floats(items) => XeValue::Number(XeNum::Float(items[position])),
+            XeItems::Booleans(items) => XeValue::Boolean(items[position]),
             XeItems::Any(items) => items[position].clone(),
         }
     }
@@ -1481,6 +1525,7 @@ impl XeItems {
             (XeItems::Any(items), _) => items[position] = value,
             (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => items[position] = *n,
             (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => items[position] = *n,
+            (XeItems::Booleans(items), XeValue::Boolean(b)) => items[position] = *b,
             _ => self.any()[position] = value,
         }
     }
@@ -1501,6 +1546,7 @@ impl XeItems {
             (XeItems::Any(items), _) if !items.is_empty() => return items.push_back(value),
             (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => return items.push_back(*n),
             (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => return items.push_back(*n),
+            (XeItems::Booleans(items), XeValue::Boolean(b)) => return items.push_back(*b),
             _ => {}
         }
         if !self.is_empty() {
@@ -1509,6 +1555,7 @@ impl XeItems {
         *self = match value {
             XeValue::Number(XeNum::Int(n)) => XeItems::Ints(VecDeque::from([n])),
             XeValue::Number(XeNum::Float(n)) => XeItems::Floats(VecDeque::from([n])),
+            XeValue::Boolean(b) => XeItems::Booleans(VecDeque::from([b])),
             value => XeItems::Any(VecDeque::from([value])),
         };
     }
@@ -1517,6 +1564,7 @@ impl XeItems {
         match self {
             XeItems::Ints(items) => items.pop_back().map(XeValue::from),
             XeItems::Floats(items) => items.pop_back().map(XeValue::from),
+            XeItems::Booleans(items) => items.pop_back().map(XeValue::from),
             XeItems::Any(items) => items.pop_back(),
         }
     }
@@ -1525,6 +1573,7 @@ impl XeItems {
         match (&mut *self, &value) {
             (XeItems::Ints(items), XeValue::Number(XeNum::Int(n))) => items.insert(position, *n),
             (XeItems::Floats(items), XeValue::Number(XeNum::Float(n))) => items.insert(position, *n),
+            (XeItems::Booleans(items), XeValue::Boolean(b)) => items.insert(position, *b),
             _ => self.any().insert(position, value),
         }
     }
@@ -1533,6 +1582,7 @@ impl XeItems {
         match self {
             XeItems::Ints(items) => items.remove(position).map(XeValue::from),
             XeItems::Floats(items) => items.remove(position).map(XeValue::from),
+            XeItems::Booleans(items) => items.remove(position).map(XeValue::from),
             XeItems::Any(items) => items.remove(position),
         }
     }
@@ -1549,6 +1599,7 @@ impl XeItems {
         match self {
             XeItems::Ints(items) => XeItems::Ints(items.range(start..end).copied().collect()),
             XeItems::Floats(items) => XeItems::Floats(items.range(start..end).copied().collect()),
+            XeItems::Booleans(items) => XeItems::Booleans(items.range(start..end).copied().collect()),
             XeItems::Any(items) => XeItems::Any(items.range(start..end).cloned().collect()),
         }
     }
@@ -1561,6 +1612,7 @@ impl XeItems {
         match (&mut *self, other) {
             (XeItems::Ints(items), XeItems::Ints(more)) => items.extend(more),
             (XeItems::Floats(items), XeItems::Floats(more)) => items.extend(more),
+            (XeItems::Booleans(items), XeItems::Booleans(more)) => items.extend(more),
             (XeItems::Any(items), XeItems::Any(more)) => items.extend(more.iter().cloned()),
             _ if other.is_empty() => {}
             _ => self.any().extend(other.to_vec()),
@@ -1796,7 +1848,7 @@ fn xe_call_method(
     let field = match &object {
         _ if !field_first || method.is_some() => None,
         XeValue::Struct(value) => value.borrow().get(name).cloned(),
-        XeValue::Map(map) => map.borrow().get(&XeKey::Text(name.to_string())).cloned(),
+        XeValue::Map(map) => map.borrow().get(&XeKey::Text(XeStr::from(name))).cloned(),
         _ => None,
     };
     if let Some(function) = field {
@@ -2262,9 +2314,11 @@ fn xe_repeat_list(items: &Rc<RefCell<XeItems>>, times: XeNum) -> XeValue {
     xe_list_of(match &*items.borrow() {
         XeItems::Ints(items) => XeItems::Ints(repeat(items, times)),
         XeItems::Floats(items) => XeItems::Floats(repeat(items, times)),
+        XeItems::Booleans(items) => XeItems::Booleans(repeat(items, times)),
         XeItems::Any(items) if items.len() == 1 => match &items[0] {
             XeValue::Number(XeNum::Int(n)) => XeItems::Ints(repeat(&VecDeque::from([*n]), times)),
             XeValue::Number(XeNum::Float(n)) => XeItems::Floats(repeat(&VecDeque::from([*n]), times)),
+            XeValue::Boolean(b) => XeItems::Booleans(repeat(&VecDeque::from([*b]), times)),
             _ => XeItems::Any(repeat(items, times)),
         },
         XeItems::Any(items) => XeItems::Any(repeat(items, times)),
@@ -2462,6 +2516,7 @@ fn xe_compare_any(left: &XeValue, right: &XeValue, op: &str) -> bool {
     }
 }
 
+#[inline]
 fn xe_truthy(value: &XeValue) -> bool {
     match value {
         XeValue::None => false,
@@ -2637,6 +2692,7 @@ fn xe_item_number(object: &XeValue, index: XeNum) -> Option<XeNum> {
             match &*items {
                 XeItems::Ints(items) => Some(XeNum::Int(items[position])),
                 XeItems::Floats(items) => Some(XeNum::Float(items[position])),
+                XeItems::Booleans(_) => None,
                 XeItems::Any(items) => xe_number(&items[position]),
             }
         }
@@ -2666,6 +2722,10 @@ fn xe_peek_index<R>(object: &XeValue, index: XeNum, read: impl FnOnce(&XeValue) 
             }
             XeItems::Floats(items) => {
                 number = std::mem::ManuallyDrop::new(XeValue::Number(XeNum::Float(items[position])));
+                &*number
+            }
+            XeItems::Booleans(items) => {
+                number = std::mem::ManuallyDrop::new(XeValue::Boolean(items[position]));
                 &*number
             }
         };
@@ -2699,6 +2759,18 @@ fn xe_set_index_num(object: &XeValue, index: XeNum, value: XeValue) {
         }
         _ => xe_set_index(object, XeValue::Number(index), value),
     }
+}
+
+#[inline(always)]
+fn xe_set_index_boolean(object: &XeValue, index: XeNum, value: bool) {
+    if let XeValue::List(items) = object
+        && let XeItems::Booleans(items) = &mut *items.borrow_mut()
+    {
+        let position = xe_list_slot(items.len(), index, "list");
+        items[position] = value;
+        return;
+    }
+    xe_set_index_num(object, index, XeValue::Boolean(value));
 }
 
 #[inline(always)]
@@ -2806,7 +2878,7 @@ fn xe_get_field(object: &XeValue, field: &str) -> XeValue {
         }
         XeValue::Map(map) => map
             .borrow()
-            .get(&XeKey::Text(field.to_string()))
+            .get(&XeKey::Text(XeStr::from(field)))
             .cloned()
             .unwrap_or_else(|| xe_raise("KeyError", &format!("map has no key \"{}\"", field))),
         other => xe_raise("AttributeError", &format!(
@@ -2840,7 +2912,7 @@ fn xe_set_field(object: &XeValue, field: &str, mut value: XeValue) {
                 None => xe_raise("AttributeError", &format!("struct '{}' has no field '{}'", name, field)),
             }
         }
-        XeValue::Map(map) => map.borrow_mut().insert(XeKey::Text(field.to_string()), value),
+        XeValue::Map(map) => map.borrow_mut().insert(XeKey::Text(XeStr::from(field)), value),
         other => xe_raise("AttributeError", &format!(
             "cannot set field '{}' on a {} value",
             field,
@@ -2939,9 +3011,67 @@ fn xe_wrong_type(what: &str, wanted: &str, value: &XeValue) -> ! {
     let got = match value {
         XeValue::Number(number) if wanted != "text" => number.to_string(),
         XeValue::Struct(object) => object.borrow().shape.name.to_string(),
+        other if wanted.contains(&format!("{}[", other.type_name())) => {
+            format!("a {} with other items", other.type_name())
+        }
         other => other.type_name().to_string(),
     };
     xe_raise("TypeError", &format!("{what} must be {wanted}, got {got}"))
+}
+
+type XeMisfit = Option<(String, usize, XeValue)>;
+
+fn xe_list_misfit(value: &XeValue, fits: impl Fn(&XeValue) -> bool) -> XeMisfit {
+    let XeValue::List(items) = value else {
+        return None;
+    };
+    let items = items.borrow();
+    let same = match &*items {
+        XeItems::Ints(_) => fits(&XeValue::Number(XeNum::Int(0))),
+        XeItems::Floats(_) => fits(&XeValue::Number(XeNum::Float(0.5))),
+        XeItems::Booleans(_) => fits(&XeValue::Boolean(true)),
+        XeItems::Any(_) => false,
+    };
+    if same {
+        return None;
+    }
+    let position = items.iter().position(|item| !fits(&item))?;
+    Some((format!("the item at index {position}"), 0, items.value(position)))
+}
+
+fn xe_set_misfit(value: &XeValue, fits: impl Fn(&XeValue) -> bool) -> XeMisfit {
+    let XeValue::Set(items) = value else {
+        return None;
+    };
+    let items = items.borrow();
+    let wrong = items.iter().map(|(key, _)| key.to_value()).find(|item| !fits(item))?;
+    Some(("an item".to_string(), 0, wrong))
+}
+
+fn xe_map_misfit(
+    value: &XeValue,
+    key_fits: impl Fn(&XeValue) -> bool,
+    value_fits: impl Fn(&XeValue) -> bool,
+) -> XeMisfit {
+    let XeValue::Map(entries) = value else {
+        return None;
+    };
+    for (key, value) in entries.borrow().iter() {
+        let key = key.to_value();
+        if !key_fits(&key) {
+            return Some(("a key".to_string(), 0, key));
+        }
+        if !value_fits(value) {
+            return Some((format!("the value for the key {}", XeItem(&key)), 1, value.clone()));
+        }
+    }
+    None
+}
+
+#[cold]
+#[inline(never)]
+fn xe_wrong_item(what: &str, wanted: &[&str], part: String, which: usize, value: &XeValue) -> ! {
+    xe_wrong_type(&format!("{part} of {what}"), wanted[which], value)
 }
 
 #[inline]
@@ -2952,11 +3082,43 @@ fn xe_typed_whole(value: XeNum, what: &str) -> i64 {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn xe_typed_int(value: &XeValue, what: &str) -> i64 {
+    match value {
+        XeValue::Number(XeNum::Int(whole)) => *whole,
+        other => xe_typed_other_int(other, what),
+    }
+}
+
+#[inline(never)]
+fn xe_typed_other_int(value: &XeValue, what: &str) -> i64 {
     match value {
         XeValue::Number(number) => xe_typed_whole(*number, what),
         other => xe_wrong_type(what, "int", other),
+    }
+}
+
+#[inline(always)]
+fn xe_loop_int(value: XeValue, what: &str) -> i64 {
+    match value {
+        XeValue::Number(XeNum::Int(whole)) => whole,
+        other => xe_typed_other_int(&other, what),
+    }
+}
+
+#[inline(always)]
+fn xe_item_int(object: &XeValue, index: XeNum, what: &str) -> i64 {
+    match xe_item_number(object, index) {
+        Some(XeNum::Int(whole)) => whole,
+        _ => xe_typed_other_int(&xe_index_num(object, index), what),
+    }
+}
+
+#[inline(always)]
+fn xe_item_typed_number(object: &XeValue, index: XeNum, what: &str, wanted: &str) -> XeNum {
+    match xe_item_number(object, index) {
+        Some(number) => number,
+        None => xe_wrong_type(what, wanted, &xe_index_num(object, index)),
     }
 }
 
@@ -3594,7 +3756,7 @@ fn xe_builtin_sort(list: &XeValue) -> XeValue {
             items.make_contiguous().sort_by(|a, b| XeNum::Float(*a).total_cmp(XeNum::Float(*b)));
             return list.clone();
         }
-        XeItems::Any(_) => {}
+        XeItems::Booleans(_) | XeItems::Any(_) => {}
     }
     let mut sorted = items.borrow().to_vec();
     let mut failed = None;

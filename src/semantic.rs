@@ -5,6 +5,10 @@ use crate::ast::*;
 use crate::builtins::{Builtin, StdModule};
 use crate::error::{Span, XeError, XeErrorKind, XeResult};
 
+mod items;
+
+use items::{LoopVariables, assigned_in};
+
 /// Analyzes a linked program, then tries to give function parameters and return
 /// values native types (see [`optimize`]). The result is always equivalent to the
 /// conservative analysis; typing is only made more precise when that is provably safe.
@@ -296,6 +300,7 @@ fn seeds_from(report: &Report, demoted: &Demoted) -> Seeds {
 struct SymbolInfo {
     ty: XeType,
     annotation: Option<Arc<CheckedType>>,
+    item: Option<Arc<CheckedType>>,
     defined_at: Span,
     /// False for a module-level variable that is known to exist but whose first
     /// assignment (which fixes its type) has not been analyzed yet.
@@ -723,7 +728,7 @@ impl SemanticAnalyzer {
             if let Some(info) = self.functions.get(name) {
                 let index = info.params.len() - defaults.len() + index;
                 if let Some(Some(wanted)) = info.types.get(index) {
-                    reject_wrong_type(&value, wanted, &info.describe(name, index), &default.span)?;
+                    self.fits(&value, wanted, &info.describe(name, index), &default.span)?;
                 }
             }
             typed.push(if value.ty.is_scalar() {
@@ -903,7 +908,7 @@ impl SemanticAnalyzer {
             }
             StatementKind::While { condition, body } => {
                 let condition = self.analyze_condition(condition)?;
-                let body = self.analyze_loop_body(body, &[], &stmt.span)?;
+                let body = self.analyze_loop_body(body, &[], &[], &stmt.span)?;
                 TypedStatementKind::While { condition, body }
             }
             StatementKind::Repeat { count, body } => {
@@ -911,7 +916,7 @@ impl SemanticAnalyzer {
                 let count = self
                     .coerce(count, &XeType::Number)
                     .map_err(|got| type_mismatch("number", got, &stmt.span))?;
-                let body = self.analyze_loop_body(body, &[], &stmt.span)?;
+                let body = self.analyze_loop_body(body, &[], &[], &stmt.span)?;
                 TypedStatementKind::Repeat { count, body }
             }
             StatementKind::For {
@@ -919,11 +924,13 @@ impl SemanticAnalyzer {
                 iterable,
                 body,
             } => {
-                let (typed_iter, variables) = self.loop_variables(variables, iterable, &stmt.span)?;
+                let changed = assigned_in(body);
+                let LoopVariables { iterable: typed_iter, variables, items } =
+                    self.loop_variables(variables, iterable, &changed, &stmt.span)?;
                 for (name, ty) in &variables {
                     self.record_var_type(name, ty);
                 }
-                let body = self.analyze_loop_body(body, &variables, &stmt.span)?;
+                let body = self.analyze_loop_body(body, &variables, &items, &stmt.span)?;
 
                 TypedStatementKind::For {
                     variables,
@@ -1361,12 +1368,7 @@ impl SemanticAnalyzer {
                 ));
             }
         }
-        Ok(TypedStatementKind::IndexAssignment {
-            object: typed_object,
-            index: Box::new(self.coerce_to_dynamic(typed_index)),
-            value: Box::new(self.coerce_to_dynamic(typed_value)),
-            op,
-        })
+        self.item_assignment(typed_object, typed_index, typed_value, op, span)
     }
 
     fn field_assignment(
@@ -1385,7 +1387,7 @@ impl SemanticAnalyzer {
             && let Some(index) = info.param_names.iter().position(|known| known == field)
             && let Some(Some(wanted)) = info.types.get(index)
         {
-            reject_wrong_type(&typed_value, wanted, &info.describe(name, index), span)?;
+            self.fits(&typed_value, wanted, &info.describe(name, index), span)?;
         }
         Ok(TypedStatementKind::FieldAssignment {
             object: typed_object,
@@ -1399,8 +1401,9 @@ impl SemanticAnalyzer {
         &mut self,
         variables: &[String],
         iterable: &Expression,
+        changed: &HashSet<String>,
         span: &Span,
-    ) -> XeResult<(TypedExpression, Vec<(String, XeType)>)> {
+    ) -> XeResult<LoopVariables> {
         check_unique_names(variables, span)?;
         let typed_iter = self.analyze_expression(iterable)?;
         let is_range = matches!(
@@ -1434,26 +1437,29 @@ impl SemanticAnalyzer {
                 Some(iterable.span.clone()),
             ));
         }
-        let typed_variables = if variables.len() == 1 {
-            vec![(variables[0].clone(), item_type)]
-        } else {
-            variables
-                .iter()
-                .map(|name| (name.clone(), XeType::Unknown))
-                .collect()
+        let items = match item_type {
+            XeType::Unknown => self.loop_items(&typed_iter, variables, changed),
+            _ => vec![None; variables.len()],
         };
-        Ok((typed_iter, typed_variables))
+        let typed_variables = variables
+            .iter()
+            .zip(&items)
+            .map(|(name, item)| (name.clone(), item.as_ref().map_or(item_type.clone(), CheckedType::storage)))
+            .collect();
+        Ok(LoopVariables { iterable: typed_iter, variables: typed_variables, items })
     }
 
-    fn variable_scope(variables: &[(String, XeType)], span: &Span) -> Scope {
+    fn variable_scope(variables: &[(String, XeType)], items: &[Option<CheckedType>], span: &Span) -> Scope {
         Scope {
             kind: ScopeKind::Loop,
             vars: variables
                 .iter()
-                .map(|(name, ty)| {
+                .zip(items)
+                .map(|((name, ty), item)| {
                     (name.clone(), SymbolInfo {
                         ty: ty.clone(),
                         annotation: None,
+                        item: item.clone().map(Arc::new),
                         defined_at: span.clone(),
                         declared: true,
                     })
@@ -1468,13 +1474,14 @@ impl SemanticAnalyzer {
         &mut self,
         body: &[Statement],
         variables: &[(String, XeType)],
+        items: &[Option<CheckedType>],
         span: &Span,
     ) -> XeResult<Vec<TypedStatement>> {
         let before = self.flow();
         self.loop_depth += 1;
         let has_variables = !variables.is_empty();
         if has_variables {
-            self.scopes.push(Self::variable_scope(variables, span));
+            self.scopes.push(Self::variable_scope(variables, items, span));
         }
         let typed = self.analyze_statements(body);
         if has_variables {
@@ -1502,6 +1509,7 @@ impl SemanticAnalyzer {
             vars.insert(param.clone(), SymbolInfo {
                 ty: ty.clone(),
                 annotation: annotation.clone(),
+                item: None,
                 defined_at: span.clone(),
                 declared: true,
             });
@@ -1551,7 +1559,8 @@ impl SemanticAnalyzer {
                 return_type = wanted.storage();
             }
         }
-        let checks = parameter_checks(params, &param_types, &types, &state.display, span);
+        let mut checks = parameter_checks(params, &param_types, &types, &state.display, span);
+        checks.retain(|check| !check.wanted.has_items());
         if !checks.is_empty() {
             typed_body.insert(0, TypedStatement {
                 kind: TypedStatementKind::Checks(checks),
@@ -1609,6 +1618,7 @@ impl SemanticAnalyzer {
                 (name, SymbolInfo {
                     ty: XeType::Unknown,
                     annotation,
+                    item: None,
                     defined_at: span.clone(),
                     declared: false,
                 })
@@ -1690,7 +1700,7 @@ impl SemanticAnalyzer {
                     _ => body,
                 };
                 let outer = self.function.as_ref().map_or("", |outer| outer.display.as_str());
-                reject_wrong_type(value, wanted, &parameter_label(&params[index], &format!("{outer}.{name}"), false), &default.span)?;
+                self.fits(value, wanted, &parameter_label(&params[index], &format!("{outer}.{name}"), false), &default.span)?;
             }
             typed_defaults.push(typed);
         }
@@ -1713,6 +1723,7 @@ impl SemanticAnalyzer {
             vars.insert(param.clone(), SymbolInfo {
                 ty: XeType::Unknown,
                 annotation: annotation.clone(),
+                item: None,
                 defined_at: span.clone(),
                 declared: true,
             });
@@ -2027,6 +2038,7 @@ impl SemanticAnalyzer {
                 let info = SymbolInfo {
                     ty: value.ty.clone(),
                     annotation: None,
+                    item: None,
                     defined_at: span.clone(),
                     declared: true,
                 };
@@ -2069,31 +2081,29 @@ impl SemanticAnalyzer {
 
     fn checked_type(&self, annotation: &TypeAnnotation) -> XeResult<CheckedType> {
         let mut options = Vec::with_capacity(annotation.options.len());
-        let mut names = Vec::with_capacity(annotation.options.len());
         for option in &annotation.options {
-            match option {
-                TypeOption::Plain(plain) => {
-                    options.push(CheckedOption::Plain(*plain));
-                    names.push(plain.name().to_string());
+            options.push(match option {
+                TypeOption::Plain(plain) => CheckedOption::Plain(*plain),
+                TypeOption::Items(kind, items) => {
+                    let items = items.iter().map(|item| self.checked_type(item)).collect::<XeResult<Vec<_>>>()?;
+                    match items.iter().all(|item| item.has(PlainType::Any)) {
+                        true => CheckedOption::Plain(*kind),
+                        false => CheckedOption::Items(*kind, items),
+                    }
                 }
                 TypeOption::Named(expression) => {
                     let known = match &expression.kind {
                         ExpressionKind::Identifier(name) => self.type_names.get(name),
                         _ => None,
                     };
-                    let name = crate::error::demangle(&type_path(expression));
                     let Some(known) = known else {
-                        return Err(unknown_type(&name, &expression.span));
+                        return Err(unknown_type(&crate::error::demangle(&type_path(expression)), &expression.span));
                     };
-                    options.push(known.clone());
-                    names.push(name);
+                    known.clone()
                 }
-            }
+            });
         }
-        Ok(CheckedType {
-            options,
-            text: names.join(" or "),
-        })
+        Ok(CheckedType::new(options))
     }
 
     fn annotate_globals(&mut self, statement: &Statement) -> XeResult<()> {
@@ -2136,7 +2146,7 @@ impl SemanticAnalyzer {
         what: String,
         span: &Span,
     ) -> XeResult<TypedExpression> {
-        let accepted = reject_wrong_type(&value, wanted, &what, span)?;
+        let accepted = self.fits(&value, wanted, &what, span)?;
         let storage = wanted.storage();
         if !accepted {
             return Ok(TypedExpression {
@@ -2169,6 +2179,7 @@ impl SemanticAnalyzer {
             self.globals.insert(name.to_string(), SymbolInfo {
                 declared: seeded.is_some(),
                 annotation: None,
+                item: None,
                 ty: seeded.unwrap_or(XeType::Unknown),
                 defined_at: span.clone(),
             });
@@ -2406,6 +2417,7 @@ impl SemanticAnalyzer {
                         (p.clone(), SymbolInfo {
                             ty: XeType::Unknown,
                             annotation: None,
+                            item: None,
                             defined_at: span.clone(),
                             declared: true,
                         })
@@ -2448,6 +2460,7 @@ impl SemanticAnalyzer {
                 if matches!(obj.ty, XeType::Text | XeType::List) && !idx.ty.is_compatible(&XeType::Number) {
                     return Err(type_mismatch("number", idx.ty, &index.span));
                 }
+                self.check_key(&obj, &idx)?;
                 (
                     TypedExpressionKind::Index {
                         object: Box::new(obj),
@@ -2558,7 +2571,7 @@ impl SemanticAnalyzer {
             // A call to a function without a return value evaluates to `none`.
             return Ok(self.wrap_to_unknown(typed));
         }
-        Ok(typed)
+        Ok(self.typed_item(typed))
     }
 
     fn comprehension(
@@ -2575,8 +2588,9 @@ impl SemanticAnalyzer {
                     iterable,
                     unpack,
                 } => {
-                    let (iterable, variables) = self.loop_variables(variables, iterable, span)?;
-                    self.scopes.push(Self::variable_scope(&variables, span));
+                    let LoopVariables { iterable, variables, items } =
+                        self.loop_variables(variables, iterable, &HashSet::new(), span)?;
+                    self.scopes.push(Self::variable_scope(&variables, &items, span));
                     TypedComprehensionClause::For {
                         variables,
                         iterable,
@@ -3095,10 +3109,11 @@ impl SemanticAnalyzer {
                 let param_ty = &param_types[index];
                 if let Some(Some(wanted)) = types.get(index) {
                     site_types[index] = param_ty.clone();
-                    typed_args[index] = Some(if param_ty.is_scalar() {
-                        self.checked(typed, wanted, labels[index].clone(), &arg_span)?
+                    typed_args[index] = Some(if param_ty.is_scalar() || wanted.has_items() && !is_struct {
+                        let typed = self.checked(typed, wanted, labels[index].clone(), &arg_span)?;
+                        if param_ty.is_scalar() { typed } else { self.coerce_to_dynamic(typed) }
                     } else {
-                        reject_wrong_type(&typed, wanted, &labels[index], &arg_span)?;
+                        self.fits(&typed, wanted, &labels[index], &arg_span)?;
                         self.coerce_to_dynamic(typed)
                     });
                     continue;
@@ -3205,6 +3220,7 @@ impl SemanticAnalyzer {
             typed_args.push(typed);
         }
         check_regex_order(builtin, name, &typed_args)?;
+        self.check_stored_items(builtin, &mut typed_args)?;
         if let Some(key) = sort_key {
             let typed = self.analyze_expression(key)?;
             if !typed.ty.is_compatible(&XeType::Function) {

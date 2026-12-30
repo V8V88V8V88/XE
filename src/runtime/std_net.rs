@@ -619,7 +619,7 @@ fn xe_net_headers(headers: Option<&XeValue>) -> Vec<(String, String)> {
                 name
             ));
         }
-        list.push((name.clone(), value));
+        list.push((name.to_string(), value));
     }
     list
 }
@@ -654,7 +654,7 @@ impl XeNetResponse {
     fn to_value(&self) -> XeValue {
         let mut map = XeMap::default();
         for (name, _) in &self.headers {
-            let key = XeKey::Text(name.clone());
+            let key = XeKey::Text(XeStr::from(name));
             if map.get(&key).is_none() {
                 map.insert(key, XeValue::from(self.header(name).unwrap_or_default()));
             }
