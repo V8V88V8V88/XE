@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "xe"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "lsp-server",
  "lsp-types",
