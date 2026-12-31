@@ -40,7 +40,7 @@ fn print_usage() {
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
     eprintln!("  xe run                         Run the project in this folder (the one with xe.toml)");
     eprintln!("  xe debug <file.xe> [args...]   Run the program step by step and look at its variables");
-    eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
+    eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: the project or .)");
     eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
     eprintln!("  xe fmt -                       Format standard input and print the result");
     eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
@@ -1632,7 +1632,7 @@ fn main() {
             std::process::exit(run_fmt(&args[2..]));
         }
         "test" => {
-            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));
+            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(project::test_folder)));
         }
         "run" => {
             let (input, name) = program_or_exit(args.get(2));

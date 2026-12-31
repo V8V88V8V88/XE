@@ -82,6 +82,23 @@ fn has_written_type(value: &TypedExpression) -> bool {
     }
 }
 
+pub(super) fn loop_checks(items: &[Option<CheckedType>]) -> Vec<Option<Arc<CheckedType>>> {
+    let checked = |item: &CheckedType| !item.has(PlainType::Any) && !item.options.is_empty();
+    items.iter().map(|item| item.as_ref().filter(|item| checked(item)).map(|item| Arc::new(item.outer()))).collect()
+}
+
+pub(super) fn place(value: TypedExpression) -> TypedExpression {
+    match value.kind {
+        TypedExpressionKind::Check(check)
+            if check.wanted.storage().is_dynamic()
+                && matches!(check.value.kind, TypedExpressionKind::Index { .. } | TypedExpressionKind::BuiltinCall { .. }) =>
+        {
+            TypedExpression { ty: value.ty, ..check.value }
+        }
+        kind => TypedExpression { kind, ..value },
+    }
+}
+
 impl SemanticAnalyzer {
     pub(super) fn fits(
         &self,
@@ -279,7 +296,7 @@ impl SemanticAnalyzer {
             return value;
         };
         let storage = known.storage();
-        if storage.is_dynamic() {
+        if known.has(PlainType::Any) || known.options.is_empty() {
             return TypedExpression { ty: storage, ..value };
         }
         let what = match &value.kind {
@@ -290,7 +307,7 @@ impl SemanticAnalyzer {
         TypedExpression {
             ty: storage,
             span: value.span.clone(),
-            kind: TypedExpressionKind::Check(Box::new(TypeCheck { value, wanted: Arc::new(known), what })),
+            kind: TypedExpressionKind::Check(Box::new(TypeCheck { value, wanted: Arc::new(known.outer()), what })),
         }
     }
 
@@ -366,8 +383,9 @@ impl SemanticAnalyzer {
                     });
                     let (kind, ty) = self.binary_op(current, op, bare(&value).clone(), span)?;
                     let result = TypedExpression { kind, ty, span: span.clone() };
-                    if !self.fits(&result, wanted, &what, span)? {
-                        check = Some((Arc::new(wanted.clone()), what));
+                    let known = self.fits(&result, wanted, &what, span)?;
+                    if !wanted.has(PlainType::Any) {
+                        check = Some((Arc::new(if known { wanted.outer() } else { wanted.clone() }), what));
                     }
                 }
             }

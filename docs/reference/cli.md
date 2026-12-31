@@ -63,7 +63,7 @@ Inside the project, `xe run` and `xe compile -o hello` need no file name. They l
 
 ## `test`
 
-- Runs the `test "name":` blocks of every `.xe` file under `path` (default: the current directory), and every file whose name ends in `_test.xe`; `path` can also be a single file
+- Runs the `test "name":` blocks of every `.xe` file under `path` (default: the project you are in, or the current directory outside a project), and every file whose name ends in `_test.xe`; `path` can also be a single file
 - Skips hidden directories, `target` and `node_modules`. Files with neither test blocks nor a `_test.xe` name are never run
 - Each test block runs on its own, after the file's top-level code, so one failing block does not hide the others. `main()` is not called, and test blocks in imported modules do not run
 - A `_test.xe` file without test blocks runs as one program and passes when it exits with code 0

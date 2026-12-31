@@ -322,14 +322,26 @@ impl Checker {
         self.set(name, known || optional && self.may_be_none(value));
     }
 
-    fn loop_items(&self, iterable: &Expression, count: usize) -> Vec<TypeAnnotation> {
-        let items = |value: &Expression| match &value.kind {
-            ExpressionKind::Identifier(name) => match self.types.get(name)?.options.as_slice() {
-                [TypeOption::Items(_, items)] => Some(items.clone()),
+    fn loop_items(&self, iterable: &Expression, count: usize) -> Vec<Option<TypeAnnotation>> {
+        let items = |value: &Expression| {
+            let ExpressionKind::Identifier(name) = &value.kind else {
+                return None;
+            };
+            let options = &self.types.get(name)?.options;
+            let mut options = options.iter().filter(|option| !matches!(option, TypeOption::Plain(PlainType::None)));
+            match (options.next(), options.next()) {
+                (Some(TypeOption::Items(_, items)), None) => Some(items.iter().cloned().map(Some).collect::<Vec<_>>()),
                 _ => None,
-            },
-            _ => None,
+            }
         };
+        let first = |value: &Expression| items(value).and_then(|items| items.into_iter().next().flatten());
+        if let ExpressionKind::FunctionCall { name, args } = &iterable.kind {
+            match name.as_str() {
+                "enumerate" if count == 2 && !args.is_empty() => return vec![None, first(&args[0])],
+                "zip" if count == args.len() => return args.iter().map(first).collect(),
+                _ => {}
+            }
+        }
         let called = match &iterable.kind {
             ExpressionKind::MethodCall { object, method, function: None, args } if args.is_empty() => {
                 Some((method.as_str(), &**object))
@@ -344,6 +356,13 @@ impl Checker {
             _ => None,
         };
         found.unwrap_or_default()
+    }
+
+    fn loop_variables(&mut self, iterable: &Expression, variables: &[String]) {
+        let items = self.loop_items(iterable, variables.len());
+        for (index, name) in variables.iter().enumerate() {
+            self.set(name, items.get(index).is_some_and(|item| item.as_ref().is_some_and(is_optional)));
+        }
     }
 
     fn may_be_none(&self, value: &Expression) -> bool {
@@ -476,17 +495,30 @@ impl Checker {
             }
             StatementKind::For { variables, iterable, body } => {
                 self.need(iterable);
+                let outside: Vec<bool> = variables.iter().map(|name| self.unchecked(name)).collect();
+                let emptied: Vec<HashSet<String>> = self.exits.iter().map(|exits| exits.emptied.clone()).collect();
                 self.repeated(
                     statement,
                     |checker| {
-                        let items = checker.loop_items(iterable, variables.len());
-                        for (index, name) in variables.iter().enumerate() {
-                            checker.set(name, items.get(index).is_some_and(is_optional));
-                        }
+                        checker.loop_variables(iterable, variables);
                         checker.block(body);
                     },
                     |_| {},
                 );
+                for (name, unchecked) in variables.iter().zip(outside) {
+                    if let Some(state) = &mut self.state {
+                        if unchecked {
+                            state.insert(name.clone());
+                        } else {
+                            state.remove(name);
+                        }
+                    }
+                    for (exits, before) in self.exits.iter_mut().zip(&emptied) {
+                        if !before.contains(name) {
+                            exits.emptied.remove(name);
+                        }
+                    }
+                }
             }
             StatementKind::FunctionDef { name, params, types, .. } => {
                 if self.depth > 0 {
@@ -885,7 +917,7 @@ impl Checker {
                         match clause {
                             ComprehensionClause::For { variables, iterable, .. } => {
                                 checker.need(iterable);
-                                variables.iter().for_each(|name| checker.set(name, false));
+                                checker.loop_variables(iterable, variables);
                             }
                             ComprehensionClause::If(condition) => {
                                 checker.value(condition);

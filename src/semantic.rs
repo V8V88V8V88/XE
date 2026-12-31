@@ -934,6 +934,7 @@ impl SemanticAnalyzer {
 
                 TypedStatementKind::For {
                     variables,
+                    checks: items::loop_checks(&items),
                     iterable: typed_iter,
                     body,
                 }
@@ -1350,7 +1351,7 @@ impl SemanticAnalyzer {
         op: Option<BinaryOperator>,
         span: &Span,
     ) -> XeResult<TypedStatementKind> {
-        let typed_object = self.analyze_expression(object)?;
+        let typed_object = items::place(self.analyze_expression(object)?);
         let typed_index = self.analyze_expression(index)?;
         match &typed_object.ty {
             XeType::List => {
@@ -1379,7 +1380,7 @@ impl SemanticAnalyzer {
         op: Option<BinaryOperator>,
         span: &Span,
     ) -> XeResult<TypedStatementKind> {
-        let typed_object = self.analyze_expression(object)?;
+        let typed_object = items::place(self.analyze_expression(object)?);
         self.check_field_access(&typed_object, field, span, true)?;
         if op.is_none()
             && let XeType::Struct(name) = &typed_object.ty
@@ -2448,7 +2449,7 @@ impl SemanticAnalyzer {
             }
 
             ExpressionKind::Index { object, index } => {
-                let obj = self.analyze_expression(object)?;
+                let obj = items::place(self.analyze_expression(object)?);
                 let idx = self.analyze_expression(index)?;
                 let ty = match &obj.ty {
                     XeType::Text => XeType::Text,
@@ -2510,7 +2511,7 @@ impl SemanticAnalyzer {
             }
 
             ExpressionKind::FieldAccess { object, field } => {
-                let obj = self.analyze_expression(object)?;
+                let obj = items::place(self.analyze_expression(object)?);
                 self.check_field_access(&obj, field, &expr.span, false)?;
                 (
                     TypedExpressionKind::FieldAccess {
@@ -2593,6 +2594,7 @@ impl SemanticAnalyzer {
                     self.scopes.push(Self::variable_scope(&variables, &items, span));
                     TypedComprehensionClause::For {
                         variables,
+                        checks: items::loop_checks(&items),
                         iterable,
                         unpack: *unpack,
                     }

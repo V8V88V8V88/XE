@@ -849,6 +849,7 @@ pub enum TypedStatementKind {
     },
     For {
         variables: Vec<(String, XeType)>,
+        checks: Vec<Option<Arc<CheckedType>>>,
         iterable: TypedExpression,
         body: Vec<TypedStatement>,
     },
@@ -1078,6 +1079,7 @@ pub enum TypedComprehensionKind {
 pub enum TypedComprehensionClause {
     For {
         variables: Vec<(String, XeType)>,
+        checks: Vec<Option<Arc<CheckedType>>>,
         iterable: TypedExpression,
         unpack: bool,
     },

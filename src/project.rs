@@ -19,9 +19,22 @@ fn is_version(text: &str) -> bool {
     text.split('.').count() == 3 && crate::parse_version(text).is_some()
 }
 
+pub fn root(start: &Path) -> Option<PathBuf> {
+    let from = fs::canonicalize(start).ok()?;
+    from.ancestors().find(|folder| folder.join(FILE_NAME).is_file()).map(Path::to_path_buf)
+}
+
+pub fn test_folder() -> PathBuf {
+    let here = PathBuf::from(".");
+    match root(&here) {
+        Some(root) if !here.join(FILE_NAME).is_file() => root,
+        _ => here,
+    }
+}
+
 pub fn find(start: &Path) -> Result<Project, String> {
-    let from = fs::canonicalize(start).map_err(|e| format!("cannot open '{}': {e}", start.display()))?;
-    let Some(root) = from.ancestors().find(|folder| folder.join(FILE_NAME).is_file()) else {
+    fs::metadata(start).map_err(|e| format!("cannot open '{}': {e}", start.display()))?;
+    let Some(root) = root(start) else {
         return Err(format!(
             "no {FILE_NAME} found in '{}' or the folders above it; name a file to use, or start a project with 'xe new <name>'",
             start.display()
@@ -29,7 +42,7 @@ pub fn find(start: &Path) -> Result<Project, String> {
     };
     let file = root.join(FILE_NAME);
     let text = fs::read_to_string(&file).map_err(|e| format!("cannot read '{}': {e}", file.display()))?;
-    read(&text, root).map_err(|problem| format!("{}: {problem}", file.display()))
+    read(&text, &root).map_err(|problem| format!("{}: {problem}", file.display()))
 }
 
 fn read(text: &str, root: &Path) -> Result<Project, String> {

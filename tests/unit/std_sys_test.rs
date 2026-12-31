@@ -983,6 +983,8 @@ fn projects_run_without_a_file_name() {
     let settings = |text: &str| std::fs::write(project.join("xe.toml"), text).unwrap();
     settings("[project]\nname = \"hello\"\nmain = \"src/start.xe\"\n");
     assert_eq!(xe(&inner, &["run"]).1, "[]\n");
+    let (ok, tested, errors) = xe(&inner, &["test"]);
+    assert!(ok && tested.contains("1 passed; 0 failed"), "{tested}{errors}");
     assert_eq!(xe(&dir, &["run", "hello", "a", "-o"]).1, "[\"a\", \"-o\"]\n");
     let (ok, _, errors) = xe(&inner, &["compile", "-o", "program"]);
     assert!(ok && inner.join("program").exists(), "{errors}");

@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("Usage: xe debug [-b LINE]... <file.xe> [arguments...]");
         return 1;
     };
-    let entry = crate::program_or_exit(Some(file)).0;
+    let (entry, name) = crate::program_or_exit(Some(file));
     let rustc = crate::ensure_rustc_available();
     let program = match Program::build(&rustc, &entry) {
         Ok(program) => program,
@@ -79,7 +79,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let mut command = Command::new(program.binary.path());
-    crate::name_program(&mut command, program.binary.path(), &entry);
+    crate::name_program(&mut command, program.binary.path(), &name);
     command.args(args).env("XE_DEBUG_PORT", door.port.to_string()).env("XE_DEBUG_TOKEN", &door.token);
     let mut child = match command.spawn() {
         Ok(child) => child,

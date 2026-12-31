@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -734,10 +735,11 @@ impl CodeGenerator {
             }
             TypedStatementKind::For {
                 variables,
+                checks,
                 iterable,
                 body,
             } => {
-                let (header, bindings) = self.loop_header(variables, iterable, false);
+                let (header, bindings) = self.loop_header(variables, checks, iterable, false);
                 self.line(&format!("{header} {{"));
                 self.generate_loop_body(body, variables, &bindings);
                 self.line("}");
@@ -796,6 +798,18 @@ impl CodeGenerator {
                     let whole = if wanted.stores_integers() { "let __xe_v = xe_as_integer(__xe_v); " } else { "" };
                     format!("{} {whole}", type_check("__xe_v", wanted, what))
                 });
+                let checked_number = match check {
+                    Some((wanted, _)) if !wanted.has(PlainType::Number) && !wanted.has(PlainType::Float) => {
+                        let any = format!("let __xe_v = XeValue::Number(__xe_n); {checked}");
+                        match wanted.stores_integers() {
+                            true => format!(
+                                "let __xe_n = if let XeNum::Int(_) = __xe_n {{ __xe_n }} else {{ {any}__xe_v.as_num() }}; "
+                            ),
+                            false => any,
+                        }
+                    }
+                    _ => String::new(),
+                };
                 if let Some(index) = numeric_index(index).filter(|_| object.ty != XeType::Text) {
                     let place = match &object.kind {
                         TypedExpressionKind::Identifier(name) if !has_user_calls(index) => self
@@ -810,15 +824,11 @@ impl CodeGenerator {
                     };
                     let index = self.expr_as(index, &XeType::Number);
                     let any = match op {
-                        Some(op) if check.is_some() => format!(
-                            "let __xe_v = xe_binary({:?}, xe_index_num(&{object}, __xe_k), __xe_v); {checked}xe_set_index_num(&{object}, __xe_k, __xe_v);",
-                            op.symbol()
-                        ),
                         Some(op) => updated(
                             *op,
                             &format!("xe_index_num(&{object}, __xe_k)"),
-                            &format!("xe_set_index_number(&{object}, __xe_k, __xe_n);"),
-                            &format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
+                            &format!("{checked_number}xe_set_index_number(&{object}, __xe_k, __xe_n);"),
+                            &format!("{checked}xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                         ),
                         None => format!("xe_set_index_num(&{object}, __xe_k, __xe_v);"),
                     };
@@ -1334,6 +1344,7 @@ impl CodeGenerator {
     fn loop_header(
         &mut self,
         variables: &[(String, XeType)],
+        checks: &[Option<Arc<CheckedType>>],
         iterable: &TypedExpression,
         unpack: bool,
     ) -> (String, String) {
@@ -1372,7 +1383,7 @@ impl CodeGenerator {
             }
         };
         let bindings = match variables {
-            [(name, ty)] if !unpack => format!("{} ", self.binding(name, ty, &loop_value(name, item, &item_type, ty))),
+            [(name, ty)] if !unpack => format!("{} ", self.binding(name, ty, &loop_value(name, item, &item_type, ty, checks[0].as_deref()))),
             _ => {
                 let mut code = format!(
                     "let __xe_parts = xe_unpack({}, {}); ",
@@ -1380,7 +1391,7 @@ impl CodeGenerator {
                     variables.len()
                 );
                 for (i, (name, ty)) in variables.iter().enumerate() {
-                    let value = loop_value(name, &format!("__xe_parts[{i}].clone()"), &XeType::Unknown, ty);
+                    let value = loop_value(name, &format!("__xe_parts[{i}].clone()"), &XeType::Unknown, ty, checks[i].as_deref());
                     code.push_str(&format!("{} ", self.binding(name, ty, &value)));
                 }
                 code
@@ -1902,10 +1913,11 @@ impl CodeGenerator {
             match clause {
                 TypedComprehensionClause::For {
                     variables,
+                    checks,
                     iterable,
                     unpack,
                 } => {
-                    let (header, bindings) = self.loop_header(variables, iterable, *unpack);
+                    let (header, bindings) = self.loop_header(variables, checks, iterable, *unpack);
                     code.push_str(&format!("{header} {{ {bindings}"));
                     let scope = self.scope_for(variables);
                     self.scopes.push(scope);
@@ -2928,9 +2940,11 @@ fn builtin_result_type(builtin: Builtin, declared: &XeType) -> XeType {
 
 /// Converts Rust code producing a value of type `from` into code producing type `to`.
 /// Conversions out of dynamic values are checked at runtime.
-fn loop_value(name: &str, code: &str, from: &XeType, to: &XeType) -> String {
-    match (from, to) {
-        (XeType::Unknown, XeType::Int) => format!("xe_loop_int({code}, {:?})", format!("'{}'", display_name(name))),
+fn loop_value(name: &str, code: &str, from: &XeType, to: &XeType, check: Option<&CheckedType>) -> String {
+    let what = format!("'{}'", display_name(name));
+    match (from, to, check) {
+        (XeType::Unknown, XeType::Int, _) => format!("xe_loop_int({code}, {what:?})"),
+        (XeType::Unknown, _, Some(wanted)) => checked_value(code, from, wanted, &what),
         _ => convert(code, from, to),
     }
 }
@@ -3094,7 +3108,7 @@ impl AssignmentFlow {
                 self.expression(count);
                 self.branch(body, &[]);
             }
-            TypedStatementKind::For { variables, iterable, body } => {
+            TypedStatementKind::For { variables, iterable, body, .. } => {
                 self.expression(iterable);
                 let shadowed: Vec<String> = variables.iter().map(|(name, _)| name.clone()).collect();
                 self.branch(body, &shadowed);
@@ -3232,7 +3246,7 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
                 names_in_expression(count, names);
                 names_in_block(body, names);
             }
-            TypedStatementKind::For { variables, iterable, body } => {
+            TypedStatementKind::For { variables, iterable, body, .. } => {
                 names.extend(variables.iter().map(|(name, _)| name.clone()));
                 names_in_expression(iterable, names);
                 names_in_block(body, names);

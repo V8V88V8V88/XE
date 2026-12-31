@@ -417,3 +417,47 @@ fn checked_values_can_be_used() {
         }
     }
 }
+
+#[test]
+fn other_names_for_a_typed_list_cannot_slip_in_wrong_items() {
+    let programs = [
+        ("xs: list[number] = [1]\no: list = xs\no[0] = true\nfor n in xs:\n    print(n)\n", "'n' must be number, got boolean"),
+        ("xs: list[list[int]] = [[1]]\no: list = xs\no[0] = \"a\"\nfor n in xs:\n    print(n)\n", "'n' must be list[int], got text"),
+        ("xs: list[list[int]] = [[1]]\no: list = xs\no[0] = \"a\"\nprint([n for n in xs])\n", "'n' must be list[int], got text"),
+        ("xs: list[list[int]] = [[1]]\no: list = xs\no[0] = \"a\"\nprint(xs[0])\n", "an item of 'xs' must be list[int], got text"),
+        ("xs: list[int] = [1]\no: list = xs\no[0] = \"a\"\nxs[0] += 1\n", "an item of 'xs' must be int, got text"),
+        ("xs: list[int] = [1]\no: list = xs\no[0] = 1.5\nxs[0] += 1\n", "an item of 'xs' must be int, got 2.5"),
+        ("m: map[text, int] = {\"k\": 1}\no: map = m\no[\"k\"] = \"a\"\nm[\"k\"] += 1\n", "a value of 'm' must be int, got text"),
+    ];
+    for (source, message) in programs {
+        let error = run_xe(source).unwrap_err();
+        assert!(error.contains(message), "{source}\n{error}");
+    }
+}
+
+#[test]
+fn loops_know_which_items_may_be_none() {
+    let start = "xs: list[int or none] = [1, none]\n";
+    let rejected = [
+        "for i, n in enumerate(xs):\n    print(n + 1)\n",
+        "for a, n in zip([1, 2], xs):\n    print(n + 1)\n",
+        "print([n + 1 for n in xs])\n",
+        "fun f(ys: list[int or none] or none):\n    if ys != none:\n        for n in ys:\n            print(n + 1)\nf(xs)\n",
+    ];
+    for body in rejected {
+        let source = format!("{start}{body}");
+        let error = compile_error(&source).unwrap_or_else(|| panic!("{source}"));
+        assert!(error.contains("'n' may be none here"), "{source}\n{error}");
+    }
+    let accepted = [
+        "fun f():\n    n: int = 5\n    for n in xs:\n        print(n)\n    print(n + 1)\nf()\n",
+        "print([n + 1 for n in xs if n != none])\n",
+        "for i, n in enumerate(xs):\n    if n != none:\n        print(i + n)\n",
+    ];
+    for body in accepted {
+        let source = format!("{start}{body}");
+        assert_eq!(compile_error(&source), None, "{source}");
+    }
+    let source = "fun f(n: int or none):\n    for n in [1]:\n        print(n)\n    return n + 1\nf(none)\n";
+    assert!(compile_error(source).is_some_and(|error| error.contains("'n' may be none here")));
+}
