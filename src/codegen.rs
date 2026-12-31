@@ -2944,7 +2944,7 @@ fn loop_value(name: &str, code: &str, from: &XeType, to: &XeType, check: Option<
     let what = format!("'{}'", display_name(name));
     match (from, to, check) {
         (XeType::Unknown, XeType::Int, _) => format!("xe_loop_int({code}, {what:?})"),
-        (XeType::Unknown, _, Some(wanted)) => checked_value(code, from, wanted, &what),
+        (XeType::Unknown, _, Some(wanted)) => convert(&checked_value(code, from, wanted, &what), &wanted.storage(), to),
         _ => convert(code, from, to),
     }
 }

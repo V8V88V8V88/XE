@@ -19,8 +19,8 @@ The compiler provides a complete pipeline from `.xe` source to a native binary, 
 
 *   **Types for items**: `scores: list[int]`, `names: set[text]` and `ages: map[text, int]` say what a list, set or map holds. XE then knows what comes out of it, so it can show more mistakes before the program runs. Loops over a typed list can also run faster. See [types for items](../guide/types-and-values.md#types-for-items).
 *   **Projects**: `xe new hello` makes a folder with an `xe.toml` and a first program. Inside it, `xe run`, `xe test` and `xe compile` work without a file name. See the [`new` command](cli.md#new).
-*   **Faster first build**: a compiled program now includes only the built-in functions it uses. A small program builds about 20% faster than in v0.3.8.
-*   **Faster lists of booleans**: a list of `true` and `false` stores one byte per item. A prime sieve over 10 million numbers runs almost 3 times faster than in v0.3.8.
+*   **Faster first build**: XE now leaves out most of the built-in functions a program does not use. A small program builds about 20% faster than in v0.3.8.
+*   **Faster lists of booleans**: a long list of `true` and `false`, such as `[true] * n`, now takes one byte per item. A prime sieve over 10 million numbers runs almost 3 times faster than in v0.3.8.
 *   **Faster text**: comparing two texts with `==` is about twice as fast in a simple loop, and maps with text keys are up to 1.5 times faster.
 *   **Clearer indentation errors**: the message says what is wrong with the line and how to fix it, also when a block is written with `{`.
 *   **Change: tabs mixed with spaces**: a block that uses tabs on one line and spaces on another is now an error. `xe fmt` repairs the file.

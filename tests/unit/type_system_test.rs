@@ -427,6 +427,8 @@ fn other_names_for_a_typed_list_cannot_slip_in_wrong_items() {
         ("xs: list[list[int]] = [[1]]\no: list = xs\no[0] = \"a\"\nprint(xs[0])\n", "an item of 'xs' must be list[int], got text"),
         ("xs: list[int] = [1]\no: list = xs\no[0] = \"a\"\nxs[0] += 1\n", "an item of 'xs' must be int, got text"),
         ("xs: list[int] = [1]\no: list = xs\no[0] = 1.5\nxs[0] += 1\n", "an item of 'xs' must be int, got 2.5"),
+        ("xs: list[int] = [1]\no: list = xs\no[0] = \"a\"\nfor n in xs:\n    print(n)\n    n = \"b\"\n", "'n' must be int, got text"),
+        ("enum E:\n    A(xs: list[int])\ne = E.A([1])\no: list = e.xs\no[0] = \"a\"\nprint(e.xs[0])\n", "an item of 'e.xs' must be int, got text"),
         ("m: map[text, int] = {\"k\": 1}\no: map = m\no[\"k\"] = \"a\"\nm[\"k\"] += 1\n", "a value of 'm' must be int, got text"),
     ];
     for (source, message) in programs {
@@ -442,6 +444,9 @@ fn loops_know_which_items_may_be_none() {
         "for i, n in enumerate(xs):\n    print(n + 1)\n",
         "for a, n in zip([1, 2], xs):\n    print(n + 1)\n",
         "print([n + 1 for n in xs])\n",
+        "rows: list[list[int or none]] = [xs]\nfor row in rows:\n    for n in row:\n        print(n + 1)\n",
+        "rows: list[list[int or none]] = [xs]\nn: int or none = rows[0][0]\nprint(n + 1)\n",
+        "for n in xs[1:]:\n    print(n + 1)\n",
         "fun f(ys: list[int or none] or none):\n    if ys != none:\n        for n in ys:\n            print(n + 1)\nf(xs)\n",
     ];
     for body in rejected {
@@ -452,12 +457,17 @@ fn loops_know_which_items_may_be_none() {
     let accepted = [
         "fun f():\n    n: int = 5\n    for n in xs:\n        print(n)\n    print(n + 1)\nf()\n",
         "print([n + 1 for n in xs if n != none])\n",
+        "fun f():\n    row: list[int or none] = [none]\n    rows: list[list[int]] = [[1]]\n    for row in rows:\n        for n in row:\n            print(n + 1)\nf()\n",
+        "fun f():\n    ys: list[int or none] = [none]\n    print([n + 1 for ys in [[1]] for n in ys])\n    g = lambda ys: [n + 1 for n in ys]\n    print(g([1]))\nf()\n",
+        "fun f():\n    enumerate = lambda unused: [[0, 1]]\n    for i, n in enumerate(xs):\n        print(n + 1)\nf()\n",
         "for i, n in enumerate(xs):\n    if n != none:\n        print(i + n)\n",
     ];
     for body in accepted {
         let source = format!("{start}{body}");
         assert_eq!(compile_error(&source), None, "{source}");
     }
+    let error = compile_error("enum E:\n    A(xs: list[int])\ne = E.A([1])\ne.xs.append(\"b\")\n");
+    assert!(error.is_some_and(|error| error.contains("an item of 'e.xs' must be int, got text")));
     let source = "fun f(n: int or none):\n    for n in [1]:\n        print(n)\n    return n + 1\nf(none)\n";
     assert!(compile_error(source).is_some_and(|error| error.contains("'n' may be none here")));
 }

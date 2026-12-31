@@ -105,6 +105,7 @@ struct Checker {
     fields: HashSet<String>,
     optional_fields: HashSet<String>,
     shared: HashSet<String>,
+    own_names: HashSet<String>,
     given: HashSet<String>,
     closures: HashMap<String, HashSet<String>>,
     needed: Vec<HashSet<String>>,
@@ -261,6 +262,10 @@ impl Checker {
         let exits = std::mem::take(&mut self.exits);
         self.needed.push(HashSet::new());
         let functions = self.functions.clone();
+        let own_names = self.own_names.clone();
+        if let StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } = &statement.kind {
+            self.own_names.extend(crate::semantic::assigned_names(body));
+        }
         if self.state.is_none() {
             let optional = self.types.iter().filter(|(_, annotation)| is_optional(annotation));
             self.state = Some(optional.map(|(name, _)| name.clone()).collect());
@@ -270,6 +275,7 @@ impl Checker {
             StatementKind::FunctionDef { params, defaults, types, body, .. } => {
                 for (param, annotation) in params.iter().zip(&types.params) {
                     self.types.remove(param);
+                    self.own_names.insert(param.clone());
                     if let Some(annotation) = annotation {
                         self.types.insert(param.clone(), annotation.clone());
                     }
@@ -286,6 +292,7 @@ impl Checker {
         }
         self.depth -= 1;
         self.functions = functions;
+        self.own_names = own_names;
         self.exits = exits;
         let needed = self.needed.pop().unwrap_or_default();
         if let (StatementKind::FunctionDef { name, .. }, true) = (&statement.kind, self.depth > 0) {
@@ -324,10 +331,7 @@ impl Checker {
 
     fn loop_items(&self, iterable: &Expression, count: usize) -> Vec<Option<TypeAnnotation>> {
         let items = |value: &Expression| {
-            let ExpressionKind::Identifier(name) = &value.kind else {
-                return None;
-            };
-            let options = &self.types.get(name)?.options;
+            let options = &self.annotation(value)?.options;
             let mut options = options.iter().filter(|option| !matches!(option, TypeOption::Plain(PlainType::None)));
             match (options.next(), options.next()) {
                 (Some(TypeOption::Items(_, items)), None) => Some(items.iter().cloned().map(Some).collect::<Vec<_>>()),
@@ -337,6 +341,7 @@ impl Checker {
         let first = |value: &Expression| items(value).and_then(|items| items.into_iter().next().flatten());
         if let ExpressionKind::FunctionCall { name, args } = &iterable.kind {
             match name.as_str() {
+                _ if self.own_names.contains(name) => return Vec::new(),
                 "enumerate" if count == 2 && !args.is_empty() => return vec![None, first(&args[0])],
                 "zip" if count == args.len() => return args.iter().map(first).collect(),
                 _ => {}
@@ -358,10 +363,30 @@ impl Checker {
         found.unwrap_or_default()
     }
 
-    fn loop_variables(&mut self, iterable: &Expression, variables: &[String]) {
-        let items = self.loop_items(iterable, variables.len());
-        for (index, name) in variables.iter().enumerate() {
-            self.set(name, items.get(index).is_some_and(|item| item.as_ref().is_some_and(is_optional)));
+    fn annotation(&self, value: &Expression) -> Option<&TypeAnnotation> {
+        match &value.kind {
+            ExpressionKind::Identifier(name) => self.types.get(name),
+            ExpressionKind::Slice { object, .. } => self.annotation(object),
+            ExpressionKind::Index { object, .. } => {
+                let mut items = self.annotation(object)?.options.iter().filter_map(|option| match option {
+                    TypeOption::Items(_, items) => items.last(),
+                    _ => None,
+                });
+                items.next().filter(|_| items.next().is_none())
+            }
+            _ => None,
+        }
+    }
+
+    fn loop_variables(&mut self, iterable: &Expression, variables: &[String], assigned: &HashSet<String>) {
+        let mut items = self.loop_items(iterable, variables.len());
+        items.resize(variables.len(), None);
+        for (name, item) in variables.iter().zip(items) {
+            self.set(name, item.as_ref().is_some_and(is_optional));
+            match item.filter(|_| !assigned.contains(name)) {
+                Some(item) => self.types.insert(name.clone(), item),
+                None => self.types.remove(name),
+            };
         }
     }
 
@@ -372,15 +397,12 @@ impl Checker {
             ExpressionKind::FunctionCall { name, args } => gives_none(name, args.len()),
             ExpressionKind::MethodCall { method, function: None, args, .. } => gives_none(method, args.len() + 1),
             ExpressionKind::FieldAccess { field, .. } => self.optional_fields.contains(field),
-            ExpressionKind::Index { object, .. } => match &object.kind {
-                ExpressionKind::Identifier(name) => self.types.get(name).is_some_and(|known| {
-                    known.options.iter().any(|option| match option {
-                        TypeOption::Items(_, items) => items.last().is_some_and(is_optional),
-                        _ => false,
-                    })
-                }),
-                _ => false,
-            },
+            ExpressionKind::Index { object, .. } => self.annotation(object).is_some_and(|known| {
+                known.options.iter().any(|option| match option {
+                    TypeOption::Items(_, items) => items.last().is_some_and(is_optional),
+                    _ => false,
+                })
+            }),
             ExpressionKind::Conditional { then_value, else_value, .. } => {
                 self.may_be_none(then_value) || self.may_be_none(else_value)
             }
@@ -497,14 +519,22 @@ impl Checker {
                 self.need(iterable);
                 let outside: Vec<bool> = variables.iter().map(|name| self.unchecked(name)).collect();
                 let emptied: Vec<HashSet<String>> = self.exits.iter().map(|exits| exits.emptied.clone()).collect();
+                let types: Vec<Option<TypeAnnotation>> = variables.iter().map(|name| self.types.get(name).cloned()).collect();
+                let assigned = crate::semantic::assigned_names(body);
                 self.repeated(
                     statement,
                     |checker| {
-                        checker.loop_variables(iterable, variables);
+                        checker.loop_variables(iterable, variables, &assigned);
                         checker.block(body);
                     },
                     |_| {},
                 );
+                for (name, known) in variables.iter().zip(types) {
+                    match known {
+                        Some(known) => self.types.insert(name.clone(), known),
+                        None => self.types.remove(name),
+                    };
+                }
                 for (name, unchecked) in variables.iter().zip(outside) {
                     if let Some(state) = &mut self.state {
                         if unchecked {
@@ -813,10 +843,13 @@ impl Checker {
     }
 
     fn scoped(&mut self, names: &[String], work: impl FnOnce(&mut Self)) {
-        let before = self.state.clone();
-        names.iter().for_each(|name| self.set(name, false));
+        let before = (self.state.clone(), self.types.clone());
+        for name in names {
+            self.set(name, false);
+            self.types.remove(name);
+        }
         work(self);
-        self.state = before;
+        (self.state, self.types) = before;
     }
 
     fn value(&mut self, expression: &Expression) -> Option<String> {
@@ -917,7 +950,7 @@ impl Checker {
                         match clause {
                             ComprehensionClause::For { variables, iterable, .. } => {
                                 checker.need(iterable);
-                                checker.loop_variables(iterable, variables);
+                                checker.loop_variables(iterable, variables, &HashSet::new());
                             }
                             ComprehensionClause::If(condition) => {
                                 checker.value(condition);

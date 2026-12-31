@@ -21,6 +21,10 @@ pub fn analyze_program(program: &Program) -> XeResult<TypedProgram> {
     Ok(optimize(program, base, analyzer.report))
 }
 
+pub fn assigned_names(body: &[Statement]) -> HashSet<String> {
+    items::assigned_in(body)
+}
+
 pub fn check_program(program: &Program) -> (Option<TypedProgram>, Vec<XeError>) {
     let mut analyzer = SemanticAnalyzer::new(Seeds::default());
     analyzer.recovered = Some(Vec::new());
@@ -925,7 +929,7 @@ impl SemanticAnalyzer {
                 body,
             } => {
                 let changed = assigned_in(body);
-                let LoopVariables { iterable: typed_iter, variables, items } =
+                let LoopVariables { iterable: typed_iter, variables, items, checks } =
                     self.loop_variables(variables, iterable, &changed, &stmt.span)?;
                 for (name, ty) in &variables {
                     self.record_var_type(name, ty);
@@ -934,7 +938,7 @@ impl SemanticAnalyzer {
 
                 TypedStatementKind::For {
                     variables,
-                    checks: items::loop_checks(&items),
+                    checks,
                     iterable: typed_iter,
                     body,
                 }
@@ -1439,15 +1443,21 @@ impl SemanticAnalyzer {
             ));
         }
         let items = match item_type {
-            XeType::Unknown => self.loop_items(&typed_iter, variables, changed),
+            XeType::Unknown => self.loop_items(&typed_iter, variables.len()),
             _ => vec![None; variables.len()],
         };
+        let checks = items::loop_checks(&items);
+        let items: Vec<Option<CheckedType>> = items
+            .into_iter()
+            .zip(variables)
+            .map(|(item, name)| item.filter(|_| !changed.contains(name)))
+            .collect();
         let typed_variables = variables
             .iter()
             .zip(&items)
             .map(|(name, item)| (name.clone(), item.as_ref().map_or(item_type.clone(), CheckedType::storage)))
             .collect();
-        Ok(LoopVariables { iterable: typed_iter, variables: typed_variables, items })
+        Ok(LoopVariables { iterable: typed_iter, variables: typed_variables, items, checks })
     }
 
     fn variable_scope(variables: &[(String, XeType)], items: &[Option<CheckedType>], span: &Span) -> Scope {
@@ -2589,12 +2599,12 @@ impl SemanticAnalyzer {
                     iterable,
                     unpack,
                 } => {
-                    let LoopVariables { iterable, variables, items } =
+                    let LoopVariables { iterable, variables, items, checks } =
                         self.loop_variables(variables, iterable, &HashSet::new(), span)?;
                     self.scopes.push(Self::variable_scope(&variables, &items, span));
                     TypedComprehensionClause::For {
                         variables,
-                        checks: items::loop_checks(&items),
+                        checks,
                         iterable,
                         unpack: *unpack,
                     }

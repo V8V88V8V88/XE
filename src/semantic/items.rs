@@ -4,6 +4,7 @@ pub(super) struct LoopVariables {
     pub iterable: TypedExpression,
     pub variables: Vec<(String, XeType)>,
     pub items: Vec<Option<CheckedType>>,
+    pub checks: Vec<Option<Arc<CheckedType>>>,
 }
 
 pub(super) fn bare(value: &TypedExpression) -> &TypedExpression {
@@ -193,6 +194,15 @@ impl SemanticAnalyzer {
                     let info = self.functions.get(name)?;
                     let index = info.param_names.iter().position(|known| known == field)?;
                     info.types.get(index)?.as_ref().map(|known| (**known).clone())
+                }
+                XeType::Enum(name) => {
+                    let mut found = self.enums.get(name)?.iter().filter_map(|(variant, _)| {
+                        let info = self.functions.get(&variant_symbol(name, variant))?;
+                        let index = info.param_names.iter().position(|known| known == field)?;
+                        Some(info.types.get(index)?.as_ref())
+                    });
+                    let known = found.next()??;
+                    found.all(|other| other.is_some_and(|other| other == known)).then(|| (**known).clone())
                 }
                 _ => None,
             },
@@ -399,17 +409,12 @@ impl SemanticAnalyzer {
         })
     }
 
-    pub(super) fn loop_items(
-        &self,
-        iterable: &TypedExpression,
-        names: &[String],
-        changed: &HashSet<String>,
-    ) -> Vec<Option<CheckedType>> {
+    pub(super) fn loop_items(&self, iterable: &TypedExpression, count: usize) -> Vec<Option<CheckedType>> {
         let each = |value: &TypedExpression| {
             let known = self.known_type(bare(value)).filter(|_| has_written_type(value))?;
             iterated(&known).filter(|item| !item.options.is_empty())
         };
-        let mut items: Vec<Option<CheckedType>> = match (&bare(iterable).kind, names.len()) {
+        let mut items: Vec<Option<CheckedType>> = match (&bare(iterable).kind, count) {
             (_, 1) => vec![each(iterable)],
             (TypedExpressionKind::BuiltinCall { builtin: Builtin::Items, args }, 2) => {
                 match self.known_items(&args[0]) {
@@ -427,12 +432,7 @@ impl SemanticAnalyzer {
             }
             _ => Vec::new(),
         };
-        items.resize(names.len(), None);
-        for (item, name) in items.iter_mut().zip(names) {
-            if changed.contains(name) {
-                *item = None;
-            }
-        }
+        items.resize(count, None);
         items
     }
 }
