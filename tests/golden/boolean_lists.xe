@@ -1,0 +1,60 @@
+flags = [true, false, true]
+print(flags, length(flags), true in flags, sum(flags))
+flags[1] = true
+flags[-1] = false
+print(flags)
+append(flags, false)
+print(flags, pop(flags), flags)
+append(flags, "text")
+print(flags)
+flags[0] = 7
+print(flags)
+
+grid = [false] * 4
+grid[2] = 1
+print(grid, grid == [false, false, 1, false])
+mixed = [true] * 3
+mixed[1] = none
+print(mixed)
+
+both = [true, false] + [false]
+print(both, both[1:], both == [true, false, false])
+try:
+    print(sorted([true, false, true]))
+catch error:
+    print(error)
+print({[true, false]: "pair"}[[true, false]])
+
+fun flip(values, index):
+    values[index] = not values[index]
+    return values
+
+print(flip([true, false], 1))
+try:
+    flip([true], 5)
+catch error:
+    print(error)
+try:
+    grid[9] = true
+catch error:
+    print(error)
+
+by_name = {}
+by_name["on"] = false
+by_name[3] = true
+print(by_name)
+
+for item in [0, 1, "", "a", [], [false], {}, none, true, false]:
+    if item:
+        print("yes", item)
+    else:
+        print("no", item)
+
+key = "a name that is longer than the inline size"
+ages = {key: 1}
+key += "!"
+ages[key] = 2
+print(ages)
+print(get(ages, "a name that is longer than the inline size"), get(ages, key), "missing" in ages)
+print({"é": 1, "e": 2}["é"], sorted(["é", "z", "e", "ab", "a"]))
+print("abc" < "abd", "" < "a", "a" == "a", "a" == "b")

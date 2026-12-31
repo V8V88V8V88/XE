@@ -50,10 +50,10 @@ An `.xe` file goes through these stages, each in its own file under `src/`:
 | Lexing | `lexer.rs` | Turns source text into tokens, including indentation |
 | Parsing | `parser.rs`, `ast.rs` | Builds the syntax tree |
 | Nesting | `nesting.rs` | Moves nested structs to the top level and gives them unique names |
-| Checking | `semantic.rs` | Resolves names and scopes, infers types |
+| Checking | `semantic.rs`, `semantic/items.rs` | Resolves names and scopes, infers types |
 | Code generation | `codegen.rs` | Emits Rust source |
-| Runtime | `runtime/prelude.rs` | Helper code included in every generated program |
-| Driver | `compiler.rs`, `main.rs` | Module loading, `rustc` invocation and the `xe` CLI |
+| Runtime | `runtime/`, `pruning.rs` | Helper code for generated programs, without most of the functions a program does not need |
+| Driver | `compiler.rs`, `project.rs`, `main.rs` | Module loading, `xe.toml`, `rustc` invocation and the `xe` CLI |
 
 Built-in functions are defined in `builtins.rs`, and error types and messages in `error.rs`.
 

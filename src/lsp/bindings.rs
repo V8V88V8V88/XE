@@ -510,8 +510,12 @@ impl Binder {
 
     fn type_words(&mut self, from: usize, end: usize) -> usize {
         let mut index = from;
+        let mut depth = 0;
         while index < end {
             match self.kind(index) {
+                TokenKind::LeftBracket => depth += 1,
+                TokenKind::RightBracket if depth > 0 => depth -= 1,
+                TokenKind::Comma if depth > 0 => {}
                 TokenKind::Identifier(name) => {
                     let dotted = *self.before(index) == TokenKind::Dot || *self.kind(index + 1) == TokenKind::Dot;
                     if !dotted && PlainType::ALL.iter().any(|(plain, _)| plain == name) {

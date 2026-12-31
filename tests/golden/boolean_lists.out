@@ -1,0 +1,28 @@
+[true, false, true] 3 true 2
+[true, true, false]
+[true, true, false] false [true, true, false]
+[true, true, false, "text"]
+[7, true, false, "text"]
+[false, false, 1, false] true
+[true, none, true]
+[true, false, false] [false, false] true
+sort() cannot compare boolean and boolean
+pair
+[true, true]
+list index 5 out of bounds (length 1)
+list index 9 out of bounds (length 4)
+{"on": false, 3: true}
+no 0
+yes 1
+no 
+yes a
+no []
+yes [false]
+no {}
+no none
+yes true
+no false
+{"a name that is longer than the inline size": 1, "a name that is longer than the inline size!": 2}
+1 2 false
+1 ["a", "ab", "e", "z", "é"]
+true true true false

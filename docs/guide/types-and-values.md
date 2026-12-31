@@ -72,6 +72,7 @@ Parameters, results (after `->`), variables, constants, struct fields and the fi
 | `text` | text |
 | `boolean` | `true` and `false` |
 | `list`, `map`, `set` | that kind of collection, with any items |
+| `list[int]`, `set[text]`, `map[text, int]` | a collection whose items have [these types](#types-for-items) |
 | `function` | functions and lambdas |
 | `none` | only `none` |
 | `any` | everything |
@@ -118,7 +119,39 @@ Error in main.xe at line 9, column 12: parameter 'width' of 'area' must be int, 
 
 When XE cannot know the type before the program runs, for example for an item of a list, it checks the value at that point and raises a `TypeError` with the same message. A whole number that came out of a calculation, such as `sqrt(16)`, counts as an `int`.
 
-The type of a variable belongs to the whole variable, so write it where the variable is first assigned. The items of a list or map have no types of their own yet: write `list`, not `list[int]`.
+The type of a variable belongs to the whole variable, so write it where the variable is first assigned.
+
+### Types for items
+
+Write the type of the items in brackets after `list`, `set` or `map`. A map takes two, one for its keys and one for its values:
+
+```xe
+scores: list[int] = [90, 72, 85]
+ages: map[text, int] = {"Ada": 36}
+grid: list[list[int]] = [[1, 2], [3, 4]]
+
+fun total(numbers: list[int]) -> int:
+    result: int = 0
+    for n in numbers:
+        result += n
+    return result
+
+print(total(scores), ages["Ada"] + 1)
+```
+
+XE then knows what comes out of the list, so mistakes show up before the program runs:
+
+```xe
+scores.append("ten")
+```
+
+```text
+Error in main.xe at line 14, column 15: an item of 'scores' must be int, got text
+```
+
+A list from somewhere without types, such as `from_json`, is checked item by item when it reaches a typed name. That takes time on a long list, so give the variable a type once instead of passing an untyped list to a typed function again and again. When XE already knows the type of the items, nothing is checked twice.
+
+Two names can hold the same list. If one of them has no item type and adds something else to it, the typed one raises a `TypeError` when it reads that item.
 
 ## Numbers
 

@@ -65,6 +65,11 @@ impl Parser {
         }
 
         match self.peek_kind() {
+            TokenKind::Indent => {
+                let message = "this line is indented more than the line above it, but no block starts here";
+                return Err(XeError::new(XeErrorKind::Syntax(message.to_string()), Some(span)));
+            }
+            TokenKind::RightBrace => return Err(self.brace_error()),
             TokenKind::Import => return self.parse_import_statement(),
             TokenKind::From => return self.parse_from_import_statement(),
             TokenKind::Function => return self.parse_function_def(),
@@ -256,6 +261,32 @@ impl Parser {
         Ok(TypeAnnotation { options, span })
     }
 
+    fn parse_item_types(&mut self, name: &str, plain: Option<PlainType>) -> XeResult<TypeOption> {
+        let span = self.current_span();
+        let wrong = |message: String| Err(XeError::new(XeErrorKind::Syntax(message), Some(span.clone())));
+        let (kind, count) = match plain {
+            Some(kind @ (PlainType::List | PlainType::Set)) => (kind, 1),
+            Some(PlainType::Map) => (PlainType::Map, 2),
+            _ => return wrong(format!("'{name}' has no items; only list, set and map can be followed by '['")),
+        };
+        self.advance();
+        let mut items = Vec::new();
+        while !self.check(&TokenKind::RightBracket) {
+            items.push(self.parse_type()?);
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightBracket)?;
+        if items.len() != count {
+            return wrong(match kind {
+                PlainType::Map => "a map needs a type for its keys and one for its values, like map[text, int]".to_string(),
+                _ => format!("a {name} needs one type for its items, like {name}[int]"),
+            });
+        }
+        Ok(TypeOption::Items(kind, items))
+    }
+
     fn parse_type_option(&mut self) -> XeResult<TypeOption> {
         let span = self.current_span();
         if self.match_token(&TokenKind::None) {
@@ -273,10 +304,7 @@ impl Parser {
         self.advance();
         let plain = PlainType::ALL.iter().find(|(name, _)| *name == first).map(|(_, ty)| *ty);
         if self.check(&TokenKind::LeftBracket) {
-            return Err(XeError::new(
-                XeErrorKind::Syntax(format!("types of items are not supported yet; write just '{first}'")),
-                Some(self.current_span()),
-            ));
+            return self.parse_item_types(&first, plain);
         }
         if let Some(plain) = plain
             && !self.check(&TokenKind::Dot)
@@ -517,7 +545,7 @@ impl Parser {
         if self.match_token(&TokenKind::Arrow) {
             types.returns = Some(self.parse_type()?);
         }
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let body = self.parse_body()?;
 
         Ok(Statement {
@@ -538,10 +566,10 @@ impl Parser {
         self.advance(); // consume 'struct'
 
         let name = self.expect_identifier()?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         self.expect_newline()?;
 
-        self.expect(&TokenKind::Indent)?;
+        self.expect_block()?;
         let mut fields = Vec::new();
         let mut types = Vec::new();
         let mut defaults = Vec::new();
@@ -599,10 +627,10 @@ impl Parser {
         let span = self.current_span();
         self.advance();
         let name = self.expect_identifier()?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         self.expect_newline()?;
 
-        self.expect(&TokenKind::Indent)?;
+        self.expect_block()?;
         let mut variants = Vec::new();
         let mut methods = Vec::new();
         while !self.check(&TokenKind::Dedent) && !self.check(&TokenKind::Eof) {
@@ -699,7 +727,7 @@ impl Parser {
             } else {
                 None
             };
-            self.expect(&TokenKind::Colon)?;
+            self.expect_block_colon()?;
             let body = self.parse_body()?;
             cases.push(MatchCase {
                 pattern,
@@ -897,7 +925,7 @@ impl Parser {
         self.expect(&keyword)?;
 
         let condition = self.parse_expression()?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let then_block = self.parse_body()?;
 
         let else_block = if self.check(&TokenKind::Elif) {
@@ -905,7 +933,7 @@ impl Parser {
             Some(vec![elif_stmt])
         } else if self.check(&TokenKind::Else) {
             self.advance(); // consume 'else'
-            self.expect(&TokenKind::Colon)?;
+            self.expect_block_colon()?;
             Some(self.parse_body()?)
         } else {
             None
@@ -926,7 +954,7 @@ impl Parser {
         self.advance(); // consume 'while'
 
         let condition = self.parse_expression()?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let body = self.parse_body()?;
 
         Ok(Statement {
@@ -941,7 +969,7 @@ impl Parser {
 
         let count = self.parse_expression()?;
         self.expect(&TokenKind::Times)?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let body = self.parse_body()?;
 
         Ok(Statement {
@@ -957,7 +985,7 @@ impl Parser {
         let targets = self.parse_loop_variables()?;
         self.expect(&TokenKind::In)?;
         let iterable = self.parse_expression()?;
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let mut body = self.parse_body()?;
         let (variables, groups) = self.flatten_loop_targets(targets);
         let unpacks = groups.into_iter().map(|(temp, targets, span)| Statement {
@@ -1047,7 +1075,7 @@ impl Parser {
     fn parse_try_statement(&mut self) -> XeResult<Statement> {
         let span = self.current_span();
         self.advance(); // consume 'try'
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let body = self.parse_body()?;
 
         let mut clauses: Vec<CatchClause> = Vec::new();
@@ -1085,7 +1113,7 @@ impl Parser {
                     (None, Some(name))
                 }
             };
-            self.expect(&TokenKind::Colon)?;
+            self.expect_block_colon()?;
             let body = self.parse_body()?;
             clauses.push(CatchClause {
                 kind,
@@ -1096,7 +1124,7 @@ impl Parser {
         }
         let (catch_variable, handler) = self.lower_catch_clauses(clauses);
         let finally = if self.match_token(&TokenKind::Finally) {
-            self.expect(&TokenKind::Colon)?;
+            self.expect_block_colon()?;
             Some(self.parse_body()?)
         } else {
             None
@@ -1198,7 +1226,7 @@ impl Parser {
             _ => unreachable!("a test block name is a text literal"),
         };
         self.advance();
-        self.expect(&TokenKind::Colon)?;
+        self.expect_block_colon()?;
         let body = self.parse_body()?;
         Ok(Statement {
             kind: StatementKind::Test { name, body },
@@ -1225,7 +1253,7 @@ impl Parser {
     }
 
     fn parse_block(&mut self) -> XeResult<Vec<Statement>> {
-        self.expect(&TokenKind::Indent)?;
+        self.expect_block()?;
 
         let mut statements = Vec::new();
         while !self.check(&TokenKind::Dedent) && !self.is_at_end() {
@@ -1895,6 +1923,33 @@ impl Parser {
         }
     }
 
+    fn expect_block_colon(&mut self) -> XeResult<()> {
+        if self.check(&TokenKind::LeftBrace) {
+            return Err(self.brace_error());
+        }
+        self.expect(&TokenKind::Colon)
+    }
+
+    fn brace_error(&self) -> XeError {
+        let message = match self.check(&TokenKind::RightBrace) {
+            true => "unexpected '}'; a block ends where the indentation ends, so no brace is needed",
+            false => "expected ':' instead of '{'; the lines of a block are indented, without braces",
+        };
+        XeError::new(XeErrorKind::Syntax(message.to_string()), Some(self.current_span()))
+    }
+
+    fn expect_block(&mut self) -> XeResult<()> {
+        if self.match_token(&TokenKind::Indent) {
+            return Ok(());
+        }
+        let message = match self.peek_kind() {
+            TokenKind::LeftBrace => "expected an indented block after ':'; the lines of a block are indented, without braces",
+            TokenKind::Eof => "expected an indented block after ':', but the file ends here",
+            _ => "expected an indented block after ':'; put spaces in front of the lines that belong to it",
+        };
+        Err(XeError::new(XeErrorKind::Syntax(message.to_string()), Some(self.current_span())))
+    }
+
     fn expect_identifier(&mut self) -> XeResult<String> {
         if let TokenKind::Identifier(name) = self.peek_kind() {
             let name = name.clone();
@@ -2129,6 +2184,10 @@ pub fn annotation_text(annotation: &TypeAnnotation) -> String {
         .iter()
         .map(|option| match option {
             TypeOption::Plain(plain) => plain.name().to_string(),
+            TypeOption::Items(kind, items) => {
+                let items: Vec<String> = items.iter().map(annotation_text).collect();
+                format!("{}[{}]", kind.name(), items.join(", "))
+            }
             TypeOption::Named(name) => path(name),
         })
         .collect();

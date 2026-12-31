@@ -87,6 +87,10 @@ fun find(items: list, wanted: text) -> int or none:
 - The types are `int`, `number` (also written `float`), `text`, `boolean`, `list`, `map`,
   `set`, `function`, `none`, `any`, and the name of any struct or enum, including
   `module.Name` and `Outer.Inner`. `or` joins several types.
+- `list[T]`, `set[T]` and `map[K, V]` give the types of the items, keys and values. They can be
+  nested and joined, as in `map[text, list[int or none]]`. Plain `list` accepts any items.
+- Items are checked when a collection reaches a typed name, unless its item types are already
+  known, and each time an item is stored through a typed name or read from one.
 - A value whose type is known and does not fit is a compile error. Any other value is
   checked when it is assigned, passed or returned, and raises a `TypeError`.
 - `int` accepts a whole number held as a float, such as `4.0`, and stores it as an integer.

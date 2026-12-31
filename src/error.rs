@@ -45,7 +45,7 @@ pub enum XeErrorKind {
     ExpectedToken(String),
     ExpectedExpression,
     ExpectedIdentifier,
-    InvalidIndentation,
+    InvalidIndentation(String),
     NestingTooDeep,
     Syntax(String),
 
@@ -118,7 +118,7 @@ impl XeError {
             XeErrorKind::ExpectedToken(t) => format!("expected '{t}'"),
             XeErrorKind::ExpectedExpression => "expected expression".to_string(),
             XeErrorKind::ExpectedIdentifier => "expected identifier".to_string(),
-            XeErrorKind::InvalidIndentation => "invalid indentation".to_string(),
+            XeErrorKind::InvalidIndentation(why) => format!("invalid indentation: {why}"),
             XeErrorKind::NestingTooDeep => "expression nested too deeply".to_string(),
             XeErrorKind::Syntax(msg) => msg.clone(),
             XeErrorKind::UndefinedVariable(name) => format!("undefined variable '{name}'"),

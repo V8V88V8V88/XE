@@ -43,6 +43,14 @@ fn is_optional(annotation: &TypeAnnotation) -> bool {
         && !annotation.options.iter().any(|option| plain(option, PlainType::Any))
 }
 
+fn mentions_optional(annotation: &TypeAnnotation) -> bool {
+    is_optional(annotation)
+        || annotation.options.iter().any(|option| match option {
+            TypeOption::Items(_, items) => items.iter().any(mentions_optional),
+            _ => false,
+        })
+}
+
 fn is_none(expression: &Expression) -> bool {
     matches!(expression.kind, ExpressionKind::None)
 }
@@ -97,6 +105,7 @@ struct Checker {
     fields: HashSet<String>,
     optional_fields: HashSet<String>,
     shared: HashSet<String>,
+    own_names: HashSet<String>,
     given: HashSet<String>,
     closures: HashMap<String, HashSet<String>>,
     needed: Vec<HashSet<String>>,
@@ -125,7 +134,7 @@ fn join(a: Option<Unchecked>, b: Option<Unchecked>) -> Option<Unchecked> {
 impl Checker {
     fn collect(&mut self, statements: &[Statement], top_level: bool) {
         let note = |used: &mut bool, types: &[Option<TypeAnnotation>]| {
-            *used |= types.iter().flatten().any(is_optional);
+            *used |= types.iter().flatten().any(mentions_optional);
         };
         for statement in statements {
             match &statement.kind {
@@ -144,7 +153,7 @@ impl Checker {
             match &statement.kind {
                 StatementKind::Assignment { name, annotation: Some(annotation), .. }
                 | StatementKind::Const { name, annotation: Some(annotation), .. } => {
-                    self.used |= is_optional(annotation);
+                    self.used |= mentions_optional(annotation);
                     if top_level {
                         self.types.insert(name.clone(), annotation.clone());
                     }
@@ -253,6 +262,10 @@ impl Checker {
         let exits = std::mem::take(&mut self.exits);
         self.needed.push(HashSet::new());
         let functions = self.functions.clone();
+        let own_names = self.own_names.clone();
+        if let StatementKind::FunctionDef { body, .. } | StatementKind::Test { body, .. } = &statement.kind {
+            self.own_names.extend(crate::semantic::assigned_names(body));
+        }
         if self.state.is_none() {
             let optional = self.types.iter().filter(|(_, annotation)| is_optional(annotation));
             self.state = Some(optional.map(|(name, _)| name.clone()).collect());
@@ -262,6 +275,7 @@ impl Checker {
             StatementKind::FunctionDef { params, defaults, types, body, .. } => {
                 for (param, annotation) in params.iter().zip(&types.params) {
                     self.types.remove(param);
+                    self.own_names.insert(param.clone());
                     if let Some(annotation) = annotation {
                         self.types.insert(param.clone(), annotation.clone());
                     }
@@ -278,6 +292,7 @@ impl Checker {
         }
         self.depth -= 1;
         self.functions = functions;
+        self.own_names = own_names;
         self.exits = exits;
         let needed = self.needed.pop().unwrap_or_default();
         if let (StatementKind::FunctionDef { name, .. }, true) = (&statement.kind, self.depth > 0) {
@@ -314,6 +329,67 @@ impl Checker {
         self.set(name, known || optional && self.may_be_none(value));
     }
 
+    fn loop_items(&self, iterable: &Expression, count: usize) -> Vec<Option<TypeAnnotation>> {
+        let items = |value: &Expression| {
+            let options = &self.annotation(value)?.options;
+            let mut options = options.iter().filter(|option| !matches!(option, TypeOption::Plain(PlainType::None)));
+            match (options.next(), options.next()) {
+                (Some(TypeOption::Items(_, items)), None) => Some(items.iter().cloned().map(Some).collect::<Vec<_>>()),
+                _ => None,
+            }
+        };
+        let first = |value: &Expression| items(value).and_then(|items| items.into_iter().next().flatten());
+        if let ExpressionKind::FunctionCall { name, args } = &iterable.kind {
+            match name.as_str() {
+                _ if self.own_names.contains(name) => return Vec::new(),
+                "enumerate" if count == 2 && !args.is_empty() => return vec![None, first(&args[0])],
+                "zip" if count == args.len() => return args.iter().map(first).collect(),
+                _ => {}
+            }
+        }
+        let called = match &iterable.kind {
+            ExpressionKind::MethodCall { object, method, function: None, args } if args.is_empty() => {
+                Some((method.as_str(), &**object))
+            }
+            ExpressionKind::FunctionCall { name, args } if args.len() == 1 => Some((name.as_str(), &args[0])),
+            _ => None,
+        };
+        let found = match (called, count) {
+            (Some(("items", map)), 2) => items(map),
+            (Some(("values", map)), 1) => items(map).map(|items| items.into_iter().skip(1).collect()),
+            (None, 1) => items(iterable),
+            _ => None,
+        };
+        found.unwrap_or_default()
+    }
+
+    fn annotation(&self, value: &Expression) -> Option<&TypeAnnotation> {
+        match &value.kind {
+            ExpressionKind::Identifier(name) => self.types.get(name),
+            ExpressionKind::Slice { object, .. } => self.annotation(object),
+            ExpressionKind::Index { object, .. } => {
+                let mut items = self.annotation(object)?.options.iter().filter_map(|option| match option {
+                    TypeOption::Items(_, items) => items.last(),
+                    _ => None,
+                });
+                items.next().filter(|_| items.next().is_none())
+            }
+            _ => None,
+        }
+    }
+
+    fn loop_variables(&mut self, iterable: &Expression, variables: &[String], assigned: &HashSet<String>) {
+        let mut items = self.loop_items(iterable, variables.len());
+        items.resize(variables.len(), None);
+        for (name, item) in variables.iter().zip(items) {
+            self.set(name, item.as_ref().is_some_and(is_optional));
+            match item.filter(|_| !assigned.contains(name)) {
+                Some(item) => self.types.insert(name.clone(), item),
+                None => self.types.remove(name),
+            };
+        }
+    }
+
     fn may_be_none(&self, value: &Expression) -> bool {
         let gives_none = |name: &str, given: usize| MAY_GIVE_NONE.contains(&name) && !(name == "get" && given > 2);
         match &value.kind {
@@ -321,6 +397,12 @@ impl Checker {
             ExpressionKind::FunctionCall { name, args } => gives_none(name, args.len()),
             ExpressionKind::MethodCall { method, function: None, args, .. } => gives_none(method, args.len() + 1),
             ExpressionKind::FieldAccess { field, .. } => self.optional_fields.contains(field),
+            ExpressionKind::Index { object, .. } => self.annotation(object).is_some_and(|known| {
+                known.options.iter().any(|option| match option {
+                    TypeOption::Items(_, items) => items.last().is_some_and(is_optional),
+                    _ => false,
+                })
+            }),
             ExpressionKind::Conditional { then_value, else_value, .. } => {
                 self.may_be_none(then_value) || self.may_be_none(else_value)
             }
@@ -435,14 +517,38 @@ impl Checker {
             }
             StatementKind::For { variables, iterable, body } => {
                 self.need(iterable);
+                let outside: Vec<bool> = variables.iter().map(|name| self.unchecked(name)).collect();
+                let emptied: Vec<HashSet<String>> = self.exits.iter().map(|exits| exits.emptied.clone()).collect();
+                let types: Vec<Option<TypeAnnotation>> = variables.iter().map(|name| self.types.get(name).cloned()).collect();
+                let assigned = crate::semantic::assigned_names(body);
                 self.repeated(
                     statement,
                     |checker| {
-                        variables.iter().for_each(|name| checker.set(name, false));
+                        checker.loop_variables(iterable, variables, &assigned);
                         checker.block(body);
                     },
                     |_| {},
                 );
+                for (name, known) in variables.iter().zip(types) {
+                    match known {
+                        Some(known) => self.types.insert(name.clone(), known),
+                        None => self.types.remove(name),
+                    };
+                }
+                for (name, unchecked) in variables.iter().zip(outside) {
+                    if let Some(state) = &mut self.state {
+                        if unchecked {
+                            state.insert(name.clone());
+                        } else {
+                            state.remove(name);
+                        }
+                    }
+                    for (exits, before) in self.exits.iter_mut().zip(&emptied) {
+                        if !before.contains(name) {
+                            exits.emptied.remove(name);
+                        }
+                    }
+                }
             }
             StatementKind::FunctionDef { name, params, types, .. } => {
                 if self.depth > 0 {
@@ -610,7 +716,11 @@ impl Checker {
     fn position(&mut self, object: &Expression, index: &Expression) {
         let sequence = |annotation: &TypeAnnotation| {
             annotation.options.iter().all(|option| {
-                matches!(option, TypeOption::Plain(PlainType::List | PlainType::Text | PlainType::None))
+                matches!(
+                    option,
+                    TypeOption::Plain(PlainType::List | PlainType::Text | PlainType::None)
+                        | TypeOption::Items(PlainType::List, _)
+                )
             })
         };
         self.need(object);
@@ -733,10 +843,13 @@ impl Checker {
     }
 
     fn scoped(&mut self, names: &[String], work: impl FnOnce(&mut Self)) {
-        let before = self.state.clone();
-        names.iter().for_each(|name| self.set(name, false));
+        let before = (self.state.clone(), self.types.clone());
+        for name in names {
+            self.set(name, false);
+            self.types.remove(name);
+        }
         work(self);
-        self.state = before;
+        (self.state, self.types) = before;
     }
 
     fn value(&mut self, expression: &Expression) -> Option<String> {
@@ -837,7 +950,7 @@ impl Checker {
                         match clause {
                             ComprehensionClause::For { variables, iterable, .. } => {
                                 checker.need(iterable);
-                                variables.iter().for_each(|name| checker.set(name, false));
+                                checker.loop_variables(iterable, variables, &HashSet::new());
                             }
                             ComprehensionClause::If(condition) => {
                                 checker.value(condition);

@@ -953,3 +953,58 @@ for parts in [[1, 15, 8], [7, 15, 8], [3, 8, 1], [3, 8, 2], [3, 8, 3], [11, 1, 0
     assert_eq!(india.code, 0, "{}", india.stderr);
     assert!(india.stdout.starts_with("2026-01-15 17:30:00 +0530\n2026-07-15 17:30:00 +0530\n2026\n"), "{}", india.stdout);
 }
+
+#[test]
+fn projects_run_without_a_file_name() {
+    let dir = std::env::temp_dir().join(format!("xe_test_project_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let xe = |folder: &std::path::Path, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_xe")).args(args).current_dir(folder).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (output.status.success(), text(&output.stdout), text(&output.stderr))
+    };
+    let (ok, _, errors) = xe(&dir, &["run"]);
+    assert!(!ok && errors.contains("no xe.toml found"), "{errors}");
+    let (ok, _, errors) = xe(&dir, &["new", "hello"]);
+    assert!(ok, "{errors}");
+    let project = dir.join("hello");
+    assert_eq!(xe(&project, &["run"]).1, "Hello, world!\n");
+    assert!(xe(&project, &["test"]).1.contains("1 passed; 0 failed"));
+    assert!(xe(&project, &["fmt", "--check"]).0);
+    let (ok, _, errors) = xe(&dir, &["new", "hello"]);
+    assert!(!ok && errors.contains("already exists"), "{errors}");
+    let (ok, _, errors) = xe(&dir, &["new", "9 lives"]);
+    assert!(!ok && errors.contains("not a valid project name"), "{errors}");
+
+    let inner = project.join("src").join("deep");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(project.join("src").join("start.xe"), "print(args())\n").unwrap();
+    let settings = |text: &str| std::fs::write(project.join("xe.toml"), text).unwrap();
+    settings("[project]\nname = \"hello\"\nmain = \"src/start.xe\"\n");
+    assert_eq!(xe(&inner, &["run"]).1, "[]\n");
+    let (ok, tested, errors) = xe(&inner, &["test"]);
+    assert!(ok && tested.contains("1 passed; 0 failed"), "{tested}{errors}");
+    assert_eq!(xe(&dir, &["run", "hello", "a", "-o"]).1, "[\"a\", \"-o\"]\n");
+    let (ok, _, errors) = xe(&inner, &["compile", "-o", "program"]);
+    assert!(ok && inner.join("program").exists(), "{errors}");
+
+    let mistakes = [
+        ("", "a [project] section is missing"),
+        ("[project]\nversion = \"0.1.0\"\n", "'name' is missing"),
+        ("[project]\nname = 5\n", "'name' must be text in quotes"),
+        ("[project]\nname = \"a b\"\n", "'a b' is not a valid name"),
+        ("[project]\nname = \"a\"\nmian = \"b.xe\"\n", "unknown setting 'mian'"),
+        ("[project]\nname = \"a\"\nmain = \"b.xe\"\n", "the main file 'b.xe' does not exist"),
+        ("[project]\nname = \"a\"\nxe = \"99.0.0\"\n", "this project needs XE 99.0.0 or newer"),
+        ("[project]\nname = \"a\"\nversion = \"one\"\n", "'version' must be a version"),
+        ("[project]\nname = \n", "line 2"),
+        ("[other]\nname = \"a\"\n", "unknown section 'other'"),
+    ];
+    for (text, message) in mistakes {
+        settings(text);
+        let (ok, _, errors) = xe(&project, &["run"]);
+        assert!(!ok && errors.contains(message) && errors.contains("xe.toml"), "{text}\n{errors}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

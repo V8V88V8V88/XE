@@ -68,6 +68,7 @@ enum XePackedNode {
     Open,
     Ints(VecDeque<i64>),
     Floats(VecDeque<f64>),
+    Booleans(VecDeque<bool>),
     List(Vec<XePacked>),
     Map(Vec<(XePacked, XePacked)>),
     Set(Vec<XePacked>),
@@ -115,6 +116,7 @@ impl XePacker {
                 self.node(Rc::as_ptr(items) as usize, |packer| match &*items.borrow() {
                     XeItems::Ints(numbers) => XePackedNode::Ints(numbers.clone()),
                     XeItems::Floats(numbers) => XePackedNode::Floats(numbers.clone()),
+                    XeItems::Booleans(booleans) => XePackedNode::Booleans(booleans.clone()),
                     XeItems::Any(items) => XePackedNode::List(items.iter().map(|item| packer.pack(item)).collect()),
                 })
             }
@@ -186,6 +188,7 @@ impl XeUnpacker<'_> {
             XePackedNode::Open | XePackedNode::Variable(_) => XeValue::None,
             XePackedNode::Ints(numbers) => xe_list_of(XeItems::Ints(numbers.clone())),
             XePackedNode::Floats(numbers) => xe_list_of(XeItems::Floats(numbers.clone())),
+            XePackedNode::Booleans(booleans) => xe_list_of(XeItems::Booleans(booleans.clone())),
             XePackedNode::Named(function) => function(),
             XePackedNode::Closure(rebuild, saved) => {
                 let saved: Vec<XeRestored> = saved

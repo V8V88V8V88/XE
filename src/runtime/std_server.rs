@@ -623,14 +623,14 @@ fn xe_server_response(value: &XeValue) -> XeServerResponse {
         XeValue::Map(map) => {
             let map = map.borrow();
             let known = |key: &XeKey| matches!(key, XeKey::Text(name) if ["status", "headers", "body", "file"].contains(&name.as_str()));
-            matches!(map.get(&XeKey::Text("status".to_string())), Some(XeValue::Number(_)))
+            matches!(map.get(&XeKey::Text(XeStr::from("status"))), Some(XeValue::Number(_)))
                 && map.iter().all(|(key, _)| known(key))
         }
         _ => false,
     };
     if let (XeValue::Map(map), true) = (value, full) {
         let map = map.borrow();
-        let get = |name: &str| map.get(&XeKey::Text(name.to_string()));
+        let get = |name: &str| map.get(&XeKey::Text(XeStr::from(name)));
         response.status = match get("status") {
             Some(XeValue::Number(status)) => match status.as_whole() {
                 Some(status) if (200..1000).contains(&status) => status as u16,

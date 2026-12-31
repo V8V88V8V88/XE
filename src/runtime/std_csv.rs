@@ -111,7 +111,7 @@ fn xe_builtin_from_csv(text: &str, header: Option<bool>) -> XeValue {
             let mut fields = row.into_iter();
             for name in &names {
                 let value = fields.next().map_or(XeValue::None, XeValue::from);
-                map.insert(XeKey::Text(name.clone()), value);
+                map.insert(XeKey::Text(XeStr::from(name)), value);
             }
             XeValue::Map(Rc::new(RefCell::new(map)))
         })

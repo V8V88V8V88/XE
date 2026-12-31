@@ -4,7 +4,13 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-Nothing chosen yet.
+Version 0.3.9:
+
+- [x] Types for the items of lists, sets and maps, such as `list[int]` and `map[text, int]`
+- [x] A project file, `xe.toml`, and `xe new` to start a project
+- [x] A faster first build
+- [x] Clearer indentation errors, including tabs mixed with spaces
+- [x] Faster lists of true and false, text comparisons and maps with text keys
 
 ## Planned
 

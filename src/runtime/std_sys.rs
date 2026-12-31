@@ -42,7 +42,7 @@ fn xe_builtin_env(name: Option<&str>, default: Option<&XeValue>) -> XeValue {
             let mut map = XeMap::default();
             for (key, value) in std::env::vars_os() {
                 map.insert(
-                    XeKey::Text(key.to_string_lossy().into_owned()),
+                    XeKey::Text(XeStr::from(key.to_string_lossy().into_owned())),
                     XeValue::from(value.to_string_lossy().into_owned()),
                 );
             }
@@ -513,7 +513,7 @@ fn xe_builtin_flags(spec: &XeValue, given: Option<&XeValue>) -> XeValue {
             xe_sys_flag_error(command_line, &format!("unknown flag '{}'; {}", typed, hint));
         };
         let shown = format!("--{}", name.replace('_', "-"));
-        let key = XeKey::Text(name.clone());
+        let key = XeKey::Text(XeStr::from(name));
         if let XeValue::Boolean(_) = default {
             let value = match inline.as_deref() {
                 None | Some("true") => true,

@@ -47,7 +47,7 @@ This makes block-introducing statements easier to read and simpler to parse cons
 
 ## Spaces vs tabs
 
-XE expects indentation to be consistent. The lexer accepts spaces and also counts a tab as four spaces, but mixed or inconsistent indentation can raise an `invalid indentation` compiler error.
+XE expects indentation to be consistent. You can use spaces or tabs, but the lines of a block have to start with the same ones. Mixing them is an `invalid indentation` error, and `xe fmt` fixes it by writing four spaces for every tab.
 
 Best practice:
 

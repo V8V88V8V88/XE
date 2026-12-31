@@ -10,6 +10,8 @@ mod lsp;
 mod nesting;
 mod optional;
 mod parser;
+mod project;
+mod pruning;
 mod semantic;
 
 use std::env;
@@ -29,14 +31,16 @@ fn print_usage() {
     eprintln!("XE Programming Language Compiler");
     eprintln!();
     eprintln!("Usage:");
+    eprintln!("  xe new <name>                  Start a project in a new folder");
     eprintln!("  xe compile <file.xe>           Compile and print generated Rust code");
     eprintln!("  xe compile <file.xe> -o <out>  Compile and build a native executable");
     eprintln!(
         "  xe install [-y] [--to <dir>]   Install the current XE binary into a local bin directory"
     );
     eprintln!("  xe run <file.xe> [args...]     Compile and run the program (builds are cached)");
+    eprintln!("  xe run                         Run the project in this folder (the one with xe.toml)");
     eprintln!("  xe debug <file.xe> [args...]   Run the program step by step and look at its variables");
-    eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: .)");
+    eprintln!("  xe test [path]                 Run the test blocks and *_test.xe files under path (default: the project or .)");
     eprintln!("  xe fmt [--check] [paths...]    Format .xe files in place (default: .); --check only lists them");
     eprintln!("  xe fmt -                       Format standard input and print the result");
     eprintln!("  xe setup [-y]                  Check the Rust toolchain, installing or updating it if needed");
@@ -1055,6 +1059,20 @@ fn compile_in_thread(input_file: &Path, mode: CompileMode) -> Result<CompiledPro
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
 }
 
+fn program_or_exit(given: Option<&String>) -> (PathBuf, PathBuf) {
+    let given = given.map(Path::new);
+    if let Some(file) = given.filter(|path| !path.is_dir()) {
+        return (file.to_path_buf(), file.to_path_buf());
+    }
+    match project::find(given.unwrap_or(Path::new("."))) {
+        Ok(project) => (project.main, PathBuf::from(format!("{}.xe", project.name))),
+        Err(message) => {
+            eprintln!("Error: {message}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn compile_or_exit(input_file: &Path) -> String {
     match compile_in_thread(input_file, CompileMode::Program) {
         Ok(program) => program.code,
@@ -1588,19 +1606,16 @@ fn main() {
             }
         }
         "compile" => {
-            if args.len() < 3 {
-                eprintln!("Error: No input file specified");
-                eprintln!("Usage: xe compile <file.xe> [-o <output>]");
-                std::process::exit(1);
-            }
-
-            let rust_code = compile_or_exit(Path::new(&args[2]));
-            if args.len() == 3 {
-                print!("{rust_code}");
-            } else if args.len() == 5 && args[3] == "-o" {
+            let named = args.get(2).is_some_and(|arg| arg != "-o");
+            let options = &args[if named { 3 } else { 2 }..];
+            let (input, _) = program_or_exit(args.get(2).filter(|_| named));
+            if options.is_empty() {
+                print!("{}", compile_or_exit(&input));
+            } else if options.len() == 2 && options[0] == "-o" {
+                let rust_code = compile_or_exit(&input);
                 let rustc = ensure_rustc_available();
-                match build_binary(&rustc, &rust_code, Path::new(&args[4]), "3") {
-                    Ok(()) => eprintln!("Successfully compiled to binary: {}", args[4]),
+                match build_binary(&rustc, &rust_code, Path::new(&options[1]), "3") {
+                    Ok(()) => eprintln!("Successfully compiled to binary: {}", options[1]),
                     Err(message) => {
                         eprintln!("{message}");
                         std::process::exit(1);
@@ -1612,20 +1627,16 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        "new" => std::process::exit(project::create(&args[2..])),
         "fmt" => {
             std::process::exit(run_fmt(&args[2..]));
         }
         "test" => {
-            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))));
+            std::process::exit(run_tests(args.get(2).map(PathBuf::from).unwrap_or_else(project::test_folder)));
         }
         "run" => {
-            if args.len() < 3 {
-                eprintln!("Error: No input file specified");
-                eprintln!("Usage: xe run <file.xe> [arguments...]");
-                std::process::exit(1);
-            }
-
-            let rust_code = compile_or_exit(Path::new(&args[2]));
+            let (input, name) = program_or_exit(args.get(2));
+            let rust_code = compile_or_exit(&input);
             let rustc = ensure_rustc_available();
             let program = match cached_binary(&rustc, &rust_code, "3") {
                 Ok(program) => program,
@@ -1636,8 +1647,8 @@ fn main() {
             };
 
             let mut command = Command::new(program.path());
-            name_program(&mut command, program.path(), Path::new(&args[2]));
-            command.args(&args[3..]);
+            name_program(&mut command, program.path(), &name);
+            command.args(args.iter().skip(3));
             #[cfg(unix)]
             if matches!(program, ProgramBinary::Cached(_)) {
                 let problem = std::os::unix::process::CommandExt::exec(&mut command);

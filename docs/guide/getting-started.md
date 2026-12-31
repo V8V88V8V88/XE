@@ -81,7 +81,7 @@ curl -fsSL https://xe-lang.vercel.app/install.sh | bash
 > curl -fsSL https://xe-lang.vercel.app/install.sh | XE_INSTALL_DIR="$HOME/bin" bash
 >
 > # Install a specific release version
-> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.8" bash
+> curl -fsSL https://xe-lang.vercel.app/install.sh | XE_VERSION="v0.3.9" bash
 > ```
 
 On Linux, there are builds for x86-64, ARM64 (such as a Raspberry Pi with a 64-bit system) and 64-bit RISC-V.
@@ -116,7 +116,7 @@ XE needs Rust to build programs, and this installs it if you don't have it. You 
 > **Custom directory or specific version:**
 > ```powershell
 > $env:XE_INSTALL_DIR = "D:\Tools\XE"
-> $env:XE_VERSION = "v0.3.8"
+> $env:XE_VERSION = "v0.3.9"
 > irm https://xe-lang.vercel.app/install.ps1 | iex
 > ```
 
@@ -161,7 +161,7 @@ xe --version
 ```
 Expected output:
 ```text
-xe version 0.3.8
+xe version 0.3.9
 ```
 
 Then check that XE can build programs:
@@ -228,6 +228,19 @@ If you want to view the typed Rust code produced by the XE compiler:
 ```bash
 xe compile hello.xe
 ```
+
+### 5. Start a Project with `xe new`
+
+A program with several files is easier to keep in a project folder:
+
+```bash
+xe new greeter
+cd greeter
+xe run
+xe test
+```
+
+`xe run` finds the file to start from in `xe.toml`. See the [`new` command](/reference/cli#new).
 
 ## Keeping XE Updated
 

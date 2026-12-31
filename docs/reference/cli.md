@@ -3,10 +3,12 @@
 ## Commands
 
 ```text
+xe new <name>
 xe compile <file.xe>
 xe compile <file.xe> -o <output>
 xe install [--to <directory>]
 xe run <file.xe> [arguments...]
+xe run
 xe debug [-b <line>]... <file.xe> [arguments...]
 xe setup [-y]
 xe test [path]
@@ -17,6 +19,26 @@ xe debug-adapter
 xe update
 xe help
 ```
+
+## `new`
+
+`xe new hello` makes a folder `hello` with two files: `main.xe`, a small program with a test, and `xe.toml`, which says what the project is called and where it starts.
+
+```toml
+[project]
+name = "hello"
+version = "0.1.0"
+xe = "0.3.9"
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `name` | The name of the project: letters, digits, `-` and `_` |
+| `version` | The version of your program (optional) |
+| `main` | The file to run, `main.xe` if left out |
+| `xe` | The oldest XE version the project works with (optional) |
+
+Inside the project, `xe run` and `xe compile -o hello` need no file name. They look for `xe.toml` in the current folder and the ones above it. From elsewhere, name the folder: `xe run hello --count 3`. `xe compile` and `xe debug` take a folder too. A single file needs no `xe.toml`, and `xe run file.xe` never looks for one.
 
 ## `compile`
 
@@ -41,7 +63,7 @@ xe help
 
 ## `test`
 
-- Runs the `test "name":` blocks of every `.xe` file under `path` (default: the current directory), and every file whose name ends in `_test.xe`; `path` can also be a single file
+- Runs the `test "name":` blocks of every `.xe` file under `path` (default: the project you are in, or the current directory outside a project), and every file whose name ends in `_test.xe`; `path` can also be a single file
 - Skips hidden directories, `target` and `node_modules`. Files with neither test blocks nor a `_test.xe` name are never run
 - Each test block runs on its own, after the file's top-level code, so one failing block does not hide the others. `main()` is not called, and test blocks in imported modules do not run
 - A `_test.xe` file without test blocks runs as one program and passes when it exits with code 0
