@@ -471,3 +471,19 @@ fn loops_know_which_items_may_be_none() {
     let source = "fun f(n: int or none):\n    for n in [1]:\n        print(n)\n    return n + 1\nf(none)\n";
     assert!(compile_error(source).is_some_and(|error| error.contains("'n' may be none here")));
 }
+
+#[test]
+fn item_types_reach_through_nested_fields_and_joined_types() {
+    let start = "struct Leaf:\n    xs: list[int]\nstruct Inner:\n    leaf: Leaf\n    ages: map[text, int] = {}\nstruct Outer:\n    inner: Inner\np = Outer(Inner(Leaf([1])))\nmixed: list[int] or list[text] = [1]\n";
+    let rejected = [
+        ("p.inner.leaf.xs.append(\"b\")", "an item of 'p.inner.leaf.xs' must be int, got text"),
+        ("p.inner.ages[\"a\"] = \"b\"", "a value of 'p.inner.ages' must be int, got text"),
+        ("mixed.append(true)", "an item of 'mixed' must be int or text, got boolean"),
+    ];
+    for (line, message) in rejected {
+        let error = compile_error(&format!("{start}{line}\n"));
+        assert!(error.as_ref().is_some_and(|error| error.contains(message)), "{line}\n{error:?}");
+    }
+    let accepted = "p.inner.leaf.xs.append(2)\np.inner.ages[\"a\"] = 4\nmixed.append(\"two\")\nprint(sum(p.inner.leaf.xs), p.inner.ages.a + 1, mixed)\nfor x in mixed:\n    print(x)\n";
+    assert_eq!(run_xe(&format!("{start}{accepted}")).unwrap(), "3 5 [1, \"two\"]\n1\ntwo");
+}

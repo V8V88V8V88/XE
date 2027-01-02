@@ -94,6 +94,21 @@ impl Cursor {
     }
 }
 
+pub fn rust_code_uses(text: &str, name: &str) -> bool {
+    Lexer::new(text).tokenize().is_ok_and(|tokens| {
+        tokens.iter().any(|token| match &token.kind {
+            crate::lexer::TokenKind::RustCode(code) => code.split(|c: char| !is_word(c)).any(|word| word == name),
+            _ => false,
+        })
+    })
+}
+
+pub fn language(header: &str) -> Option<&'static str> {
+    let mut words = header.split_whitespace();
+    let language = ["rust", "c"].into_iter().find(|word| words.clone().next() == Some(word))?;
+    matches!(words.nth(1), Some("fun" | "function" | "fn")).then_some(language)
+}
+
 pub fn outline(text: &str) -> Option<Outline> {
     let program = std::panic::catch_unwind(|| {
         let tokens = Lexer::new_with_source(text, None).tokenize().ok()?;
@@ -227,7 +242,8 @@ impl<'a> Walker<'a> {
                     if *variadic && let Some(last) = shown.last_mut() {
                         last.insert(0, '*');
                     }
-                    detail = format!("fun {name}({})", shown.join(", "));
+                    let language = language(self.line(line)).map(|word| format!("{word} ")).unwrap_or_default();
+                    detail = format!("{language}fun {name}({})", shown.join(", "));
                 }
                 let kind = if owner.is_some() { Kind::Method } else { Kind::Function };
                 let index = self.push(name, kind, (line, column), scope, owner, detail);

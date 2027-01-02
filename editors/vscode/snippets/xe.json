@@ -29,6 +29,11 @@
     "body": ["for ${1:item} in ${2:items}:", "\t${0:pass}"],
     "description": "Loop over a list, text or map"
   },
+  "Rust function": {
+    "prefix": "rustfun",
+    "body": ["rust fun ${1:name}(${2:n: int}) -> ${3:int}:", "\t${0:n}"],
+    "description": "Function written in Rust"
+  },
   "While": {
     "prefix": "while",
     "body": ["while ${1:condition}:", "\t${0:pass}"],

@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::error::{Span, XeError, XeErrorKind, XeResult};
+use crate::foreign::{CKind, CType};
 use crate::lexer::{FStringPart, Lexer, Token, TokenKind};
 
 pub struct Parser {
@@ -7,12 +8,15 @@ pub struct Parser {
     pos: usize,
     depth: usize,
     unpack_counter: usize,
+    c_types: Option<Vec<CType>>,
 }
 
 enum LoopTarget {
     Name(String),
     Group(Vec<LoopTarget>, Span),
 }
+
+type FunctionHead = (String, Vec<String>, Vec<Expression>, bool, Signature);
 
 type UnpackGroup = (String, Vec<LoopTarget>, Span);
 
@@ -32,6 +36,7 @@ impl Parser {
             pos: 0,
             depth: 0,
             unpack_counter: 0,
+            c_types: None,
         }
     }
 
@@ -123,6 +128,19 @@ impl Parser {
                     return Ok(statement);
                 }
                 (self.pos, self.depth) = saved;
+            }
+            TokenKind::Identifier(word)
+                if (word == "rust" || word == "c") && self.peek_kind_at(1) == Some(&TokenKind::Function) =>
+            {
+                return self.parse_foreign_function();
+            }
+            TokenKind::Identifier(word)
+                if word == "rust" && matches!(self.peek_kind_at(2), Some(TokenKind::RustCode(_))) =>
+            {
+                self.advance();
+                self.advance();
+                let body = self.parse_rust_code("'rust:'", &span)?;
+                return Ok(Statement { kind: body.kind, span });
             }
             TokenKind::Global | TokenKind::Nonlocal => {
                 let is_global = self.check(&TokenKind::Global);
@@ -411,7 +429,8 @@ impl Parser {
             return (word == "enum"
                 && matches!(self.peek_kind_at(1), Some(TokenKind::Identifier(_)))
                 && self.peek_kind_at(2) == Some(&TokenKind::Colon))
-                || (word == "test" && matches!(self.peek_next_kind(), Some(TokenKind::String(_))));
+                || (word == "test" && matches!(self.peek_next_kind(), Some(TokenKind::String(_))))
+                || ((word == "rust" || word == "c") && self.peek_kind_at(1) == Some(&TokenKind::Function));
         }
         matches!(
             self.peek_kind(),
@@ -492,8 +511,151 @@ impl Parser {
         Ok((name, local))
     }
 
+    fn parse_rust_code(&mut self, what: &str, span: &Span) -> XeResult<Statement> {
+        let code_span = self.current_span();
+        let TokenKind::RustCode(code) = self.peek_kind().clone() else {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("{what} needs to start on its own line")),
+                Some(span.clone()),
+            ));
+        };
+        if span.column != 1 {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("{what} can only be used at the top level of a file")),
+                Some(span.clone()),
+            ));
+        }
+        self.advance();
+        if code.is_empty() {
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("expected Rust code after {what}; put spaces in front of its lines")),
+                Some(span.clone()),
+            ));
+        }
+        self.expect_newline()?;
+        Ok(Statement {
+            kind: StatementKind::Rust { code: code.into(), line: code_span.line },
+            span: span.clone(),
+        })
+    }
+
+    fn parse_foreign_function(&mut self) -> XeResult<Statement> {
+        let span = self.current_span();
+        let is_c = matches!(self.peek_kind(), TokenKind::Identifier(word) if word == "c");
+        let what = if is_c { "'c fun'" } else { "'rust fun'" };
+        let wrong = |message: String, span: &Span| Err(XeError::new(XeErrorKind::Syntax(message), Some(span.clone())));
+        if is_c && span.column != 1 {
+            return wrong(format!("{what} can only be used at the top level of a file"), &span);
+        }
+        self.advance();
+        self.c_types = is_c.then(Vec::new);
+        let head = self.parse_function_head();
+        let c_types = self.c_types.take().unwrap_or_default();
+        let (name, params, defaults, variadic, types) = head?;
+        if variadic {
+            return wrong(format!("a {what} cannot have a '*' parameter"), &span);
+        }
+        for (param, annotation) in params.iter().zip(&types.params) {
+            if annotation.is_none() {
+                return wrong(format!("parameter '{param}' of a {what} needs a type, like '{param}: int'"), &span);
+            }
+        }
+        if let Some(name) = params.iter().chain([&name]).find(|name| !crate::foreign::can_be_rust_name(name)) {
+            return wrong(format!("'{name}' cannot be used as a name in a {what}"), &span);
+        }
+        let body = if is_c {
+            if self.check(&TokenKind::Colon) {
+                return wrong("a 'c fun' has no body; it only names a function of a C library".to_string(), &span);
+            }
+            self.expect_statement_end()?;
+            let (params_c, returns) = c_types.split_at(params.len());
+            let code = crate::foreign::c_body(&name, &params, params_c, returns.first().copied());
+            Statement { kind: StatementKind::Rust { code: code.into(), line: span.line }, span: span.clone() }
+        } else {
+            self.expect_block_colon()?;
+            self.parse_rust_code(what, &span)?
+        };
+        Ok(Statement {
+            kind: StatementKind::FunctionDef { name, params, defaults, variadic, types, body: vec![body] },
+            span,
+        })
+    }
+
+    fn reject_foreign_method(&self) -> XeResult<()> {
+        match self.peek_kind() {
+            TokenKind::Identifier(word)
+                if (word == "rust" || word == "c") && self.peek_kind_at(1) == Some(&TokenKind::Function) =>
+            {
+                Err(XeError::new(
+                    XeErrorKind::Syntax(format!("'{word} fun' can only be used at the top level of a file")),
+                    Some(self.current_span()),
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn parse_c_type(&mut self) -> XeResult<(TypeAnnotation, CType)> {
+        let span = self.current_span();
+        let word = match self.peek_kind() {
+            TokenKind::Identifier(word) => word.clone(),
+            _ => String::new(),
+        };
+        let Some((name, kind)) = crate::foreign::C_TYPES.iter().find(|(name, _)| *name == word) else {
+            let names: Vec<&str> = crate::foreign::C_TYPES.iter().map(|(name, _)| *name).collect();
+            return Err(XeError::new(
+                XeErrorKind::Syntax(format!("expected a C type: {}", names.join(", "))),
+                Some(span),
+            ));
+        };
+        self.advance();
+        let optional = self.match_token(&TokenKind::Or);
+        if optional {
+            self.expect(&TokenKind::None)?;
+            if *kind != CKind::Text {
+                return Err(XeError::new(
+                    XeErrorKind::Syntax(format!("only text can be 'or none' in a 'c fun', not {name}")),
+                    Some(span),
+                ));
+            }
+        }
+        let c_type = CType { name, kind: *kind, optional };
+        let mut options = vec![TypeOption::Plain(c_type.plain())];
+        if optional {
+            options.push(TypeOption::Plain(PlainType::None));
+        }
+        Ok((TypeAnnotation { options, span }, c_type))
+    }
+
+    fn parse_signature_type(&mut self) -> XeResult<TypeAnnotation> {
+        if self.c_types.is_none() {
+            return self.parse_type();
+        }
+        let (annotation, c_type) = self.parse_c_type()?;
+        self.c_types.iter_mut().for_each(|types| types.push(c_type));
+        Ok(annotation)
+    }
+
     fn parse_function_def(&mut self) -> XeResult<Statement> {
         let span = self.current_span();
+        let (name, params, defaults, variadic, types) = self.parse_function_head()?;
+        self.expect_block_colon()?;
+        let body = self.parse_body()?;
+
+        Ok(Statement {
+            kind: StatementKind::FunctionDef {
+                name,
+                params,
+                defaults,
+                variadic,
+                types,
+                body,
+            },
+            span,
+        })
+    }
+
+    fn parse_function_head(&mut self) -> XeResult<FunctionHead> {
         self.advance(); // consume 'function'
 
         let name = self.expect_identifier()?;
@@ -525,7 +687,10 @@ impl Parser {
                 continue;
             }
             let param = self.expect_identifier()?;
-            types.params.push(self.parse_optional_type()?);
+            types.params.push(match self.match_token(&TokenKind::Colon) {
+                true => Some(self.parse_signature_type()?),
+                false => None,
+            });
             if self.match_token(&TokenKind::Equal) {
                 defaults.push(self.parse_expression()?);
             } else if !defaults.is_empty() {
@@ -543,22 +708,9 @@ impl Parser {
         }
         self.expect(&TokenKind::RightParen)?;
         if self.match_token(&TokenKind::Arrow) {
-            types.returns = Some(self.parse_type()?);
+            types.returns = Some(self.parse_signature_type()?);
         }
-        self.expect_block_colon()?;
-        let body = self.parse_body()?;
-
-        Ok(Statement {
-            kind: StatementKind::FunctionDef {
-                name,
-                params,
-                defaults,
-                variadic,
-                types,
-                body,
-            },
-            span,
-        })
+        Ok((name, params, defaults, variadic, types))
     }
 
     fn parse_struct_def(&mut self) -> XeResult<Statement> {
@@ -578,6 +730,7 @@ impl Parser {
             if self.match_token(&TokenKind::Newline) {
                 continue;
             }
+            self.reject_foreign_method()?;
             if self.check(&TokenKind::Function) {
                 methods.push(self.parse_function_def()?);
                 continue;
@@ -637,6 +790,7 @@ impl Parser {
             if self.match_token(&TokenKind::Newline) {
                 continue;
             }
+            self.reject_foreign_method()?;
             if self.check(&TokenKind::Function) {
                 methods.push(self.parse_function_def()?);
                 continue;
@@ -2030,6 +2184,7 @@ fn format_token_kind(kind: &TokenKind) -> &'static str {
         TokenKind::Number(_) => "number",
         TokenKind::String(_) => "string",
         TokenKind::FString(_) => "f-string",
+        TokenKind::RustCode(_) => "Rust code",
         TokenKind::True => "true",
         TokenKind::False => "false",
         TokenKind::Identifier(_) => "identifier",

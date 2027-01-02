@@ -273,6 +273,21 @@ impl CheckedType {
         }
     }
 
+    pub fn joined_items(&self) -> Option<(PlainType, Vec<CheckedType>)> {
+        let mut joined: Option<(PlainType, Vec<CheckedType>)> = None;
+        for option in self.options.iter().filter(|option| **option != CheckedOption::Plain(PlainType::None)) {
+            let CheckedOption::Items(kind, items) = option else {
+                return None;
+            };
+            joined = Some(match joined {
+                None => (*kind, items.clone()),
+                Some((known, _)) if known != *kind => return None,
+                Some((_, known)) => (*kind, known.into_iter().zip(items).map(|(a, b)| a.merge(b.clone())).collect()),
+            });
+        }
+        joined
+    }
+
     pub fn outer(&self) -> CheckedType {
         let outer = |option: &CheckedOption| match option {
             CheckedOption::Items(kind, _) => CheckedOption::Plain(*kind),
@@ -442,6 +457,10 @@ pub enum StatementKind {
         variadic: bool,
         types: Signature,
         body: Vec<Statement>,
+    },
+    Rust {
+        code: Arc<str>,
+        line: usize,
     },
     StructDef {
         name: String,
@@ -828,6 +847,16 @@ pub struct TypedStatement {
     pub span: Span,
 }
 
+#[derive(Debug)]
+pub struct RustFunction {
+    pub name: String,
+    pub params: Vec<(String, String)>,
+    pub returns: String,
+    pub checked: Option<Arc<CheckedType>>,
+    pub code: Arc<str>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub enum TypedStatementKind {
     Assignment {
@@ -866,6 +895,11 @@ pub enum TypedStatementKind {
         body: Vec<TypedStatement>,
         return_type: XeType,
     },
+    Rust {
+        code: Arc<str>,
+        line: usize,
+    },
+    RustBody(Arc<RustFunction>),
     StructDef {
         name: String,
         fields: Vec<String>,
@@ -1115,7 +1149,7 @@ fn split_member_symbol<'a>(symbol: &'a str, prefix: &str) -> Option<(&'a str, &'
 /// Whether executing this block is guaranteed to hit a `return`.
 pub fn block_always_returns(statements: &[Statement]) -> bool {
     statements.iter().any(|statement| match &statement.kind {
-        StatementKind::Return { .. } => true,
+        StatementKind::Return { .. } | StatementKind::Rust { .. } => true,
         StatementKind::If {
             then_block,
             else_block: Some(else_block),

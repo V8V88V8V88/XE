@@ -1,0 +1,8 @@
+[project]
+name = "libraries"
+version = "0.1.0"
+
+[rust]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rand = "0.10"
+rusqlite = { version = "0.44", features = ["bundled"] }

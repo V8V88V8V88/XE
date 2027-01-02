@@ -1,0 +1,83 @@
+rust:
+    use rusqlite::types::{Value as Stored, ValueRef};
+    use rusqlite::{Connection, params_from_iter};
+    use std::error::Error;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static OPEN: Mutex<Vec<Option<Connection>>> = Mutex::new(Vec::new());
+
+    fn connections() -> MutexGuard<'static, Vec<Option<Connection>>> {
+        OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn connection(open: &[Option<Connection>], database: i64) -> Result<&Connection, Box<dyn Error>> {
+        let known = usize::try_from(database).ok().and_then(|index| open.get(index));
+        Ok(known.and_then(Option::as_ref).ok_or("this database is closed")?)
+    }
+
+    fn byte(value: Value) -> Result<u8, Box<dyn Error>> {
+        match value {
+            Value::Int(number) => Ok(u8::try_from(number)?),
+            _ => Err("a list of bytes has whole numbers from 0 to 255".into()),
+        }
+    }
+
+    fn stored(value: Value) -> Result<Stored, Box<dyn Error>> {
+        Ok(match value {
+            Value::None => Stored::Null,
+            Value::Boolean(flag) => Stored::Integer(flag.into()),
+            Value::Int(number) => Stored::Integer(number),
+            Value::Float(number) => Stored::Real(number),
+            Value::Text(text) => Stored::Text(text),
+            Value::List(bytes) => Stored::Blob(bytes.into_iter().map(byte).collect::<Result<_, _>>()?),
+            _ => return Err("only numbers, text, booleans, lists of bytes and none can be stored".into()),
+        })
+    }
+
+    fn loaded(value: ValueRef) -> Value {
+        match value {
+            ValueRef::Null => Value::None,
+            ValueRef::Integer(number) => Value::Int(number),
+            ValueRef::Real(number) => Value::Float(number),
+            ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+            ValueRef::Blob(bytes) => Value::List(bytes.iter().map(|byte| Value::Int((*byte).into())).collect()),
+        }
+    }
+
+rust fun open(path: text) -> int:
+    let mut open = connections();
+    open.push(Some(Connection::open(path)?));
+    open.len() as i64 - 1
+
+rust fun close(database: int):
+    let mut open = connections();
+    connection(&open, database)?;
+    open[database as usize] = None;
+
+rust fun run(database: int, sql: text, values: list = []) -> int:
+    let open = connections();
+    let values = values.into_iter().map(stored).collect::<Result<Vec<_>, _>>()?;
+    connection(&open, database)?.execute(&sql, params_from_iter(values))? as i64
+
+rust fun table(database: int, sql: text, values: list = []) -> list[list]:
+    let open = connections();
+    let values = values.into_iter().map(stored).collect::<Result<Vec<_>, _>>()?;
+    let mut statement = connection(&open, database)?.prepare(&sql)?;
+    let mut lines = vec![statement.column_names().into_iter().map(Value::from).collect::<Vec<_>>()];
+    let columns = lines[0].len();
+    let mut rows = statement.query(params_from_iter(values))?;
+    while let Some(row) = rows.next()? {
+        lines.push((0..columns).map(|column| row.get_ref(column).map(loaded)).collect::<Result<_, _>>()?);
+    }
+    lines
+
+fun query(database: int, sql: text, values: list = []) -> list[map]:
+    lines = table(database, sql, values)
+    names = pop(lines, 0)
+    rows = []
+    for line in lines:
+        row = {}
+        for i, name in enumerate(names):
+            row[name] = line[i]
+        append(rows, row)
+    return rows

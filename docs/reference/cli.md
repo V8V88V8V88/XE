@@ -38,7 +38,14 @@ xe = "0.3.9"
 | `main` | The file to run, `main.xe` if left out |
 | `xe` | The oldest XE version the project works with (optional) |
 
-Inside the project, `xe run` and `xe compile -o hello` need no file name. They look for `xe.toml` in the current folder and the ones above it. From elsewhere, name the folder: `xe run hello --count 3`. `xe compile` and `xe debug` take a folder too. A single file needs no `xe.toml`, and `xe run file.xe` never looks for one.
+Two more sections list [libraries](/guide/rust-and-c#libraries-from-crates-io) for Rust and C functions:
+
+| Section | Meaning |
+| --- | --- |
+| `[rust]` | Libraries from crates.io with their versions, such as `regex = "1"`. XE writes the exact versions it used to `xe.lock` |
+| `[c]` | `libraries`, a list of C libraries to link, and `folders`, where to look for them |
+
+Inside the project, `xe run` and `xe compile -o hello` need no file name. They look for `xe.toml` in the current folder and the ones above it. From elsewhere, name the folder: `xe run hello --count 3`. `xe compile` and `xe debug` take a folder too. A single file needs no `xe.toml`. `xe run file.xe` looks for one only to find the libraries of a program with Rust or C functions.
 
 ## `compile`
 
@@ -52,7 +59,7 @@ Inside the project, `xe run` and `xe compile -o hello` need no file name. They l
 - Compiles the XE file and runs it immediately
 - Arguments after the file name are passed to the program (read them with `args()`, or with `flags()` for options like `--count 3`)
 - The program's exit code becomes `xe run`'s exit code
-- Compiled programs are cached, so running unchanged code again skips `rustc`. The cache lives in `$XE_CACHE_DIR`, or `~/.cache/xe` (`%LOCALAPPDATA%\xe\cache` on Windows), and keeps the 50 most recent builds
+- Compiled programs are cached, so running unchanged code again skips `rustc`. The cache lives in `$XE_CACHE_DIR`, or `~/.cache/xe` (`%LOCALAPPDATA%\xe\cache` on Windows), and keeps the 50 most recent builds, and the compiled libraries of the last 4 projects that use `[rust]`
 
 ## `debug`
 
@@ -103,7 +110,7 @@ test result: ok. 2 passed; 0 failed
 - Formats every `.xe` file under the given files or folders, or under the current folder when none are given, and rewrites the files that change
 - Each block is indented with 4 spaces, and tabs become spaces. Lines inside brackets move along with their statement, and comments line up with the code around them
 - Spaces at the ends of lines are removed, runs of more than two blank lines become two, and the file ends with a single newline
-- Text inside strings, including multi-line strings, is never changed
+- Text inside strings, including multi-line strings, is never changed, and neither is the Rust code of a `rust fun`
 - `--check` lists the files that would change and exits with status 1 if there are any, without writing anything. Use it in CI
 - `xe fmt -` reads a program from standard input and prints the formatted program, for editors
 - A file that does not lex is reported and left alone. Before writing a file, `xe fmt` checks that the program still reads the same; if it does not, the file is left alone
@@ -123,7 +130,7 @@ test result: ok. 2 passed; 0 failed
 
 ## Rust toolchain
 
-`run`, `test` and `compile -o` need `rustc`. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking. To check the toolchain before your first build, run `xe setup`.
+`run`, `test` and `compile -o` need `rustc`, and projects with Rust libraries also need `cargo`, which comes with it. If it is missing, XE asks before installing it with rustup; in a non-interactive shell it prints instructions instead. Set `XE_INSTALL_RUST=1` to allow the installation without asking. To check the toolchain before your first build, run `xe setup`.
 
 ## `setup`
 

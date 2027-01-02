@@ -201,6 +201,7 @@ pub enum StdModule {
     Regex,
     Crypto,
     Math,
+    Rust,
 }
 
 impl StdModule {
@@ -226,6 +227,7 @@ impl StdModule {
             StdModule::Regex => include_str!("runtime/std_regex.rs"),
             StdModule::Crypto => include_str!("runtime/std_crypto.rs"),
             StdModule::Math => include_str!("runtime/std_math.rs"),
+            StdModule::Rust => include_str!("runtime/std_rust.rs"),
         }
     }
 }

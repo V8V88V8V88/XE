@@ -52,6 +52,7 @@ An `.xe` file goes through these stages, each in its own file under `src/`:
 | Nesting | `nesting.rs` | Moves nested structs to the top level and gives them unique names |
 | Checking | `semantic.rs`, `semantic/items.rs` | Resolves names and scopes, infers types |
 | Code generation | `codegen.rs` | Emits Rust source |
+| Rust and C | `foreign.rs`, `libraries.rs` | Places `rust fun` and `c fun` code in the generated program, and builds programs that use libraries with `cargo` |
 | Runtime | `runtime/`, `pruning.rs` | Helper code for generated programs, without most of the functions a program does not need |
 | Driver | `compiler.rs`, `project.rs`, `main.rs` | Module loading, `xe.toml`, `rustc` invocation and the `xe` CLI |
 

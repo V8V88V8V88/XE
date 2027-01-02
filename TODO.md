@@ -4,13 +4,15 @@ What is being worked on, what comes next, and the long-term plan. Finished work 
 
 ## Next release
 
-Version 0.3.9:
+Version 0.4.0:
 
-- [x] Types for the items of lists, sets and maps, such as `list[int]` and `map[text, int]`
-- [x] A project file, `xe.toml`, and `xe new` to start a project
-- [x] A faster first build
-- [x] Clearer indentation errors, including tabs mixed with spaces
-- [x] Faster lists of true and false, text comparisons and maps with text keys
+- [x] Functions written in Rust inside an XE file: `rust fun`
+- [x] Libraries from crates.io, listed in `xe.toml`
+- [x] Functions of C libraries that take numbers and text: `c fun`
+- [x] Example files for SQLite, images and random numbers
+- [x] Mistakes in Rust code shown at their line in the `.xe` file
+- [x] Item types checked through nested struct fields and joined types such as `list[int] or list[text]`
+- [x] New numbers on the benchmarks page
 
 ## Planned
 
@@ -23,14 +25,18 @@ Version 0.3.9:
 
 - [ ] Native struct layouts
 
+### Rust and C
+
+- [ ] Mistakes in Rust code shown in the editor while you type
+- [ ] C functions that take pointers, structs and callbacks
+
 ## Long term
 
 - [ ] A single download that includes the Rust toolchain
 - [ ] A package manager
 - [ ] Cross-compilation (`xe compile --target`) and fully static Linux binaries
 - [ ] WebAssembly output
-- [ ] Calling Rust and C libraries
-- [ ] SQLite and compression
+- [ ] SQLite and compression in the standard library
 - [ ] `xe doc` and `xe bench`
 - [ ] Profiler support
 - [ ] Fuzzing the compiler with random programs

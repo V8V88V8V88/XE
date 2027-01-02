@@ -862,6 +862,13 @@ impl SemanticAnalyzer {
             | StatementKind::Nonlocal { .. } => {
                 TypedStatementKind::Nop
             }
+            StatementKind::Rust { code, line } => match &self.function {
+                None => TypedStatementKind::Rust { code: code.clone(), line: *line },
+                Some(function) => {
+                    let function = self.rust_function(&function.name, code, *line, &stmt.span)?;
+                    TypedStatementKind::RustBody(Arc::new(function))
+                }
+            },
             StatementKind::Test { .. } => unreachable!("test blocks are linked as functions"),
             StatementKind::Const { .. } => unreachable!("constants are linked as assignments"),
             StatementKind::Global { names } => {
@@ -1601,6 +1608,27 @@ impl SemanticAnalyzer {
             cells,
             body: typed_body,
             return_type,
+        })
+    }
+
+    fn rust_function(&self, name: &str, code: &Arc<str>, line: usize, span: &Span) -> XeResult<RustFunction> {
+        let info = &self.functions[name];
+        let rust_type = |wanted: &Option<Arc<CheckedType>>, missing: &str| match wanted {
+            Some(wanted) => crate::foreign::rust_type(wanted)
+                .map_err(|message| XeError::new(XeErrorKind::InvalidOperation(message), Some(span.clone()))),
+            None => Ok(missing.to_string()),
+        };
+        let mut params = Vec::with_capacity(info.types.len());
+        for (param, wanted) in info.param_names.iter().zip(&info.types) {
+            params.push((param.clone(), rust_type(wanted, "Value")?));
+        }
+        Ok(RustFunction {
+            name: crate::foreign::own_name(name).to_string(),
+            params,
+            checked: info.returns.clone().filter(|wanted| !wanted.has(PlainType::Any)),
+            returns: rust_type(&info.returns, "()")?,
+            code: code.clone(),
+            line,
         })
     }
 

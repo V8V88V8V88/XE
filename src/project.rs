@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::libraries::Libraries;
+
 const FILE_NAME: &str = "xe.toml";
+const SECTIONS: [&str; 3] = ["project", "rust", "c"];
 const KEYS: [&str; 4] = ["name", "version", "main", "xe"];
 
 #[derive(Debug)]
@@ -45,14 +48,30 @@ pub fn find(start: &Path) -> Result<Project, String> {
     read(&text, &root).map_err(|problem| format!("{}: {problem}", file.display()))
 }
 
-fn read(text: &str, root: &Path) -> Result<Project, String> {
-    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+pub fn libraries(entry: &Path) -> Result<Libraries, String> {
+    let Some(root) = root(entry) else {
+        return Ok(Libraries::default());
+    };
+    let file = root.join(FILE_NAME);
+    fs::read_to_string(&file)
+        .map_err(|e| format!("cannot read it: {e}"))
+        .and_then(|text| Libraries::read(&parse(&text)?, &root))
+        .map_err(|problem| format!("Error: {}: {problem}", file.display()))
+}
+
+fn parse(text: &str) -> Result<toml::Table, String> {
+    text.parse().map_err(|e: toml::de::Error| {
         let line = e.span().map_or(1, |span| text[..span.start.min(text.len())].matches('\n').count() + 1);
         format!("line {line}: {}", e.message())
-    })?;
-    if let Some(unknown) = table.keys().find(|key| *key != "project") {
-        return Err(format!("unknown section '{unknown}'; only [project] is supported"));
+    })
+}
+
+fn read(text: &str, root: &Path) -> Result<Project, String> {
+    let table = parse(text)?;
+    if let Some(unknown) = table.keys().find(|key| !SECTIONS.contains(&key.as_str())) {
+        return Err(format!("unknown section '{unknown}'; the sections are [project], [rust] and [c]"));
     }
+    Libraries::read(&table, root)?;
     let Some(project) = table.get("project").and_then(toml::Value::as_table) else {
         return Err("a [project] section is missing".to_string());
     };

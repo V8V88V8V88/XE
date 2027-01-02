@@ -52,8 +52,8 @@ fn merged(types: impl Iterator<Item = Option<CheckedType>>) -> Option<CheckedTyp
 }
 
 fn iterated(ty: &CheckedType) -> Option<CheckedType> {
-    match ty.only_items() {
-        Some((_, items)) => Some(items[0].clone()),
+    match ty.joined_items() {
+        Some((_, items)) => items.into_iter().next(),
         None => (ty.options == [CheckedOption::Plain(PlainType::Text)]).then(|| CheckedType::plain(PlainType::Text)),
     }
 }
@@ -154,8 +154,7 @@ impl SemanticAnalyzer {
 
     fn known_items(&self, value: &TypedExpression) -> Option<(PlainType, Vec<CheckedType>)> {
         let known = self.known_type(value).filter(|_| has_written_type(value))?;
-        let (kind, items) = known.only_items()?;
-        items.iter().all(|item| !item.options.is_empty()).then(|| (kind, items.to_vec()))
+        known.joined_items().filter(|(_, items)| items.iter().all(|item| !item.options.is_empty()))
     }
 
     pub(super) fn known_type(&self, value: &TypedExpression) -> Option<CheckedType> {
@@ -189,7 +188,7 @@ impl SemanticAnalyzer {
                 self.known_type(info.defaults.get(index.checked_sub(first)?)?)
             }
             K::FunctionCall { name, .. } => self.functions.get(name)?.returns.as_ref().map(|known| (**known).clone()),
-            K::FieldAccess { object, field } => match &object.ty {
+            K::FieldAccess { object, field } => match &self.owner_type(object) {
                 XeType::Struct(name) => {
                     let info = self.functions.get(name)?;
                     let index = info.param_names.iter().position(|known| known == field)?;
@@ -247,6 +246,13 @@ impl SemanticAnalyzer {
             XeType::Map => Some(CheckedType::plain(PlainType::Map)),
             _ => None,
         })
+    }
+
+    fn owner_type(&self, object: &TypedExpression) -> XeType {
+        match &object.ty {
+            XeType::Unknown => self.known_type(object).map_or(XeType::Unknown, |known| known.storage()),
+            known => known.clone(),
+        }
     }
 
     fn known_result(&self, builtin: Builtin, args: &[TypedExpression]) -> Option<CheckedType> {

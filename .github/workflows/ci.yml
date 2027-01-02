@@ -25,6 +25,9 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Build and run the library example
+        run: cargo test --locked --test rust -- --ignored
+
   windows:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
@@ -52,7 +55,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --locked --test lsp --test debugger
+        run: cargo test --locked --test lsp --test debugger --test rust
 
       - name: Install and run programs without Visual C++
         shell: pwsh
