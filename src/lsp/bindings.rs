@@ -493,6 +493,7 @@ impl Binder {
         let open = start + 2;
         let close = self.next(open) - 1;
         let mut params = Vec::new();
+        let mut annotations = Vec::new();
         let mut index = open + 1;
         let mut expected = true;
         while index < close {
@@ -503,7 +504,11 @@ impl Binder {
                     params.push(index);
                     expected = false;
                 }
-                TokenKind::Colon => index = self.type_words(index + 1, close) - 1,
+                TokenKind::Colon => {
+                    let stop = self.type_words(index + 1, close);
+                    annotations.extend(index + 1..stop);
+                    index = stop - 1;
+                }
                 TokenKind::Lambda => {
                     expected = false;
                     while index < close && *self.kind(index) != TokenKind::Colon {
@@ -517,17 +522,14 @@ impl Binder {
         if self.foreign.contains(&start) {
             self.skipped.extend(params.drain(..));
         }
-        if self.c_functions.contains(&start) {
-            let header = open..self.find(close, end, |k| *k == TokenKind::Colon).unwrap_or(close);
-            self.types.retain(|index| !header.contains(index));
-            let types: Vec<usize> = header
-                .filter(|&index| matches!(self.before(index), TokenKind::Colon | TokenKind::Arrow))
-                .collect();
-            self.skipped.extend(types);
-        }
         let mut colon = close + 1;
         if *self.kind(colon) == TokenKind::Arrow {
-            colon = self.type_words(colon + 1, end);
+            let from = colon + 1;
+            colon = self.type_words(from, end);
+            annotations.extend(from..colon);
+        }
+        if self.c_functions.contains(&start) {
+            self.skipped.extend(annotations);
         }
         if *self.kind(colon) != TokenKind::Colon {
             return self.statement_end(start, end);

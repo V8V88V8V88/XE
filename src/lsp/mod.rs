@@ -706,8 +706,9 @@ impl Server {
             Some("c") => {
                 return Err(format!("'{}' is the name the C library uses, so it can't be renamed", target.1.name));
             }
-            Some(_) if symbols::rust_code_uses(&self.text_of(&path), &target.1.name) => {
-                return Err(format!("Rust code in this file uses '{}' too, and XE can't rename it there", target.1.name));
+            Some(_) if symbols::rust_code_uses(&self.text_of(&target.0), &target.1.name) => {
+                let file = target.0.file_name().unwrap_or_default().display();
+                return Err(format!("Rust code in '{file}' uses '{}' too, and XE can't rename it there", target.1.name));
             }
             _ => {}
         }

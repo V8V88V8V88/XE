@@ -980,11 +980,26 @@ fn understands_rust_and_c_functions() {
     client.change(&main, text);
     client.diagnostics(1);
     let refused = rename(&mut client, &main, text, (5, "next", "after")).unwrap_err();
-    assert!(refused.contains("Rust code in this file uses 'next' too"), "{refused}");
+    assert!(refused.contains("Rust code in 'main.xe' uses 'next' too"), "{refused}");
     assert!(rename(&mut client, &main, text, (5, "twice", "double")).is_ok());
     assert!(rename(&mut client, &main, text, (5, "strlen", "long")).is_err());
     let found = rename(&mut client, &main, text, (4, "size", "buffer")).unwrap();
     assert_eq!(applied(&found, "main.xe", text), text.replace("\nsize", "\nbuffer").replace("(size", "(buffer"));
+
+    let text = "size = 4\nc fun abs(n: int = {0: size}[0]) -> int\nc fun strlen(s: text) -> size\nprint(abs(), size)\n";
+    client.change(&main, text);
+    client.diagnostics(1);
+    let found = rename(&mut client, &main, text, (0, "size", "buffer")).unwrap();
+    assert_eq!(applied(&found, "main.xe", text), text.replace("size", "buffer").replace("-> buffer", "-> size"));
+
+    std::fs::write(dir.join("steps.xe"), "rust fun next(x: int) -> int: x + 1\nrust fun twice(x: int) -> int: next(next(x)?)?\n").unwrap();
+    let text = "from steps import next, twice\nprint(next(1), twice(1))\n";
+    client.change(&main, text);
+    client.diagnostics(1);
+    let refused = rename(&mut client, &main, text, (1, "next", "after")).unwrap_err();
+    assert!(refused.contains("Rust code in 'steps.xe' uses 'next' too"), "{refused}");
+    let found = rename(&mut client, &main, text, (1, "twice", "double")).unwrap();
+    assert_eq!(applied(&found, "main.xe", text), text.replace("twice", "double"));
 
     client.change(&main, "rust fun f(a) -> int:\n    1\n");
     let (_, errors) = client.diagnostics(1).remove(0);
