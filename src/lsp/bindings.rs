@@ -102,6 +102,7 @@ struct Binder {
     module: HashMap<String, usize>,
     bound: HashMap<usize, usize>,
     skipped: HashSet<usize>,
+    foreign: HashSet<usize>,
     types: HashSet<usize>,
     type_names: HashSet<usize>,
     writes: HashSet<usize>,
@@ -116,7 +117,9 @@ pub fn bindings(text: &str) -> Bindings {
         return Bindings::default();
     };
     let mut binder = Binder::default();
-    flatten(tokens, &mut binder.tokens);
+    let mut flat = Vec::new();
+    flatten(tokens, &mut flat);
+    binder.without_foreign_code(flat);
     binder.pair_brackets();
     let top = Place {
         function: None,
@@ -183,6 +186,51 @@ fn augmented(kind: &TokenKind) -> bool {
 }
 
 impl Binder {
+    fn without_foreign_code(&mut self, tokens: Vec<Token>) {
+        let mut in_c_header = false;
+        let mut depth = 0usize;
+        let mut tokens = tokens.into_iter().peekable();
+        while let Some(token) = tokens.next() {
+            let (line, column) = (token.line, token.column);
+            let at = |kind: TokenKind, line: usize| Token { kind, line, column };
+            let next = tokens.peek().map(|next| &next.kind);
+            match &token.kind {
+                TokenKind::Identifier(word) if word == "rust" || word == "c" => match next {
+                    Some(TokenKind::Function) => {
+                        in_c_header = word == "c";
+                        depth = 0;
+                        self.foreign.insert(self.tokens.len());
+                        continue;
+                    }
+                    Some(TokenKind::Colon) if word == "rust" && matches!(self.tokens.last().map(|t| &t.kind), None | Some(TokenKind::Newline | TokenKind::Dedent)) => {
+                        let colon = tokens.next();
+                        if !matches!(tokens.peek().map(|next| &next.kind), Some(TokenKind::RustCode(_))) {
+                            self.tokens.push(token);
+                            self.tokens.extend(colon);
+                        }
+                        continue;
+                    }
+                    _ => {}
+                },
+                TokenKind::RustCode(code) => {
+                    let last = line + code.lines().count().saturating_sub(1);
+                    self.tokens.push(at(TokenKind::Pass, line));
+                    self.tokens.push(at(TokenKind::Pass, last));
+                    continue;
+                }
+                TokenKind::Newline | TokenKind::Eof if in_c_header && depth == 0 => {
+                    in_c_header = false;
+                    self.tokens.push(at(TokenKind::Colon, line));
+                    self.tokens.push(at(TokenKind::Pass, line));
+                }
+                kind if opens(kind) => depth += 1,
+                kind if closes(kind) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.tokens.push(token);
+        }
+    }
+
     fn kind(&self, index: usize) -> &TokenKind {
         self.tokens.get(index).map_or(&TokenKind::Eof, |t| &t.kind)
     }
@@ -461,6 +509,9 @@ impl Binder {
                 _ => expected = false,
             }
             index = self.next(index);
+        }
+        if self.foreign.contains(&start) {
+            self.skipped.extend(params.drain(..));
         }
         let mut colon = close + 1;
         if *self.kind(colon) == TokenKind::Arrow {

@@ -20,6 +20,7 @@ pub enum TokenKind {
     Number(NumberLiteral),
     String(String),
     FString(Vec<FStringPart>),
+    RustCode(String),
     True,
     False,
 
@@ -134,6 +135,7 @@ pub struct Lexer {
     pending_tokens: Vec<Token>,
     at_line_start: bool,
     delimiter_depth: usize,
+    rust_header: bool,
 }
 
 impl Lexer {
@@ -154,6 +156,7 @@ impl Lexer {
             pending_tokens: Vec::new(),
             at_line_start: true,
             delimiter_depth: 0,
+            rust_header: false,
         }
     }
 
@@ -169,6 +172,7 @@ impl Lexer {
             pending_tokens: Vec::new(),
             at_line_start: false,
             delimiter_depth: 1,
+            rust_header: false,
         }
     }
 
@@ -179,6 +183,7 @@ impl Lexer {
             let is_eof = token.kind == TokenKind::Eof;
             let end_line = match token.kind {
                 TokenKind::String(_) | TokenKind::FString(_) => self.line,
+                TokenKind::RustCode(ref code) => token.span.line + code.lines().count().saturating_sub(1),
                 _ => token.span.line,
             };
             tokens.push((token, end_line));
@@ -251,6 +256,7 @@ impl Lexer {
             }
             let token = self.make_token(TokenKind::Newline, self.line - 1, 1);
             self.at_line_start = true;
+            self.rust_header = false;
             return Ok(token);
         }
 
@@ -786,8 +792,78 @@ impl Lexer {
         Ok(self.make_token(TokenKind::Number(literal), self.line, start_column))
     }
 
+    fn starts_rust_header(&self) -> bool {
+        let before = self.source[..self.pos].iter().rev();
+        if before.take_while(|c| !matches!(c, '\n' | '\r')).any(|c| !matches!(c, ' ' | '\t')) {
+            return false;
+        }
+        let rest = &self.source[self.pos..];
+        let line: String = rest.iter().take_while(|c| !matches!(c, '\n' | '\r')).collect();
+        let Some(after) = line.strip_prefix("rust") else {
+            return false;
+        };
+        let after_word = after.trim_start_matches([' ', '\t']);
+        if let Some(rest) = after_word.strip_prefix(':') {
+            let rest = rest.trim_start();
+            return rest.is_empty() || rest.starts_with('#');
+        }
+        after_word.len() < after.len()
+            && ["function", "fun", "fn"]
+                .iter()
+                .any(|word| after_word.strip_prefix(word).is_some_and(|rest| rest.starts_with([' ', '\t'])))
+    }
+
+    fn rust_code(&mut self) -> Token {
+        while matches!(self.peek(), ' ' | '\t') && !self.is_at_end() {
+            self.advance();
+        }
+        let (start_line, start_column) = (self.line, self.column);
+        let mut rest = String::new();
+        while !self.is_at_end() && !matches!(self.peek(), '\n' | '\r') {
+            rest.push(self.peek());
+            self.advance();
+        }
+        if !rest.is_empty() && !(rest.starts_with('#') && !rest.starts_with("#[")) {
+            return self.make_token(TokenKind::RustCode(rest.trim_end().to_string()), start_line, start_column);
+        }
+
+        let outer = self.indent_stack.last().map_or(0, |(level, _)| *level);
+        let (mut code, mut blank) = (String::new(), String::new());
+        let mut first_line = None;
+        let mut pos = self.pos;
+        let mut line = self.line;
+        while pos < self.source.len() {
+            pos += if self.source[pos] == '\r' && self.source.get(pos + 1) == Some(&'\n') { 2 } else { 1 };
+            line += 1;
+            let text: String = self.source[pos..].iter().take_while(|c| !matches!(c, '\n' | '\r')).collect();
+            let end = pos + text.chars().count();
+            let written = text.trim_start_matches([' ', '\t']);
+            let indent: usize = text[..text.len() - written.len()].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+            if written.is_empty() {
+                if first_line.is_some() {
+                    blank.push_str(&text);
+                    blank.push('\n');
+                }
+            } else if indent > outer {
+                first_line.get_or_insert(line);
+                code.push_str(&std::mem::take(&mut blank));
+                code.push_str(&text);
+                code.push('\n');
+                self.pos = end;
+                self.line = line;
+                self.column = text.chars().count() + 1;
+            } else {
+                break;
+            }
+            pos = end;
+        }
+        code.pop();
+        self.make_token(TokenKind::RustCode(code), first_line.unwrap_or(start_line), 1)
+    }
+
     fn scan_identifier(&mut self) -> XeResult<Token> {
         let start_column = self.column;
+        self.rust_header |= self.delimiter_depth == 0 && self.peek() == 'r' && self.starts_rust_header();
         let mut ident = String::new();
 
         // Only alphabetic characters, ASCII digits and '_' so every identifier is also valid in Rust.
@@ -838,6 +914,7 @@ impl Lexer {
 
     fn scan_operator_or_delimiter(&mut self, start_column: usize) -> XeResult<Token> {
         let c = self.peek();
+        let line = self.line;
         self.advance();
 
         let kind = match c {
@@ -894,7 +971,14 @@ impl Lexer {
                 }
                 TokenKind::RightBrace
             }
-            ':' => TokenKind::Colon,
+            ':' => {
+                if self.rust_header && self.delimiter_depth == 0 {
+                    self.rust_header = false;
+                    let code = self.rust_code();
+                    self.pending_tokens.push(code);
+                }
+                TokenKind::Colon
+            }
             '|' => self.with_assign(TokenKind::Pipe, TokenKind::PipeEqual),
             '&' => self.with_assign(TokenKind::Ampersand, TokenKind::AmpersandEqual),
             '^' => self.with_assign(TokenKind::Caret, TokenKind::CaretEqual),
@@ -938,7 +1022,7 @@ impl Lexer {
             }
         };
 
-        Ok(self.make_token(kind, self.line, start_column))
+        Ok(self.make_token(kind, line, start_column))
     }
 
     /// Returns `assign` and consumes the '=' when one follows, otherwise returns `plain`.

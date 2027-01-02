@@ -1,0 +1,28 @@
+import images
+import randoms
+import sqlite
+
+fun main():
+    dice = [randoms.whole(1, 6) for i in range(100)]
+    print("every roll is from 1 to 6:", min(dice) >= 1 and max(dice) <= 6)
+    print("shuffled and sorted again:", sorted(randoms.shuffled(["b", "c", "a"])))
+
+    db = sqlite.open(":memory:")
+    sqlite.run(db, "create table books (title text, year int, price real)")
+    for book in [["Dune", 1965, 9.5], ["Emma", 1815, none]]:
+        sqlite.run(db, "insert into books values (?, ?, ?)", book)
+    for row in sqlite.query(db, "select * from books where year > ? order by year", [1800]):
+        print(row["title"], row["year"], row["price"])
+    try:
+        sqlite.run(db, "insert into shelves values (1)")
+    catch problem:
+        print("the database said:", problem)
+    sqlite.close(db)
+
+    photo = temp_dir() + "/xe-photo.png"
+    small = temp_dir() + "/xe-small.png"
+    images.plain(photo, 640, 480, 200, 60, 30)
+    images.shrink(photo, small, 64)
+    print("the picture is now", images.size(small))
+    remove_file(photo)
+    remove_file(small)

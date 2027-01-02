@@ -702,6 +702,9 @@ impl Server {
         if target.1.detail.starts_with("import ") && target.1.line == 0 && target.1.column == 0 {
             return Err("rename the module's file instead".to_string());
         }
+        if target.1.is_top_level() && target.1.detail.starts_with("c fun") {
+            return Err(format!("'{}' is the name the C library uses, so it can't be renamed", target.1.name));
+        }
         if target.1.owner.is_some() {
             return Err("XE can't rename fields, methods or variants yet".to_string());
         }

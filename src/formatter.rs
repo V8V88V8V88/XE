@@ -34,6 +34,13 @@ pub fn format_source(source: &str) -> XeResult<String> {
                 previous_end = None;
             }
             TokenKind::Eof => break,
+            TokenKind::RustCode(_) if previous_end != Some(line) => {
+                for inner in line..=*end_line {
+                    starts_in_string[inner] = true;
+                    ends_in_string[inner] = true;
+                }
+                previous_end = Some(*end_line);
+            }
             _ => {
                 if let Some(previous) = previous_end {
                     for kind in kinds.iter_mut().take(line).skip(previous + 1) {

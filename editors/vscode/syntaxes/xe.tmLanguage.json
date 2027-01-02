@@ -4,6 +4,8 @@
   "scopeName": "source.xe",
   "fileTypes": ["xe"],
   "patterns": [
+    { "include": "#rust-block" },
+    { "include": "#c-function" },
     { "include": "#comment" },
     { "include": "#triple-fstring" },
     { "include": "#triple-string" },
@@ -24,6 +26,42 @@
     { "include": "#punctuation" }
   ],
   "repository": {
+    "rust-block": {
+      "begin": "^(rust)(?=\\s+(?:fun|function|fn)\\b|\\s*:\\s*(?:#.*)?$)",
+      "end": "^(?=\\S)",
+      "beginCaptures": {
+        "1": { "name": "storage.modifier.rust.xe" }
+      },
+      "patterns": [
+        { "include": "#function-definition" },
+        {
+          "begin": "(:)\\s*(?:#.*)?$",
+          "end": "^(?=\\S)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.separator.colon.xe" }
+          },
+          "contentName": "meta.embedded.block.rust",
+          "patterns": [{ "include": "source.rust" }]
+        },
+        {
+          "begin": "(:)\\s*(?=\\S)",
+          "end": "$",
+          "beginCaptures": {
+            "1": { "name": "punctuation.separator.colon.xe" }
+          },
+          "contentName": "meta.embedded.block.rust",
+          "patterns": [{ "include": "source.rust" }]
+        },
+        { "include": "#operator" },
+        { "include": "#types" }
+      ]
+    },
+    "c-function": {
+      "match": "^(c)(?=\\s+(?:fun|function|fn)\\b)",
+      "captures": {
+        "1": { "name": "storage.modifier.c.xe" }
+      }
+    },
     "comment": {
       "name": "comment.line.number-sign.xe",
       "match": "(#).*$",

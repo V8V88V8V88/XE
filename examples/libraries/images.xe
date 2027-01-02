@@ -1,0 +1,14 @@
+rust fun plain(target: text, width: int, height: int, red: int, green: int, blue: int):
+    let color = image::Rgb([u8::try_from(red)?, u8::try_from(green)?, u8::try_from(blue)?]);
+    image::RgbImage::from_pixel(width.try_into()?, height.try_into()?, color).save(&target)?;
+
+rust fun size(source: text) -> list[int]:
+    let (width, height) = image::image_dimensions(&source)?;
+    vec![width.into(), height.into()]
+
+rust fun shrink(source: text, target: text, longest: int):
+    let longest = longest.try_into()?;
+    image::open(&source)?.thumbnail(longest, longest).save(&target)?;
+
+rust fun grayscale(source: text, target: text):
+    image::open(&source)?.grayscale().save(&target)?;

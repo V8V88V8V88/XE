@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::*;
 use crate::codegen::CodeGenerator;
 use crate::error::{Span, XeError, XeErrorKind};
+use crate::foreign::Generated;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 
@@ -65,7 +66,7 @@ pub enum CompileMode {
 }
 
 pub struct CompiledProgram {
-    pub code: String,
+    pub code: Generated,
     pub tests: Vec<String>,
     pub stops: Vec<Option<(PathBuf, usize)>>,
 }
@@ -93,8 +94,13 @@ pub fn compile_path(entry_path: &Path, mode: CompileMode) -> Result<CompiledProg
 
     let mut codegen = CodeGenerator::new(compiler.sources.clone());
     codegen.debug = mode == CompileMode::Debug;
+    let code = codegen.generate(&typed_program);
     Ok(CompiledProgram {
-        code: codegen.generate(&typed_program),
+        code: Generated {
+            code,
+            files: codegen.rust_files,
+            entry: entry_path.to_path_buf(),
+        },
         tests,
         stops: codegen.stops,
     })
@@ -423,6 +429,7 @@ impl ModuleCompiler {
                             })
                             .collect::<Result<_, XeError>>()?,
                     },
+                    StatementKind::Rust { .. } => statement.kind.clone(),
                     _ => continue,
                 };
                 statements.push(Statement {
@@ -453,6 +460,7 @@ impl ModuleCompiler {
                         | StatementKind::StructDef { .. }
                         | StatementKind::Test { .. }
                         | StatementKind::EnumDef { .. }
+                        | StatementKind::Rust { .. }
                 ) {
                     continue;
                 }
@@ -941,7 +949,7 @@ impl ModuleCompiler {
         ctx: Option<&FunctionContext>,
     ) -> Result<Statement, XeError> {
         let kind = match &statement.kind {
-            StatementKind::Import { .. } | StatementKind::FromImport { .. } => {
+            StatementKind::Import { .. } | StatementKind::FromImport { .. } | StatementKind::Rust { .. } => {
                 statement.kind.clone()
             }
             StatementKind::Nonlocal { .. } => {
@@ -1729,7 +1737,8 @@ fn validate_import_placement(program: &Program) -> Result<(), XeError> {
             }
             StatementKind::FunctionDef { .. }
             | StatementKind::StructDef { .. }
-            | StatementKind::EnumDef { .. } => {}
+            | StatementKind::EnumDef { .. }
+            | StatementKind::Rust { .. } => {}
             _ => seen_executable_statement = true,
         }
     }

@@ -13,7 +13,7 @@ function xeLanguage() {
   try {
     const url = new URL("../../editors/vscode/syntaxes/xe.tmLanguage.json", import.meta.url);
     const grammar = JSON.parse(readFileSync(url, "utf8"));
-    return { languages: [{ ...grammar, name: "xe", aliases: ["XE"] }] };
+    return { languages: ["rust", { ...grammar, name: "xe", aliases: ["XE"], embeddedLangs: ["rust"] }] };
   } catch {
     return { languageAlias: { xe: "python" } };
   }
@@ -94,6 +94,7 @@ export default defineConfig({
             { text: "Functions and Scope", link: "/guide/functions-and-scope" },
             { text: "Runtime Behavior and Errors", link: "/guide/runtime-and-errors" },
             { text: "Concurrency", link: "/guide/concurrency" },
+            { text: "Rust and C", link: "/guide/rust-and-c" },
             { text: "Debugging", link: "/guide/debugging" },
           ],
         },

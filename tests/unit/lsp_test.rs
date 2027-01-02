@@ -954,3 +954,30 @@ fn types_after_a_lambda_and_next_to_a_parameter_of_the_same_name() {
     }
     finish(dir, client);
 }
+
+#[test]
+fn understands_rust_and_c_functions() {
+    let dir = scratch_dir();
+    let main = dir.join("main.xe");
+    std::fs::write(&main, "").unwrap();
+    let mut client = Client::start();
+    let text = "rust:\n    use std::fmt;\n\n# Counts words.\nrust fun words(input: text, least: int = 0) -> int:\n    let count = input.split(' ').count() as i64;\n    count.max(least)\nc fun abs(n: int) -> int\nn = 4\nprint(words(\"a b\", least=1), abs(n))\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(1), [("main.xe".to_string(), vec![])]);
+    let shown = hover_text(&mut client, 10, at(&main, text, 9, "words", 0));
+    assert!(shown.contains("rust fun words(input: text, least: int) -> int") && shown.contains("Counts words."), "{shown}");
+    let shown = hover_text(&mut client, 11, at(&main, text, 9, "abs", 0));
+    assert!(shown.contains("c fun abs(n: int) -> int"), "{shown}");
+
+    let found = rename(&mut client, &main, text, (9, "words", "count_words")).unwrap();
+    assert_eq!(applied(&found, "main.xe", text), text.replace("words(", "count_words("));
+    let found = rename(&mut client, &main, text, (8, "n ", "number")).unwrap();
+    assert_eq!(applied(&found, "main.xe", text), text.replace("\nn = 4", "\nnumber = 4").replace("abs(n))", "abs(number))"));
+    let refused = rename(&mut client, &main, text, (9, "abs", "size")).unwrap_err();
+    assert!(refused.contains("the name the C library uses"), "{refused}");
+
+    client.change(&main, "rust fun f(a) -> int:\n    1\n");
+    let (_, errors) = client.diagnostics(1).remove(0);
+    assert!(errors[0].1.contains("parameter 'a' of a 'rust fun' needs a type"), "{errors:?}");
+    finish(dir, client);
+}

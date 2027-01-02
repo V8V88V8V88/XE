@@ -117,9 +117,13 @@ test "two plus two":
 
 `test` is not reserved: anywhere else it is an ordinary name, so `test = 5` still works. See [Entry point and tests](/reference/language#entry-point-and-tests).
 
+## Rust and C Functions
+
+`rust` and `c` in front of `fun` start a function written in [Rust or from a C library](/guide/rust-and-c), and `rust:` on its own line starts a block of Rust code. Anywhere else both are ordinary names.
+
 ## Reserved Word Rule
 
-If you try to use a keyword as a name, XE will report a syntax error during the parsing phase. `enum`, `match`, `case` and `test` are exceptions: they only act as keywords where a definition, `match` statement or test block starts, so they still work as ordinary names.
+If you try to use a keyword as a name, XE will report a syntax error during the parsing phase. `enum`, `match`, `case`, `test`, `rust` and `c` are exceptions: they only act as keywords where a definition, `match` statement, test block or block of Rust code starts, so they still work as ordinary names.
 
 ```xe
 # This will fail

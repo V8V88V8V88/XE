@@ -78,3 +78,7 @@ path = "tests/unit/std_regex_test.rs"
 [[test]]
 name = "std_crypto"
 path = "tests/unit/std_crypto_test.rs"
+
+[[test]]
+name = "rust"
+path = "tests/unit/rust_test.rs"

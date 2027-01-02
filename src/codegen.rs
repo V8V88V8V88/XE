@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::ast::*;
 use crate::builtins::{Builtin, StdModule};
 use crate::error::Span;
+use crate::foreign::RustFile;
 
 /// The XE runtime, emitted at the top of every generated program.
 const LOCATION: &str = r"
@@ -68,6 +69,8 @@ pub struct CodeGenerator {
     pub debug: bool,
     pub stops: Vec<Option<(PathBuf, usize)>>,
     quiet: bool,
+    pub rust_files: Vec<RustFile>,
+    rust_lines: Vec<(String, usize, usize, usize)>,
     global_files: HashMap<String, String>,
     rebuilt: String,
     rebuilt_count: usize,
@@ -101,6 +104,8 @@ impl CodeGenerator {
             debug: false,
             stops: Vec::new(),
             quiet: false,
+            rust_files: Vec::new(),
+            rust_lines: Vec::new(),
             global_files: HashMap::new(),
             rebuilt: String::new(),
             rebuilt_count: 0,
@@ -214,6 +219,11 @@ impl CodeGenerator {
                     types,
                     methods,
                 } => self.generate_enum(name, variants, types, methods),
+                TypedStatementKind::Rust { code, line } => {
+                    let file = self.rust_file(&stmt.span);
+                    self.rust_files[file].add_items(*line, code);
+                    self.rust_lines(file, &stmt.span, *line, code);
+                }
                 _ => main_statements.push(stmt),
             }
         }
@@ -222,6 +232,9 @@ impl CodeGenerator {
         self.indent_level += 1;
         if self.debug {
             self.line("let __xe_frame = xe_debug_enter(\"main program\");");
+        }
+        if !self.rust_files.is_empty() {
+            self.line("xe_rust_hook();");
         }
         for (name, ty) in &main_locals {
             self.line(&format!(
@@ -252,6 +265,13 @@ impl CodeGenerator {
 
         if self.debug {
             self.generate_debug_support(&globals);
+        }
+        if !self.rust_files.is_empty() {
+            self.std_modules.push(StdModule::Rust);
+            let declarations: String = self.rust_files.iter().map(RustFile::declaration).collect();
+            self.emit(&declarations);
+            let lines = std::mem::take(&mut self.rust_lines);
+            self.emit(&format!("static XE_RUST_LINES: &[(&str, usize, usize, usize)] = &{lines:?};\n\n"));
         }
         self.emit("static XE_LOCATIONS: &[(&str, usize, &str)] = &[\n");
         let locations = std::mem::take(&mut self.locations);
@@ -666,9 +686,68 @@ impl CodeGenerator {
         self.indent_level -= 1;
     }
 
+    fn rust_file(&mut self, span: &Span) -> usize {
+        let source = span.source_name.as_deref().unwrap_or_default();
+        if let Some(known) = self.rust_files.iter().position(|file| file.source == source) {
+            return known;
+        }
+        self.rust_files.push(RustFile::new(self.rust_files.len(), source));
+        self.rust_files.len() - 1
+    }
+
+    fn rust_lines(&mut self, file: usize, span: &Span, first: usize, code: &str) {
+        let mut ids = Vec::new();
+        for index in 0..code.lines().count() {
+            ids.push(self.location_id(&Span { line: first + index, ..span.clone() }));
+        }
+        if let (Some(id), true) = (ids.first(), ids.windows(2).all(|pair| pair[1] == pair[0] + 1)) {
+            let last = first + ids.len() - 1;
+            self.rust_lines.push((self.rust_files[file].file_name(), first, last, *id));
+        }
+    }
+
+    fn generate_rust_call(&mut self, function: &RustFunction, span: &Span) {
+        let file = self.rust_file(span);
+        self.rust_files[file].add_function(span.line, function);
+        self.rust_lines(file, span, function.line, &function.code);
+        let mut names = Vec::new();
+        for (index, (param, ty)) in function.params.iter().enumerate() {
+            let known = self.local(param);
+            let local = match &known {
+                Some(Local { cell: true, .. }) => format!("xe_cget(&{}, {param:?})", local_name(param)),
+                _ => local_name(param),
+            };
+            let storage = known.map_or(XeType::Unknown, |local| local.ty);
+            let value = match storage {
+                XeType::Int | XeType::Boolean => local,
+                XeType::Number => format!("{local}.f()"),
+                XeType::Text => format!("String::from({local})"),
+                _ => format!("{{ use xe_rust_types::*; <{ty} as XeRust>::from_xe(&{local}) }}"),
+            };
+            self.line(&format!("let __xe_arg{index} = {value};"));
+            names.push(format!("__xe_arg{index}"));
+        }
+        let call = format!(
+            "xe_rust_call(move || {}::{}({}))",
+            self.rust_files[file].module,
+            crate::foreign::rust_name(&function.name),
+            names.join(", ")
+        );
+        let value = match self.return_type {
+            XeType::Void | XeType::Int | XeType::Boolean => call,
+            XeType::Number => format!("XeNum::from({call})"),
+            XeType::Text => format!("XeStr::from({call})"),
+            _ => format!("XeRust::into_xe({call})"),
+        };
+        self.line(&format!("return {value};"));
+    }
+
     fn generate_statement(&mut self, stmt: &TypedStatement) {
         if matches!(stmt.kind, TypedStatementKind::Nop) {
             return;
+        }
+        if let TypedStatementKind::RustBody(function) = &stmt.kind {
+            return self.generate_rust_call(function, &stmt.span);
         }
         if let TypedStatementKind::Checks(checks) = &stmt.kind {
             for check in checks {
@@ -921,6 +1000,8 @@ impl CodeGenerator {
             | TypedStatementKind::Checks(_)
             | TypedStatementKind::FunctionDef { .. }
             | TypedStatementKind::StructDef { .. }
+            | TypedStatementKind::Rust { .. }
+            | TypedStatementKind::RustBody(_)
             | TypedStatementKind::EnumDef { .. } => {}
         }
         self.quiet = quiet;
@@ -3174,6 +3255,8 @@ impl AssignmentFlow {
                 }
             }
             TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::Rust { .. }
+            | TypedStatementKind::RustBody(_)
             | TypedStatementKind::EnumDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break
@@ -3298,6 +3381,8 @@ fn names_in_block(statements: &[TypedStatement], names: &mut HashSet<String>) {
                 }
             }
             TypedStatementKind::FunctionDef { .. }
+            | TypedStatementKind::Rust { .. }
+            | TypedStatementKind::RustBody(_)
             | TypedStatementKind::EnumDef { .. }
             | TypedStatementKind::StructDef { .. }
             | TypedStatementKind::Break

@@ -29,7 +29,7 @@ When you build a program, XE translates it to Rust, and the Rust compiler builds
 | **Execution** | Compiled ahead of time to a native executable, with no interpreter or virtual machine. |
 | **Typing** | Types are inferred, and you can write them where you want them checked: `fun area(w: int, h: int) -> int`. A variable keeps the type it starts with, and giving it a different type later is a compile error. Parameters without a type and list items can hold anything and are checked at run time. |
 | **Memory** | Managed automatically by reference counting. There is no garbage collector to pause the program: memory is freed as soon as the last reference to it goes away. |
-| **Safety** | Mistakes like an out-of-range index or an integer overflow stop the program with an error that names the line. The generated code is safe Rust. |
+| **Safety** | Mistakes like an out-of-range index or an integer overflow stop the program with an error that names the line. The code XE generates is safe Rust. |
 | **Build time** | A small program builds in a second or two, because each build runs `rustc`. `xe run` caches builds, so an unchanged file starts right away the next time. |
 | **Tooling** | One `xe` command builds, runs, tests and updates. The VS Code extension adds highlighting, auto-indent and snippets. |
 | **Platforms** | Linux (x86-64, ARM64 and RISC-V), macOS (Intel and Apple Silicon), Windows (x86-64, and Windows 11 on ARM) and FreeBSD (x86-64). |
@@ -73,6 +73,7 @@ shape 2: 20 (too big)
 - **Standard library included.** Text, lists, maps, sets, math, files, JSON, CSV, HTTP, regex, hashing, logging, command-line flags and subprocesses, all without imports.
 - **Modules.** `import geometry` or `from helpers import format_name`, linked into one binary.
 - **Tasks and channels.** `parallel(f, items)` uses every core, and tasks never share data by accident.
+- **Rust and C when you need them.** Write a function in Rust inside an XE file, use libraries from crates.io, or call a C library. [See how](https://xe-lang.vercel.app/guide/rust-and-c.html).
 - **A debugger.** Breakpoints, stepping and variables, in VS Code or with `xe debug`.
 - **Tests next to the code.** Write `test "name":` blocks in any file and run them with `xe test`.
 

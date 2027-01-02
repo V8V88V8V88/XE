@@ -227,7 +227,8 @@ impl<'a> Walker<'a> {
                     if *variadic && let Some(last) = shown.last_mut() {
                         last.insert(0, '*');
                     }
-                    detail = format!("fun {name}({})", shown.join(", "));
+                    let language = ["rust ", "c "].into_iter().find(|word| self.line(line).starts_with(word)).unwrap_or_default();
+                    detail = format!("{language}fun {name}({})", shown.join(", "));
                 }
                 let kind = if owner.is_some() { Kind::Method } else { Kind::Function };
                 let index = self.push(name, kind, (line, column), scope, owner, detail);

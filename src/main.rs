@@ -4,8 +4,10 @@ mod codegen;
 mod compiler;
 mod debug;
 mod error;
+mod foreign;
 mod formatter;
 mod lexer;
+mod libraries;
 mod lsp;
 mod nesting;
 mod optional;
@@ -22,6 +24,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use foreign::Generated;
+use libraries::Libraries;
 use compiler::{
     compile_path, CompilationFailure, CompileMode, CompiledProgram, TEST_BLOCK_VARIABLE, TEST_DONE_EXIT_CODE,
     TEST_DONE_VARIABLE,
@@ -1073,7 +1077,7 @@ fn program_or_exit(given: Option<&String>) -> (PathBuf, PathBuf) {
     }
 }
 
-fn compile_or_exit(input_file: &Path) -> String {
+fn compile_or_exit(input_file: &Path) -> Generated {
     match compile_in_thread(input_file, CompileMode::Program) {
         Ok(program) => program.code,
         Err(e) => {
@@ -1086,13 +1090,25 @@ fn compile_or_exit(input_file: &Path) -> String {
 /// Compiles generated Rust code into a native executable at `output`.
 /// rustc runs in a private directory because it writes intermediate files next to its
 /// output, which would collide between concurrent builds.
-fn build_binary(rustc: &Path, rust_code: &str, output: &Path, level: &str) -> Result<(), String> {
+fn build_binary(rustc: &Path, program: &Generated, output: &Path, level: &str) -> Result<(), String> {
+    let libraries = Libraries::of(program)?;
+    build_with(rustc, program, &libraries, output, level)
+}
+
+fn build_with(rustc: &Path, program: &Generated, libraries: &Libraries, output: &Path, level: &str) -> Result<(), String> {
+    if !libraries.crates.is_empty() {
+        return build_with_crates(rustc, program, libraries, output, level);
+    }
     let temp_dir = create_private_temp_dir("xe_build")?;
     let source = temp_dir.join("main.rs");
     let executable = temp_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
 
     let result = (|| {
-        fs::write(&source, rust_code).map_err(|e| format!("Error writing intermediate file: {e}"))?;
+        fs::write(&source, &program.code).map_err(|e| format!("Error writing intermediate file: {e}"))?;
+        for file in &program.files {
+            fs::write(temp_dir.join(file.file_name()), file.code())
+                .map_err(|e| format!("Error writing intermediate file: {e}"))?;
+        }
         let output_result = Command::new(rustc)
             .env("RUST_MIN_STACK", "1073741824")
             .arg(&source)
@@ -1102,13 +1118,15 @@ fn build_binary(rustc: &Path, rust_code: &str, output: &Path, level: &str) -> Re
             .arg(format!("opt-level={level}"))
             .arg("--edition")
             .arg("2024")
+            .args(libraries.link_arguments())
             .stderr(Stdio::piped())
             .output()
             .map_err(|e| format!("Error: Failed to run rustc: {e}"))?;
         if !output_result.status.success() {
-            return Err(format!(
-                "Rust compilation failed:\n{}",
-                String::from_utf8_lossy(&output_result.stderr)
+            return Err(foreign::explain_build_error(
+                program,
+                &temp_dir.display().to_string(),
+                &String::from_utf8_lossy(&output_result.stderr),
             ));
         }
         move_file(&executable, output)
@@ -1116,6 +1134,28 @@ fn build_binary(rustc: &Path, rust_code: &str, output: &Path, level: &str) -> Re
     })();
 
     clean_temp_dir(&temp_dir);
+    result
+}
+
+fn build_with_crates(
+    rustc: &Path,
+    program: &Generated,
+    libraries: &Libraries,
+    output: &Path,
+    level: &str,
+) -> Result<(), String> {
+    let build = |folder: &Path| libraries::cargo_build(rustc, program, libraries, folder, output, level);
+    let builds = cache_dir().map(|dir| dir.join("libraries"));
+    if let Some(builds) = builds.filter(|dir| private_dir_builder(true).create(dir).is_ok()) {
+        let root = libraries.root.display().to_string();
+        let folder = builds.join(cache_key(rustc, &format!("{root}{level}")));
+        let result = build(&folder);
+        libraries::prune(&builds, &folder);
+        return result;
+    }
+    let folder = create_private_temp_dir("xe_build")?;
+    let result = build(&folder);
+    clean_temp_dir(&folder);
     result
 }
 
@@ -1191,7 +1231,12 @@ fn cache_key(rustc: &Path, rust_code: &str) -> String {
 }
 
 /// Builds the program, reusing a cached executable when the same code was built before.
-fn cached_binary(rustc: &Path, rust_code: &str, level: &str) -> Result<ProgramBinary, String> {
+fn cached_binary(rustc: &Path, generated: &Generated, level: &str) -> Result<ProgramBinary, String> {
+    let libraries = Libraries::of(generated)?;
+    let program_key = || match generated.files.is_empty() {
+        true => cache_key(rustc, &generated.code),
+        false => cache_key(rustc, &format!("{}{}", generated.in_one_file(), libraries.identity())),
+    };
     let executable_name = |stem: &str| {
         if cfg!(windows) {
             format!("{stem}.exe")
@@ -1201,13 +1246,17 @@ fn cached_binary(rustc: &Path, rust_code: &str, level: &str) -> Result<ProgramBi
     };
 
     if let Some(dir) = cache_dir().filter(|dir| private_dir_builder(true).create(dir).is_ok()) {
-        let key = cache_key(rustc, rust_code);
+        let key = program_key();
         let cached = dir.join(executable_name(&key));
         if cached.is_file() {
             return Ok(ProgramBinary::Cached(cached));
         }
         let staging = dir.join(executable_name(&format!("{}.tmp{}", key, std::process::id())));
-        build_binary(rustc, rust_code, &staging, level)?;
+        build_with(rustc, generated, &libraries, &staging, level)?;
+        let cached = match libraries.crates.is_empty() {
+            true => cached,
+            false => dir.join(executable_name(&program_key())),
+        };
         if fs::rename(&staging, &cached).is_ok() {
             prune_cache(&dir);
             return Ok(ProgramBinary::Cached(cached));
@@ -1219,7 +1268,7 @@ fn cached_binary(rustc: &Path, rust_code: &str, level: &str) -> Result<ProgramBi
     let dir = create_private_temp_dir("xe_run")?;
     let path = dir.join(executable_name("main"));
     let program = ProgramBinary::Temporary { dir, path };
-    build_binary(rustc, rust_code, program.path(), level)?;
+    build_with(rustc, generated, &libraries, program.path(), level)?;
     Ok(program)
 }
 
@@ -1610,7 +1659,7 @@ fn main() {
             let options = &args[if named { 3 } else { 2 }..];
             let (input, _) = program_or_exit(args.get(2).filter(|_| named));
             if options.is_empty() {
-                print!("{}", compile_or_exit(&input));
+                print!("{}", compile_or_exit(&input).in_one_file());
             } else if options.len() == 2 && options[0] == "-o" {
                 let rust_code = compile_or_exit(&input);
                 let rustc = ensure_rustc_available();

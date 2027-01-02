@@ -1,0 +1,21 @@
+rust fun whole(low: int, high: int) -> int:
+    if low > high {
+        return Err("whole() needs a low number that is not above the high one".into());
+    }
+    rand::random_range(low..=high)
+
+rust fun fraction() -> float:
+    rand::random::<f64>()
+
+rust fun positions(count: int) -> list[int]:
+    use rand::seq::SliceRandom;
+
+    let mut positions: Vec<i64> = (0..count).collect();
+    positions.shuffle(&mut rand::rng());
+    positions
+
+fun pick(items: list):
+    return items[whole(0, length(items) - 1)]
+
+fun shuffled(items: list) -> list:
+    return [items[i] for i in positions(length(items))]

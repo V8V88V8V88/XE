@@ -546,6 +546,31 @@ from geometry import area, unit as one
 - Imports must appear at the top level, before executable statements.
 - A module's top-level code runs once, before the code of the module that imports it.
 
+## Rust and C functions
+
+```xe
+rust:
+    const STEP: i64 = 10;
+
+rust fun stepped(n: int, times_ten: boolean = true) -> int:
+    if times_ten { n * STEP } else { n }
+
+c fun abs(n: int) -> int
+```
+
+- `rust fun` has an XE first line and a Rust body. Every parameter needs a type: `int`, `float`,
+  `number`, `text`, `boolean`, `any`, `list`, `map`, `set`, or those joined with `or`. A `*`
+  parameter is not allowed.
+- The body ends at the first line that is not indented. It can use `?`; an error or a panic raises
+  an `Error` in XE. An early `return` needs `Ok(...)`.
+- A `rust:` block holds Rust code for the whole file, such as `use` lines and helper functions.
+- `c fun` declares a function of a C library with C types and has no body.
+- All three are allowed only at the top level of a file. `rust` and `c` are keywords only there, so
+  they still work as names.
+- Libraries are listed in the `[rust]` and `[c]` sections of `xe.toml`.
+
+See [Rust and C](/guide/rust-and-c) for the types and for how to use libraries.
+
 ## Entry point and tests
 
 If the file given to `xe run` or `xe compile` defines `fun main()`, it is called after the

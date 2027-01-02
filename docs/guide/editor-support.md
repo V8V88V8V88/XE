@@ -36,6 +36,7 @@ These work with any XE version:
 
 - A **▶** button that runs the file in a terminal
 - Syntax highlighting for keywords, built-in functions, strings, numbers, operators, and function and struct definitions
+- Rust highlighting inside `rust fun` and `rust:`
 - Comment toggling with `#`
 - Auto-indent after `:` and outdent after `return`, `break`, `continue` and `pass`
 - Indentation-based code folding
@@ -48,6 +49,7 @@ Type a prefix and press <kbd>Tab</kbd>:
 | Prefix | Inserts |
 | :--- | :--- |
 | `fun` | Function definition |
+| `rustfun` | Function written in Rust |
 | `struct` | Struct definition |
 | `if` | If statement |
 | `ifelse` | If / else statement |

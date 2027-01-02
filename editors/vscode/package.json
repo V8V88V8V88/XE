@@ -60,7 +60,10 @@
       {
         "language": "xe",
         "scopeName": "source.xe",
-        "path": "./syntaxes/xe.tmLanguage.json"
+        "path": "./syntaxes/xe.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.rust": "rust"
+        }
       }
     ],
     "snippets": [

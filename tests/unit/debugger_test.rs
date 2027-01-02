@@ -332,6 +332,18 @@ fn pausing_and_stopping_from_an_editor() {
 }
 
 #[test]
+fn stepping_over_a_rust_function() {
+    let dir = scratch_dir();
+    let source = "rust fun first(items: list[int], extra: text) -> int:\n    items[0] + extra.parse::<i64>()?\n\nfun go():\n    x = first([3], \"4\")\n    print(x)\n    return first([], \"4\")\ngo()\n";
+    std::fs::write(dir.join("main.xe"), source).unwrap();
+    let (stdout, stderr, code) = debug(&dir, &["-b", "5", "main.xe"], &["n", "v", "c", "c"]);
+    assert_eq!(stdout, "7\n", "{stderr}");
+    assert!(stderr.contains("x = 7") && stderr.contains("index out of bounds"), "{stderr}");
+    assert_eq!(code, 1, "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn programs_print_the_same_in_the_debugger() {
     let names = ["tasks", "task_errors", "list_keys", "type_annotations"];
     std::thread::scope(|scope| {
