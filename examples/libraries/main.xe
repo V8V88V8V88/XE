@@ -17,10 +17,12 @@ fun main():
         sqlite.run(db, "insert into shelves values (1)")
     catch problem:
         print("the database said:", problem)
+    print("bytes from the database:", sqlite.query(db, "select ? as data", [[0, 255]])[0]["data"])
     sqlite.close(db)
 
-    photo = temp_dir() + "/xe-photo.png"
-    small = temp_dir() + "/xe-small.png"
+    name = f"{temp_dir()}/xe-{randoms.whole(1, 999999999)}"
+    photo = name + ".png"
+    small = name + "-small.png"
     images.plain(photo, 640, 480, 200, 60, 30)
     images.shrink(photo, small, 64)
     print("the picture is now", images.size(small))

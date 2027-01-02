@@ -1153,9 +1153,9 @@ fn build_with_crates(
         libraries::prune(&builds, &folder);
         return result;
     }
-    let folder = create_private_temp_dir("xe_build")?;
-    let result = build(&folder);
-    clean_temp_dir(&folder);
+    let outer = create_private_temp_dir("xe_build")?;
+    let result = build(&outer.join("program"));
+    clean_temp_dir(&outer);
     result
 }
 

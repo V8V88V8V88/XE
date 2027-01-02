@@ -89,6 +89,10 @@ not a number: invalid digit found in string
 
 To stop with your own message, write `return Err("the list is empty".into());`. Because of `?`, leaving the function early needs `Ok` around the value: `return Ok(0);`. A panic, such as an index out of range, becomes an XE error too.
 
+::: tip
+XE stops when a whole number gets too big, but Rust code in an optimized program wraps around to a negative number instead. Where that can happen, use `checked_add` and `checked_mul`: `n.checked_add(1).ok_or("too big")?`.
+:::
+
 When the Rust compiler finds a mistake, the message shows the line in your `.xe` file:
 
 ```text

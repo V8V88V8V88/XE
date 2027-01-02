@@ -104,7 +104,27 @@ impl Libraries {
             true => String::new(),
             false => fs::read_to_string(self.root.join(LOCK_NAME)).unwrap_or_default(),
         };
-        format!("{:?}{:?}{:?}{lock}", self.crates, self.c_names, self.c_folders)
+        format!("{:?}{:?}{:?}{:?}{lock}", self.crates, self.c_names, self.c_folders, self.c_files())
+    }
+
+    fn c_files(&self) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
+        let mut files: Vec<_> = self
+            .c_folders
+            .iter()
+            .filter_map(|folder| fs::read_dir(folder).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let stem = name.split('.').next().unwrap_or_default();
+                self.c_names.iter().any(|known| stem == known || stem.strip_prefix("lib") == Some(known))
+            })
+            .filter_map(|entry| {
+                let about = fs::metadata(entry.path()).ok()?;
+                Some((entry.path(), about.len(), about.modified().ok()))
+            })
+            .collect();
+        files.sort();
+        files
     }
 
     pub fn link_arguments(&self) -> Vec<String> {
@@ -141,6 +161,10 @@ fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
     fs::write(path, text).map_err(|e| format!("cannot write '{}': {e}", path.display()))
 }
 
+fn busy_file(folder: &Path) -> PathBuf {
+    folder.with_extension("lock")
+}
+
 pub fn cargo_build(
     rustc: &Path,
     program: &Generated,
@@ -149,11 +173,11 @@ pub fn cargo_build(
     output: &Path,
     level: &str,
 ) -> Result<(), String> {
-    let sources = folder.join("src");
-    fs::create_dir_all(&sources).map_err(|e| format!("cannot create '{}': {e}", sources.display()))?;
-    let guard = fs::File::create(folder.join("busy")).map_err(|e| format!("cannot use '{}': {e}", folder.display()))?;
+    let guard = fs::File::create(busy_file(folder)).map_err(|e| format!("cannot use '{}': {e}", folder.display()))?;
     guard.lock().map_err(|e| format!("cannot use '{}': {e}", folder.display()))?;
     let _ = guard.set_modified(std::time::SystemTime::now());
+    let sources = folder.join("src");
+    fs::create_dir_all(&sources).map_err(|e| format!("cannot create '{}': {e}", sources.display()))?;
 
     write_if_changed(&folder.join("Cargo.toml"), &libraries.manifest(level))?;
     write_if_changed(&sources.join("main.rs"), &program.code)?;
@@ -178,6 +202,7 @@ pub fn cargo_build(
         .arg(&target)
         .arg("--")
         .args(libraries.link_arguments())
+        .args(["--cfg".to_string(), format!("xe_c_files={:?}", format!("{:?}", libraries.c_files()))])
         .env("RUSTC", rustc)
         .env("RUST_MIN_STACK", "1073741824");
     for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET", "CARGO_TARGET_DIR"] {
@@ -217,13 +242,15 @@ pub fn prune(builds: &Path, used: &Path) {
     };
     let mut folders: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
-        .filter(|entry| entry.path() != used)
-        .filter_map(|entry| Some((entry.path().join("busy").metadata().ok()?.modified().ok()?, entry.path())))
+        .map(|entry| entry.path())
+        .filter(|folder| folder != used && folder.is_dir())
+        .filter_map(|folder| Some((busy_file(&folder).metadata().ok()?.modified().ok()?, folder)))
         .collect();
     folders.sort();
     for (_, folder) in folders.iter().rev().skip(MAX_BUILD_FOLDERS - 1) {
-        let free = fs::File::open(folder.join("busy")).is_ok_and(|file| file.try_lock().is_ok());
-        if free {
+        if let Ok(guard) = fs::File::options().write(true).open(busy_file(folder))
+            && guard.try_lock().is_ok()
+        {
             let _ = fs::remove_dir_all(folder);
         }
     }

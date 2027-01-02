@@ -212,16 +212,26 @@ impl CType {
 pub fn c_body(name: &str, params: &[String], types: &[CType], returns: Option<CType>) -> String {
     let declared: Vec<String> = types.iter().enumerate().map(|(i, ty)| format!("a{i}: {}", ty.rust())).collect();
     let result = returns.map(|ty| format!(" -> {}", ty.rust())).unwrap_or_default();
+    let mut function = "xe_c".to_string();
+    while params.contains(&function) {
+        function.push('_');
+    }
     let mut code = format!(
-        "unsafe extern \"C\" {{ #[link_name = {name:?}] fn xe_c({}){result}; }} ",
+        "unsafe extern \"C\" {{ #[link_name = {name:?}] fn {function}({}){result}; }} ",
         declared.join(", ")
     );
+    let locals: String = (0..params.len()).map(|i| format!("a{i}, ")).collect();
+    let values: String = params.iter().map(|param| format!("{}, ", rust_name(param))).collect();
+    code.push_str(&format!("let ({locals}) = ({values}); "));
     let mut given = Vec::new();
     for (i, (param, ty)) in params.iter().zip(types).enumerate() {
         let value = match ty.kind {
             CKind::Whole(_) => format!(
                 "a{i}.try_into().map_err(|_| \"{name}(): '{param}' does not fit in a C {}\")?",
                 ty.name
+            ),
+            CKind::Real("f32") => format!(
+                "if a{i}.is_finite() && !(a{i} as f32).is_finite() {{ return Err(\"{name}(): '{param}' does not fit in a C float\".into()); }} else {{ a{i} as f32 }}"
             ),
             CKind::Real(rust) => format!("a{i} as {rust}"),
             CKind::Boolean => format!("a{i}"),
@@ -234,14 +244,14 @@ pub fn c_body(name: &str, params: &[String], types: &[CType], returns: Option<CT
             }
         };
         let declared = if ty.kind == CKind::Text { String::new() } else { format!(": {}", ty.rust()) };
-        code.push_str(&format!("let a{i} = {}; let a{i}{declared} = {value}; ", rust_name(param)));
+        code.push_str(&format!("let a{i}{declared} = {value}; "));
         given.push(match (ty.kind, ty.optional) {
             (CKind::Text, true) => format!("a{i}.as_ref().map_or(std::ptr::null(), |text| text.as_ptr())"),
             (CKind::Text, false) => format!("a{i}.as_ptr()"),
             _ => format!("a{i}"),
         });
     }
-    let call = format!("(unsafe {{ xe_c({}) }})", given.join(", "));
+    let call = format!("(unsafe {{ {function}({}) }})", given.join(", "));
     code.push_str(&match returns {
         None => format!("{call};"),
         Some(CType { kind: CKind::Whole(_), .. }) => {

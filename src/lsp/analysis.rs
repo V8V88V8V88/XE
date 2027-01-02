@@ -189,7 +189,7 @@ pub fn function_signature(types: &FileTypes, symbol: &Symbol) -> Option<String> 
             }
         })
         .collect();
-    let language = ["rust ", "c "].into_iter().find(|word| symbol.detail.starts_with(word)).unwrap_or_default();
+    let language = symbols::language(&symbol.detail).map(|word| format!("{word} ")).unwrap_or_default();
     let mut text = format!("{language}fun {}({})", symbol.name, params.join(", "));
     if let Some(ty) = function.shown_return() {
         text.push_str(&format!(" -> {ty}"));

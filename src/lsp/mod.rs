@@ -702,8 +702,14 @@ impl Server {
         if target.1.detail.starts_with("import ") && target.1.line == 0 && target.1.column == 0 {
             return Err("rename the module's file instead".to_string());
         }
-        if target.1.is_top_level() && target.1.detail.starts_with("c fun") {
-            return Err(format!("'{}' is the name the C library uses, so it can't be renamed", target.1.name));
+        match symbols::language(&target.1.detail).filter(|_| target.1.is_top_level()) {
+            Some("c") => {
+                return Err(format!("'{}' is the name the C library uses, so it can't be renamed", target.1.name));
+            }
+            Some(_) if symbols::rust_code_uses(&self.text_of(&path), &target.1.name) => {
+                return Err(format!("Rust code in this file uses '{}' too, and XE can't rename it there", target.1.name));
+            }
+            _ => {}
         }
         if target.1.owner.is_some() {
             return Err("XE can't rename fields, methods or variants yet".to_string());

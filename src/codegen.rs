@@ -737,7 +737,16 @@ impl CodeGenerator {
             XeType::Void | XeType::Int | XeType::Boolean => call,
             XeType::Number => format!("XeNum::from({call})"),
             XeType::Text => format!("XeStr::from({call})"),
-            _ => format!("XeRust::into_xe({call})"),
+            _ => {
+                let value = format!("XeRust::into_xe({call})");
+                match function.checked.as_ref().filter(|_| function.returns.contains("Value")) {
+                    Some(wanted) => {
+                        let what = format!("the result of '{}'", function.name);
+                        checked_value(&value, &XeType::Unknown, wanted, &what)
+                    }
+                    None => value,
+                }
+            }
         };
         self.line(&format!("return {value};"));
     }

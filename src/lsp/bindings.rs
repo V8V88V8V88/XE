@@ -103,6 +103,7 @@ struct Binder {
     bound: HashMap<usize, usize>,
     skipped: HashSet<usize>,
     foreign: HashSet<usize>,
+    c_functions: HashSet<usize>,
     types: HashSet<usize>,
     type_names: HashSet<usize>,
     writes: HashSet<usize>,
@@ -200,6 +201,9 @@ impl Binder {
                         in_c_header = word == "c";
                         depth = 0;
                         self.foreign.insert(self.tokens.len());
+                        if in_c_header {
+                            self.c_functions.insert(self.tokens.len());
+                        }
                         continue;
                     }
                     Some(TokenKind::Colon) if word == "rust" && matches!(self.tokens.last().map(|t| &t.kind), None | Some(TokenKind::Newline | TokenKind::Dedent)) => {
@@ -512,6 +516,14 @@ impl Binder {
         }
         if self.foreign.contains(&start) {
             self.skipped.extend(params.drain(..));
+        }
+        if self.c_functions.contains(&start) {
+            let header = open..self.find(close, end, |k| *k == TokenKind::Colon).unwrap_or(close);
+            self.types.retain(|index| !header.contains(index));
+            let types: Vec<usize> = header
+                .filter(|&index| matches!(self.before(index), TokenKind::Colon | TokenKind::Arrow))
+                .collect();
+            self.skipped.extend(types);
         }
         let mut colon = close + 1;
         if *self.kind(colon) == TokenKind::Arrow {

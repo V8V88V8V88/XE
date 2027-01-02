@@ -976,6 +976,16 @@ fn understands_rust_and_c_functions() {
     let refused = rename(&mut client, &main, text, (9, "abs", "size")).unwrap_err();
     assert!(refused.contains("the name the C library uses"), "{refused}");
 
+    let text = "rust fun next(x: int) -> int: x + 1\nrust fun twice(x: int) -> int:\n    next(next(x)?)?\nc\tfn strlen(s: text) -> size\nsize = 4\nprint(size, twice(1), next(1), strlen(\"a\"))\n";
+    client.change(&main, text);
+    client.diagnostics(1);
+    let refused = rename(&mut client, &main, text, (5, "next", "after")).unwrap_err();
+    assert!(refused.contains("Rust code in this file uses 'next' too"), "{refused}");
+    assert!(rename(&mut client, &main, text, (5, "twice", "double")).is_ok());
+    assert!(rename(&mut client, &main, text, (5, "strlen", "long")).is_err());
+    let found = rename(&mut client, &main, text, (4, "size", "buffer")).unwrap();
+    assert_eq!(applied(&found, "main.xe", text), text.replace("\nsize", "\nbuffer").replace("(size", "(buffer"));
+
     client.change(&main, "rust fun f(a) -> int:\n    1\n");
     let (_, errors) = client.diagnostics(1).remove(0);
     assert!(errors[0].1.contains("parameter 'a' of a 'rust fun' needs a type"), "{errors:?}");

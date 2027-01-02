@@ -15,6 +15,13 @@ rust:
         Ok(known.and_then(Option::as_ref).ok_or("this database is closed")?)
     }
 
+    fn byte(value: Value) -> Result<u8, Box<dyn Error>> {
+        match value {
+            Value::Int(number) => Ok(u8::try_from(number)?),
+            _ => Err("a list of bytes has whole numbers from 0 to 255".into()),
+        }
+    }
+
     fn stored(value: Value) -> Result<Stored, Box<dyn Error>> {
         Ok(match value {
             Value::None => Stored::Null,
@@ -22,7 +29,8 @@ rust:
             Value::Int(number) => Stored::Integer(number),
             Value::Float(number) => Stored::Real(number),
             Value::Text(text) => Stored::Text(text),
-            _ => return Err("only numbers, text, booleans and none can be stored".into()),
+            Value::List(bytes) => Stored::Blob(bytes.into_iter().map(byte).collect::<Result<_, _>>()?),
+            _ => return Err("only numbers, text, booleans, lists of bytes and none can be stored".into()),
         })
     }
 
@@ -31,7 +39,8 @@ rust:
             ValueRef::Null => Value::None,
             ValueRef::Integer(number) => Value::Int(number),
             ValueRef::Real(number) => Value::Float(number),
-            ValueRef::Text(text) | ValueRef::Blob(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+            ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+            ValueRef::Blob(bytes) => Value::List(bytes.iter().map(|byte| Value::Int((*byte).into())).collect()),
         }
     }
 

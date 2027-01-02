@@ -1625,6 +1625,7 @@ impl SemanticAnalyzer {
         Ok(RustFunction {
             name: crate::foreign::own_name(name).to_string(),
             params,
+            checked: info.returns.clone().filter(|wanted| !wanted.has(PlainType::Any)),
             returns: rust_type(&info.returns, "()")?,
             code: code.clone(),
             line,

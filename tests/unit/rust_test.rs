@@ -222,6 +222,42 @@ for work in [lambda: abs(3000000000), lambda: strlen("a\0b")]:
     );
 }
 
+#[test]
+fn c_parameter_names_do_not_clash_with_generated_ones() {
+    let source = "c fun strncmp(a1: text, a0: text, xe_c: size) -> int\nprint(strncmp(\"abX\", \"abY\", 2), strncmp(\"b\", \"a\", 1) > 0)\n";
+    assert_eq!(output_of(source), "0 true\n");
+}
+
+#[test]
+fn results_from_rust_fit_their_type() {
+    let source = "rust fun one() -> int or text: Value::Boolean(true)\nrust fun many(ok: boolean) -> list[int or text]:\n    vec![if ok { Value::Int(1) } else { Value::Boolean(true) }]\nprint(many(true))\nfor work in [one, lambda: many(false)]:\n    try:\n        work()\n    catch TypeError as e:\n        print(e)\n";
+    let output = output_of(source);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines[0], "[1]");
+    assert!(lines[1].contains("the result of 'one' must be int or text, got boolean"), "{output}");
+    assert!(lines[2].contains("the result of 'many'") && lines.len() == 3, "{output}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rebuilt_c_library_rebuilds_the_program() {
+    for rust in ["", "\n[rust]\nitoa = \"1\"\n"] {
+        let dir = scratch_dir();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("xe.toml", &format!("[project]\nname = \"still\"\n\n[c]\nlibraries = [\"still\"]\nfolders = [\".\"]\n{rust}"));
+        write("main.xe", "c fun version() -> int\nc fun narrow(x: float) -> float\nprint(version(), narrow(5))\ntry:\n    narrow(1e100)\ncatch e:\n    print(e)\n");
+        for version in ["1", "22"] {
+            write("still.c", &format!("int version(void) {{ return {version}; }}\nfloat narrow(float x) {{ return x; }}\n"));
+            for command in [vec!["cc", "-c", "still.c", "-o", "still.o"], vec!["ar", "rcs", "libstill.a", "still.o"]] {
+                assert!(Command::new(command[0]).args(&command[1..]).current_dir(&dir).status().unwrap().success());
+            }
+            let wanted = format!("{version} 5\nnarrow(): 'x' does not fit in a C float\n");
+            assert_eq!(xe(&["run"], &dir), (true, wanted, String::new()), "{rust}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn c_libraries_come_from_the_project_settings() {
@@ -291,6 +327,6 @@ fn the_library_example_runs() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/libraries");
     let (ok, output, errors) = xe(&["run"], &folder);
     assert!(ok, "{errors}");
-    let wanted = "every roll is from 1 to 6: true\nshuffled and sorted again: [\"a\", \"b\", \"c\"]\nEmma 1815 none\nDune 1965 9.5\nthe database said: no such table: shelves\nthe picture is now [64, 48]\n";
+    let wanted = "every roll is from 1 to 6: true\nshuffled and sorted again: [\"a\", \"b\", \"c\"]\nEmma 1815 none\nDune 1965 9.5\nthe database said: no such table: shelves\nbytes from the database: [0, 255]\nthe picture is now [64, 48]\n";
     assert_eq!(output, wanted);
 }

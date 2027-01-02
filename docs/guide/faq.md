@@ -18,7 +18,7 @@ Yes, to build programs. `xe run` and `xe compile -o` call `rustc`, and XE offers
 
 ## Is XE memory safe?
 
-XE has no pointers and no manual memory management, and the code it generates is safe Rust. The only exception is one call to the Windows system random number generator. An index out of range, an integer overflow or a division by zero stops the program with an error that names the line, instead of corrupting memory or giving a wrong answer. Functions you write yourself with [`c fun`, or with `unsafe` in a `rust fun`](./rust-and-c#c-functions), are outside this protection.
+XE has no pointers and no manual memory management, and the code it generates is safe Rust. The only exception is one call to the Windows system random number generator. An index out of range, an integer overflow or a division by zero stops the program with an error that names the line, instead of corrupting memory or giving a wrong answer. Functions you write yourself with [`c fun`, or with `unsafe` in a `rust fun`](./rust-and-c#c-functions), are outside this protection. An integer overflow inside a `rust fun` does not stop the program either: the number wraps around, as in any optimized Rust program.
 
 ## Can I use libraries from other languages?
 

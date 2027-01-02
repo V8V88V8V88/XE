@@ -852,6 +852,7 @@ pub struct RustFunction {
     pub name: String,
     pub params: Vec<(String, String)>,
     pub returns: String,
+    pub checked: Option<Arc<CheckedType>>,
     pub code: Arc<str>,
     pub line: usize,
 }
